@@ -118,8 +118,11 @@ jobs:
 
   build-macos:
     # Build both macOS architectures on one Apple Silicon runner to avoid queuing two macOS runners.
+    # Allow release/vscode/jetbrains to proceed if GitHub's macOS runner pool is out of capacity.
     needs: web
     runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -150,7 +153,7 @@ jobs:
           path: dist-macos/*
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success'
     needs: [build, build-macos]
     runs-on: ubuntu-latest
     steps:
@@ -197,7 +200,7 @@ jobs:
 
   homebrew:
     # Updates the formula in the hunkweave/homebrew-tap repo; skipped without the token secret.
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && needs.release.result == 'success'
     needs: release
     runs-on: ubuntu-latest
     env:
@@ -297,7 +300,7 @@ jobs:
     # Packages platform-specific .vsix bundles (with bundled hunkweave binaries), attaches them
     # to the GitHub Release, publishes to VS Code Marketplace via OIDC Trusted Publishing,
     # and publishes to Open VSX when OVSX_PAT is set.
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' && needs.release.result == 'success'
     needs: [build, build-macos, release]
     runs-on: ubuntu-latest
     permissions:
@@ -361,12 +364,17 @@ jobs:
             vsce_target="$1"
             rust_target="$2"
             ext="$3"
+            archive="dist/hunkweave-${tag}-${rust_target}.${ext}"
+            if [ ! -f "$archive" ]; then
+              echo "::warning::Skipping ${vsce_target} VSIX because ${archive} was not produced."
+              return 0
+            fi
             rm -rf editors/vscode/bin
             mkdir -p editors/vscode/bin
             if [ "$ext" = "zip" ]; then
-              unzip -jo "dist/hunkweave-${tag}-${rust_target}.zip" "*/hunkweave.exe" -d editors/vscode/bin
+              unzip -jo "$archive" "*/hunkweave.exe" -d editors/vscode/bin
             else
-              tar -xzf "dist/hunkweave-${tag}-${rust_target}.tar.gz" -C editors/vscode/bin --strip-components=1 "hunkweave-${tag}-${rust_target}/hunkweave"
+              tar -xzf "$archive" -C editors/vscode/bin --strip-components=1 "hunkweave-${tag}-${rust_target}/hunkweave"
             fi
             (cd editors/vscode && npx --yes @vscode/vsce package --no-dependencies --target "$vsce_target" ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-${vsce_target}.vsix")
           }
