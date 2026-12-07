@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/hunkweave-core",
+    "crates/hunkweave-ast",
+    "crates/hunkweave-ai",
+    "crates/hunkweave-server",
+    "crates/hunkweave-cli",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+version = "0.1.0-alpha.2"
+rust-version = "1.88"
+repository = "https://github.com/hunkweave/hunkweave"
+homepage = "https://github.com/hunkweave/hunkweave"
+keywords = ["git", "diff", "code-review", "cli", "ai"]
+categories = ["development-tools", "command-line-utilities"]
+
+[workspace.dependencies]
+hunkweave-core = { path = "crates/hunkweave-core" }
+hunkweave-ast = { path = "crates/hunkweave-ast" }
+hunkweave-ai = { path = "crates/hunkweave-ai" }
+hunkweave-server = { path = "crates/hunkweave-server" }
+async-trait = "0.1"
+axum = "0.8"
+blake3 = "1"
+clap = { version = "4", features = ["derive"] }
+futures = "0.3"
+globset = "0.4"
+ignore = "0.4"
+lol_html = "2"
+mime_guess = "2"
+open = "5"
+rand = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "io-util"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+toml = "0.9"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = "s"
+panic = "abort"

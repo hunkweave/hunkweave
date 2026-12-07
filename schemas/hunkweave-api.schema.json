@@ -1,0 +1,1935 @@
+{
+  "$defs": {
+    "AnalysisChoice": {
+      "properties": {
+        "model": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "AnalyzeOptions": {
+      "description": "Options controlling an analysis or re-run request.",
+      "properties": {
+        "exclude_globs": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "refresh": {
+          "default": false,
+          "type": "boolean"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "BulkSummary": {
+      "description": "Structural summary for folded `BulkData` or binary files.",
+      "properties": {
+        "added_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "detected_statements_or_keys": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "head_preview": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "is_binary": {
+          "type": "boolean"
+        },
+        "removed_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary_note": {
+          "type": "string"
+        },
+        "tail_preview": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "added_lines",
+        "removed_lines",
+        "is_binary",
+        "summary_note"
+      ],
+      "type": "object"
+    },
+    "Chapter": {
+      "description": "Cohesive review chapter in the System Map and Guided Walkthrough.",
+      "properties": {
+        "hunk_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key_decisions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DecisionCard"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/ChapterKind",
+          "default": "feature"
+        },
+        "order": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "risk": {
+          "$ref": "#/$defs/RiskLevel",
+          "default": "low"
+        },
+        "spec_refs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "order",
+        "title",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "ChapterEdge": {
+      "description": "Directed dependency or narrative edge between two chapters.",
+      "properties": {
+        "from_chapter": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/EdgeKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "to_chapter": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_chapter",
+        "to_chapter",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ChapterKind": {
+      "description": "Chapter category on the System Map and Guided Walkthrough.",
+      "enum": [
+        "feature",
+        "mechanical",
+        "unassigned",
+        "sensitive"
+      ],
+      "type": "string"
+    },
+    "CommitSummary": {
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        },
+        "short_sha": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "unix_time": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sha",
+        "short_sha",
+        "subject",
+        "author",
+        "unix_time"
+      ],
+      "type": "object"
+    },
+    "ContentHash": {
+      "description": "Cross-edit sticky blake3 hash over `(repo_id, rel_path, canonical_changed_lines, occurrence_idx)`.",
+      "type": "string"
+    },
+    "CoverageStats": {
+      "description": "Deterministic hunk and noise coverage statistics.",
+      "properties": {
+        "assigned_handwritten_hunks": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folded_noise_files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total_handwritten_hunks": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_handwritten_hunks",
+        "assigned_handwritten_hunks",
+        "folded_noise_files"
+      ],
+      "type": "object"
+    },
+    "DecisionCard": {
+      "description": "Key architectural or implementation decision surfaced inside a chapter.",
+      "properties": {
+        "hunk_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "rationale"
+      ],
+      "type": "object"
+    },
+    "DeleteGroupResponse": {
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "EdgeKind": {
+      "description": "Dependency edge provenance between chapters.",
+      "enum": [
+        "static",
+        "semantic"
+      ],
+      "type": "string"
+    },
+    "FileEntry": {
+      "description": "File-level diff entry in the deterministic ledger.",
+      "properties": {
+        "added_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bulk_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BulkSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "head_line_count": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hunks": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HunkEntry"
+          },
+          "type": "array"
+        },
+        "is_binary": {
+          "type": "boolean"
+        },
+        "is_sensitive": {
+          "type": "boolean"
+        },
+        "noise": {
+          "$ref": "#/$defs/NoiseClass"
+        },
+        "old_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rel_path": {
+          "type": "string"
+        },
+        "removed_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo_id": {
+          "$ref": "#/$defs/RepoId"
+        },
+        "role": {
+          "$ref": "#/$defs/FileRole"
+        },
+        "status": {
+          "$ref": "#/$defs/FileStatus"
+        }
+      },
+      "required": [
+        "repo_id",
+        "rel_path",
+        "status",
+        "role",
+        "noise",
+        "is_sensitive",
+        "is_binary",
+        "added_lines",
+        "removed_lines"
+      ],
+      "type": "object"
+    },
+    "FileRole": {
+      "description": "Deterministic role classification for a changed file.",
+      "enum": [
+        "migration",
+        "schema_or_contract",
+        "test",
+        "config",
+        "docs",
+        "source"
+      ],
+      "type": "string"
+    },
+    "FileStatus": {
+      "description": "Git file status inside a diff target.",
+      "enum": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed",
+        "untracked"
+      ],
+      "type": "string"
+    },
+    "FlagsGiven": {
+      "description": "Which analysis flags were passed explicitly on the command line.",
+      "properties": {
+        "model": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "boolean"
+        },
+        "strategy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "strategy",
+        "provider",
+        "model"
+      ],
+      "type": "object"
+    },
+    "ForgetResponse": {
+      "properties": {
+        "forgotten": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "forgotten"
+      ],
+      "type": "object"
+    },
+    "GroupBody": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "repo_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "repo_paths"
+      ],
+      "type": "object"
+    },
+    "GroupItem": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "last_options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "repo_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "repo_paths"
+      ],
+      "type": "object"
+    },
+    "HeadlessHandshake": {
+      "description": "Connection handshake printed as one JSON line by `hunkweave serve --headless --json`.",
+      "properties": {
+        "api_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "pid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "port": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "server_version": {
+          "type": "string"
+        },
+        "token": {
+          "description": "Long-lived Bearer token for `Authorization: Bearer <token>`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "api_version",
+        "server_version",
+        "port",
+        "base_url",
+        "token",
+        "pid"
+      ],
+      "type": "object"
+    },
+    "HealthResponse": {
+      "description": "Response of `GET /api/v1/health`.",
+      "properties": {
+        "api_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "embed_ui": {
+          "type": "boolean"
+        },
+        "open_reviews": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "providers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "server_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "api_version",
+        "server_version",
+        "embed_ui",
+        "open_reviews",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "HunkEntry": {
+      "description": "Individual diff hunk tracked in the ledger.",
+      "properties": {
+        "added_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "content_hash": {
+          "$ref": "#/$defs/ContentHash"
+        },
+        "context_hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "header": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/HunkId"
+        },
+        "is_bulk_placeholder": {
+          "default": false,
+          "type": "boolean"
+        },
+        "lines": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "new_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "new_start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old_start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo_id": {
+          "$ref": "#/$defs/RepoId"
+        }
+      },
+      "required": [
+        "id",
+        "content_hash",
+        "repo_id",
+        "file_path",
+        "old_start",
+        "old_count",
+        "new_start",
+        "new_count",
+        "header",
+        "added_lines",
+        "removed_lines"
+      ],
+      "type": "object"
+    },
+    "HunkId": {
+      "description": "Session-scoped structural address: `<repo_id>:<file_hash_8>:<hunk_index>`.",
+      "type": "string"
+    },
+    "HunkLedger": {
+      "description": "Deterministic ledger covering 100% of changed files and hunks across all target repos.",
+      "properties": {
+        "files": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FileEntry"
+          },
+          "type": "array"
+        },
+        "repos": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RepoInfo"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ModelInfo": {
+      "description": "One selectable model reported or suggested by a CLI provider.",
+      "properties": {
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "NoiseClass": {
+      "description": "Noise classification assigned to every file prior to AI analysis.",
+      "enum": [
+        "hand_written",
+        "generated",
+        "bulk_data"
+      ],
+      "type": "string"
+    },
+    "OpenPr": {
+      "description": "One open PR/MR as listed by `gh pr list` / `glab mr list`.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "head_ref": {
+          "type": "string"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "author",
+        "url",
+        "head_ref"
+      ],
+      "type": "object"
+    },
+    "PathBody": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "PrBody": {
+      "properties": {
+        "pr": {
+          "type": "string"
+        },
+        "repo_path": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pr"
+      ],
+      "type": "object"
+    },
+    "PrPreview": {
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "author": {
+          "type": "string"
+        },
+        "base_ref": {
+          "type": "string"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "head_ref": {
+          "type": "string"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo_name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "number",
+        "title",
+        "author",
+        "base_ref",
+        "head_ref",
+        "repo_name",
+        "files",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "PreviewFileDiffRequest": {
+      "properties": {
+        "prs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rel_path": {
+          "type": "string"
+        },
+        "repo_id": {
+          "type": "string"
+        },
+        "repos": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RepoScopeBody"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "repo_id",
+        "rel_path"
+      ],
+      "type": "object"
+    },
+    "PreviewFileDiffResponse": {
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/FileEntry"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
+    "PreviewFileItem": {
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "excluded": {
+          "type": "boolean"
+        },
+        "is_sensitive": {
+          "type": "boolean"
+        },
+        "noise": {
+          "$ref": "#/$defs/NoiseClass"
+        },
+        "rel_path": {
+          "type": "string"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo_id": {
+          "type": "string"
+        },
+        "repo_name": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/FileRole"
+        }
+      },
+      "required": [
+        "repo_id",
+        "repo_name",
+        "rel_path",
+        "role",
+        "noise",
+        "is_sensitive",
+        "added",
+        "removed",
+        "excluded"
+      ],
+      "type": "object"
+    },
+    "PreviewRequest": {
+      "description": "What a preview depends on; analysis choices (intent, provider, model) are shown by the client.",
+      "properties": {
+        "exclude_globs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repos": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RepoScopeBody"
+          },
+          "type": "array"
+        },
+        "spec_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderModels": {
+      "description": "Live model discovery result and usage guidance for one CLI provider.",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelInfo"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supports_live_list": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "available",
+        "supports_live_list",
+        "models",
+        "hint"
+      ],
+      "type": "object"
+    },
+    "ProviderModelsQuery": {
+      "properties": {
+        "provider": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "refresh": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderStatus": {
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "available"
+      ],
+      "type": "object"
+    },
+    "RecentRepo": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "pr_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeChoice"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "RecentReviewItem": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "last_opened_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "open_notes": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/RecentRepo"
+          },
+          "type": "array"
+        },
+        "reviewed": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "repos",
+        "strategy",
+        "last_opened_at",
+        "open"
+      ],
+      "type": "object"
+    },
+    "RepoDetail": {
+      "properties": {
+        "base_branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branches": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "default_scope": {
+          "$ref": "#/$defs/ScopeChoice"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "recent_commits": {
+          "items": {
+            "$ref": "#/$defs/CommitSummary"
+          },
+          "type": "array"
+        },
+        "working": {
+          "$ref": "#/$defs/WorkingState"
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "default_scope",
+        "branches",
+        "recent_commits",
+        "working"
+      ],
+      "type": "object"
+    },
+    "RepoId": {
+      "description": "Sanitized repository identifier (unique across a multi-repo session).",
+      "type": "string"
+    },
+    "RepoInfo": {
+      "description": "Repository metadata stored in a `HunkLedger`.",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_readonly_cache": {
+          "type": "boolean"
+        },
+        "pr_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "range_label": {
+          "type": "string"
+        },
+        "repo_id": {
+          "$ref": "#/$defs/RepoId"
+        },
+        "root": {
+          "type": "string"
+        },
+        "stream_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo_id",
+        "root",
+        "range_label",
+        "stream_key",
+        "is_readonly_cache"
+      ],
+      "type": "object"
+    },
+    "RepoPreview": {
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "files",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "RepoScopeBody": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeChoice"
+        }
+      },
+      "required": [
+        "path",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "RepoSummary": {
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "name",
+        "missing"
+      ],
+      "type": "object"
+    },
+    "ReviewNote": {
+      "description": "Persisted review note tied to a `repo_stream_key` and optional `content_hash`.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "chapter_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "file_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hunk_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "line_end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "line_start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "repo_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo_stream_key": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "severity": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "session_id",
+        "repo_stream_key",
+        "body",
+        "resolved",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "ReviewNoteDraft": {
+      "description": "Payload for creating a new review note.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "chapter_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hunk_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line_end": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "line_start": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "repo_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "ReviewPlan": {
+      "description": "Canonical review plan JSON shared by all analyzer strategies and the frontend cockpit.",
+      "properties": {
+        "chapters": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Chapter"
+          },
+          "type": "array"
+        },
+        "coverage_stats": {
+          "$ref": "#/$defs/CoverageStats"
+        },
+        "edges": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ChapterEdge"
+          },
+          "type": "array"
+        },
+        "orphan_hunk_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "overview": {
+          "type": "string"
+        },
+        "schema_version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spec_traceability": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SpecTraceItem"
+          },
+          "type": "array"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "unassigned_hunk_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "strategy",
+        "overview",
+        "coverage_stats"
+      ],
+      "type": "object"
+    },
+    "RiskLevel": {
+      "description": "Reviewer risk level assigned to a chapter.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "ScopeChoice": {
+      "description": "What the start screen sends for one repository's scope.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "uncommitted",
+              "type": "string"
+            },
+            "part": {
+              "$ref": "#/$defs/UncommittedPart"
+            },
+            "untracked": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "include_uncommitted": {
+              "default": false,
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "branch",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "base"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "include_uncommitted": {
+              "default": false,
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "recent",
+              "type": "string"
+            },
+            "oldest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "oldest"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "include_uncommitted": {
+              "default": false,
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "custom",
+              "type": "string"
+            },
+            "range": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "range"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SendSummary": {
+      "description": "What an AI analysis would send, and what stays on this machine.",
+      "properties": {
+        "bulk_files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "generated_files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handwritten_files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handwritten_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sensitive_files": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "handwritten_files",
+        "handwritten_lines",
+        "generated_files",
+        "bulk_files",
+        "sensitive_files"
+      ],
+      "type": "object"
+    },
+    "SessionState": {
+      "description": "Initial session payload served by `GET /api/session`.",
+      "properties": {
+        "changed_notes": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReviewNote"
+          },
+          "type": "array"
+        },
+        "editor_uri_template": {
+          "type": "string"
+        },
+        "ledger": {
+          "$ref": "#/$defs/HunkLedger"
+        },
+        "notes": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReviewNote"
+          },
+          "type": "array"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewed_hashes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "ledger",
+        "editor_uri_template"
+      ],
+      "type": "object"
+    },
+    "SpecTraceItem": {
+      "description": "Traceability entry mapping a spec requirement to covering chapters.",
+      "properties": {
+        "chapter_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "requirement": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement",
+        "status"
+      ],
+      "type": "object"
+    },
+    "StartContext": {
+      "properties": {
+        "auto_provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd_repo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "defaults": {
+          "$ref": "#/$defs/StartOptions"
+        },
+        "flags_given": {
+          "$ref": "#/$defs/FlagsGiven"
+        },
+        "last_analysis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnalysisChoice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/ProviderStatus"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "defaults",
+        "flags_given",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "StartOptions": {
+      "properties": {
+        "exclude_globs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "intent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spec_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "StartPreview": {
+      "properties": {
+        "commit_subjects": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PreviewFileItem"
+          },
+          "type": "array"
+        },
+        "fingerprint": {
+          "description": "Identifies the previewed data; Start must send it back unchanged.",
+          "type": "string"
+        },
+        "pr_specs": {
+          "description": "PR titles and descriptions sent as context.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repos": {
+          "items": {
+            "$ref": "#/$defs/RepoPreview"
+          },
+          "type": "array"
+        },
+        "send": {
+          "$ref": "#/$defs/SendSummary"
+        },
+        "spec_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "repos",
+        "send",
+        "commit_subjects",
+        "spec_names",
+        "pr_specs",
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "StartRequest": {
+      "properties": {
+        "exclude_globs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fingerprint": {
+          "default": null,
+          "description": "The fingerprint of the preview the user consented to; required for an AI start.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "intent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repos": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/RepoScopeBody"
+          },
+          "type": "array"
+        },
+        "spec_paths": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "strategy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "StartResponse": {
+      "properties": {
+        "review_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "review_id"
+      ],
+      "type": "object"
+    },
+    "UncommittedPart": {
+      "enum": [
+        "all",
+        "staged",
+        "unstaged"
+      ],
+      "type": "string"
+    },
+    "WorkingState": {
+      "properties": {
+        "staged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unstaged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "untracked": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "staged",
+        "unstaged",
+        "untracked"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Wire types for hunkweave IDE clients (api_version 1).",
+  "title": "hunkweave API"
+}

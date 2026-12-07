@@ -1,0 +1,733 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HttpError } from "../../lib/api";
+import { parseExcludeInput } from "../../lib/exclude";
+import type { FolderNode } from "../../lib/fileTree";
+import { startApi as defaultApi, type StartApi } from "../../lib/startApi";
+import type { FileEntry } from "../../types/api";
+import type {
+  GroupItem,
+  PrPreview,
+  PreviewFileItem,
+  PreviewRequest,
+  RecentReviewItem,
+  RepoSummary,
+  ScopeChoice,
+  StartContext,
+  StartOptions,
+  StartRequest,
+} from "../../types/start";
+import { AnalysisOptionsPanel } from "./AnalysisOptionsPanel";
+import { FileDiffModal } from "./FileDiffModal";
+import { GroupDialog } from "./GroupDialog";
+import { PullRequests } from "./PullRequests";
+import { RecentReviews } from "./RecentReviews";
+import { RepoRow, emptyRow, isIncludable, isPending, scopeKey, type RowState } from "./RepoRow";
+import {
+  initialAnalysis,
+  matchesLocalExclude,
+  message,
+  resolveProvider,
+  reviewUrl,
+  scopeCount,
+  type PathCheck,
+  type PreviewResult,
+} from "./startHelpers";
+
+export interface StartScreenProps {
+  api?: StartApi;
+  navigate?: (url: string) => void;
+}
+
+export function StartScreen({
+  api = defaultApi,
+  navigate = (url) => window.location.assign(url),
+}: StartScreenProps) {
+  const [context, setContext] = useState<StartContext | null>(null);
+  const [repos, setRepos] = useState<RepoSummary[]>([]);
+  const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [recent, setRecent] = useState<RecentReviewItem[]>([]);
+  const [rows, setRows] = useState<Record<string, RowState>>({});
+  const [options, setOptions] = useState<StartOptions>({
+    spec_paths: [],
+    intent: null,
+    strategy: "none",
+    provider: null,
+    model: null,
+  });
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const [newPath, setNewPath] = useState("");
+  const [pathCheck, setPathCheck] = useState<PathCheck | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [preview, setPreview] = useState<PreviewResult | null>(null);
+  // Bumped to preview the same selection again after Start found it changed.
+  const [previewRound, setPreviewRound] = useState(0);
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [groupPaths, setGroupPaths] = useState<string[]>([]);
+  const [groupError, setGroupError] = useState<string | null>(null);
+  const [specText, setSpecText] = useState("");
+  const [excludeText, setExcludeText] = useState("");
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [inspectTarget, setInspectTarget] = useState<{ repoId: string; relPath: string } | null>(null);
+  const [inspectEntry, setInspectEntry] = useState<FileEntry | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectError, setInspectError] = useState<string | null>(null);
+  const fileDiffCacheRef = useRef<Record<string, FileEntry>>({});
+  const [prs, setPrs] = useState<PrPreview[]>([]);
+  const prMode = prs.length > 0;
+  // A repeat lookup replaces the card, so a PR that gained commits is counted again.
+  const addPr = (pr: PrPreview) =>
+    setPrs((list) => (list.some((p) => p.url === pr.url) ? list.map((p) => (p.url === pr.url ? pr : p)) : [...list, pr]));
+  const removePr = (url: string) => setPrs((list) => list.filter((p) => p.url !== url));
+  const [pickingPrs, setPickingPrs] = useState<string[]>([]);
+  const pickingRef = useRef(new Set<string>());
+  const pickPrUrl = async (url: string) => {
+    if (pickingRef.current.has(url)) return;
+    pickingRef.current.add(url);
+    setPickingPrs([...pickingRef.current]);
+    setStartError(null);
+    try {
+      addPr(await api.lookupPr(url, null));
+    } catch (err) {
+      setStartError(message(err));
+    } finally {
+      pickingRef.current.delete(url);
+      setPickingPrs([...pickingRef.current]);
+    }
+  };
+
+  const patchRow = useCallback((path: string, patch: Partial<RowState>) => {
+    setRows((prev) => ({ ...prev, [path]: { ...(prev[path] ?? emptyRow()), ...patch } }));
+  }, []);
+
+  const selectRepo = useCallback(
+    async (path: string) => {
+      patchRow(path, { selected: true, loading: true, error: null });
+      try {
+        const detail = await api.inspectRepo(path);
+        patchRow(path, { detail, scope: detail.default_scope, loading: false, sizeKey: null });
+      } catch (err) {
+        patchRow(path, { loading: false, error: message(err) });
+      }
+    },
+    [api, patchRow]
+  );
+
+  const reloadRecent = useCallback(() => {
+    api.listRecent().then(setRecent, (err) => setLoadError(message(err)));
+  }, [api]);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([api.getContext(), api.listRepos(), api.listGroups(), api.listRecent()]).then(
+      ([ctx, repoList, groupList, recentList]) => {
+        if (!alive) return;
+        setContext(ctx);
+        setRepos(repoList);
+        setGroups(groupList);
+        setRecent(recentList);
+        const initialExcludes = ctx.defaults.exclude_globs ?? [];
+        setOptions({ ...ctx.defaults, ...initialAnalysis(ctx) });
+        setSpecText(ctx.defaults.spec_paths.join(", "));
+        setExcludeText(initialExcludes.join(", "));
+        if (ctx.cwd_repo) void selectRepo(ctx.cwd_repo);
+      },
+      (err) => alive && setLoadError(message(err))
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api, selectRepo]);
+
+  // Live counts: one request per ticked repository whose scope changed, after a short pause.
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (const [path, row] of Object.entries(rows)) {
+      if (!row.selected || !row.scope) continue;
+      const key = scopeKey(row.scope);
+      if (row.sizeKey === key) continue;
+      const scope = row.scope;
+      timers.push(
+        setTimeout(() => {
+          patchRow(path, { sizeKey: key, sizing: true, size: null, sizeError: null });
+          api.previewRepo(path, scope).then(
+            (size) =>
+              setRows((prev) =>
+                prev[path]?.sizeKey === key ? { ...prev, [path]: { ...prev[path], size, sizing: false } } : prev
+              ),
+            (err) =>
+              setRows((prev) =>
+                prev[path]?.sizeKey === key
+                  ? { ...prev, [path]: { ...prev[path], sizing: false, sizeError: message(err) } }
+                  : prev
+              )
+          );
+        }, 300)
+      );
+    }
+    return () => timers.forEach((t) => clearTimeout(t));
+  }, [api, rows, patchRow]);
+
+  const included = useMemo(
+    () => repos.filter((r) => isIncludable(rows[r.path])).map((r) => r.path),
+    [repos, rows]
+  );
+  // A PR review sets the repository rows aside, so their state does not block it.
+  const busy = !prMode && Object.values(rows).some((r) => r.selected && (r.loading || isPending(r)));
+  const failed = !prMode && Object.values(rows).some((r) => r.selected && Boolean(r.error || r.sizeError));
+  const isAi = options.strategy !== "none";
+  const providerName = resolveProvider(context, options.provider);
+
+  const startRepos = useMemo(
+    () => (prMode ? [] : included.map((path) => ({ path, scope: rows[path].scope as ScopeChoice }))),
+    [prMode, included, rows]
+  );
+  // Like a repository row, a PR with no changed files is left out.
+  const prUrls = useMemo(() => prs.filter((p) => p.files > 0).map((p) => p.url), [prs]);
+  const hasTarget = prMode ? prUrls.length > 0 : included.length > 0;
+  const excludeGlobs = useMemo(() => parseExcludeInput(excludeText), [excludeText]);
+  const targetPreviewKey = useMemo(
+    () =>
+      JSON.stringify({
+        repos: startRepos,
+        prs: prUrls,
+        spec_paths: options.spec_paths,
+      }),
+    [startRepos, prUrls, options.spec_paths]
+  );
+  // Only the collected data keys the preview; intent, provider and model are shown from local state.
+  const previewKey = JSON.stringify({
+    repos: startRepos,
+    prs: prUrls,
+    spec_paths: options.spec_paths,
+    ...(excludeGlobs.length > 0 ? { exclude_globs: excludeGlobs } : {}),
+  } satisfies PreviewRequest);
+  // Consent covers exactly what the summary showed, so AI Start needs a preview of this exact selection.
+  const current = preview?.key === previewKey ? preview : null;
+  const sameTargetPreview =
+    preview?.targetKey === targetPreviewKey && preview.data ? preview.data : null;
+  const previewUpdating = Boolean(
+    sameTargetPreview && !current && (isAi || filesOpen) && hasTarget && !busy && !failed
+  );
+  const hasSameTargetPreviewRef = useRef(false);
+  hasSameTargetPreviewRef.current = Boolean(sameTargetPreview);
+  const basePreviewFiles = useMemo(
+    () => current?.data?.files ?? sameTargetPreview?.files ?? [],
+    [current, sameTargetPreview]
+  );
+  const knownRepoIds = useMemo(
+    () => new Set(basePreviewFiles.map((f) => f.repo_id)),
+    [basePreviewFiles]
+  );
+  const previewFiles = useMemo(() => {
+    if (current?.data?.files) return current.data.files;
+    if (!sameTargetPreview?.files) return [];
+    return sameTargetPreview.files.map((file) => ({
+      ...file,
+      excluded: matchesLocalExclude(file, excludeGlobs, knownRepoIds),
+    }));
+  }, [current, sameTargetPreview, excludeGlobs, knownRepoIds]);
+  const multiRepoPreview = knownRepoIds.size > 1;
+  const excludedFileCount = previewFiles.filter((f) => f.excluded).length;
+  const allExcluded =
+    (Boolean(current?.data) &&
+      (current?.data?.repos.length ?? 0) > 0 &&
+      (current?.data?.repos.every((r) => r.files === 0) ?? false)) ||
+    (previewFiles.length > 0 && excludedFileCount === previewFiles.length);
+  const request: StartRequest = useMemo(() => {
+    const base: StartRequest = {
+      ...options,
+      // An AI run sends exactly the provider the button names, never "auto" or null.
+      provider: isAi ? providerName : options.provider,
+      repos: startRepos,
+      prs: prUrls,
+      // A PR run must not overwrite a group's remembered options.
+      group_id: prMode ? null : groupId,
+      fingerprint: isAi ? current?.data?.fingerprint ?? null : null,
+    };
+    if (excludeGlobs.length > 0) base.exclude_globs = excludeGlobs;
+    else delete base.exclude_globs;
+    return base;
+  }, [options, isAi, providerName, startRepos, prUrls, prMode, groupId, current, excludeGlobs]);
+  const canStart =
+    hasTarget &&
+    !busy &&
+    !failed &&
+    !starting &&
+    !allExcluded &&
+    (!isAi || (providerName !== null && Boolean(current?.data)));
+
+  // What leaves the machine, shown before the Start button that consents to it.
+  useEffect(() => {
+    if ((!isAi && !filesOpen) || !hasTarget || busy || failed) return;
+    let alive = true;
+    const req = JSON.parse(previewKey) as PreviewRequest;
+    const delayMs = hasSameTargetPreviewRef.current ? 150 : 500;
+    const timer = setTimeout(() => {
+      api.previewStart(req).then(
+        (data) => alive && setPreview({ key: previewKey, targetKey: targetPreviewKey, data }),
+        (err) => alive && setPreview({ key: previewKey, targetKey: targetPreviewKey, error: message(err) })
+      );
+    }, delayMs);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [api, isAi, filesOpen, hasTarget, busy, failed, previewKey, targetPreviewKey, previewRound]);
+
+  // Live check of a typed path before Add commits it.
+  useEffect(() => {
+    const path = newPath.trim();
+    if (!path) {
+      setPathCheck(null);
+      return;
+    }
+    let alive = true;
+    setPathCheck({ path, status: "checking", text: "checking…" });
+    const timer = setTimeout(async () => {
+      try {
+        const detail = await api.inspectRepo(path);
+        const head = `git repository · branch ${detail.branch ?? "detached"}`;
+        try {
+          const size = await api.previewRepo(path, detail.default_scope);
+          if (alive) setPathCheck({ path, status: "ok", text: `${head} · ${scopeCount(detail.default_scope, size.files)}` });
+        } catch (err) {
+          if (alive) setPathCheck({ path, status: "error", text: `${head} · could not count changes: ${message(err)}` });
+        }
+      } catch (err) {
+        if (alive) setPathCheck({ path, status: "error", text: message(err) });
+      }
+    }, 400);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [api, newPath]);
+
+  const toggle = (path: string, selected: boolean) => {
+    setGroupId(null);
+    if (selected) void selectRepo(path);
+    else patchRow(path, { selected: false });
+  };
+
+  const pickGroup = (group: GroupItem) => {
+    setGroupId(group.id);
+    setRows((prev) => {
+      const next: Record<string, RowState> = {};
+      for (const [path, row] of Object.entries(prev)) next[path] = { ...row, selected: false };
+      return next;
+    });
+    group.repo_paths.forEach((path) => void selectRepo(path));
+    const last = group.last_options;
+    if (last) {
+      const given = context?.flags_given;
+      setOptions((o) => {
+        const next = {
+          ...o,
+          spec_paths: last.spec_paths,
+          strategy: given?.strategy ? o.strategy : last.strategy,
+          provider: given?.provider ? o.provider : last.provider,
+        };
+        if (!given?.strategy && next.strategy !== "none" && !resolveProvider(context, next.provider)) next.strategy = "none";
+        return next;
+      });
+      setSpecText(last.spec_paths.join(", "));
+    }
+  };
+
+  const toggleFileExcluded = (item: PreviewFileItem) => {
+    const scopedPattern = `${item.repo_id}:${item.rel_path}`;
+    const candidate = multiRepoPreview ? scopedPattern : item.rel_path;
+    if (item.excluded) {
+      // Remove matching exact/scoped entry so the file becomes included again.
+      const next = excludeGlobs.filter(
+        (pat) => pat !== item.rel_path && pat !== scopedPattern
+      );
+      setExcludeText(next.join(", "));
+    } else {
+      const next = excludeGlobs.includes(candidate) ? excludeGlobs : [...excludeGlobs, candidate];
+      setExcludeText(next.join(", "));
+    }
+  };
+
+  const toggleFolderExcluded = (folder: FolderNode<PreviewFileItem>, exclude: boolean) => {
+    const folderGlob = !folder.dirPath
+      ? `${folder.repoId}:**`
+      : multiRepoPreview
+      ? `${folder.repoId}:${folder.dirPath}/**`
+      : `${folder.dirPath}/**`;
+    const childExact = new Set<string>();
+    for (const f of folder.files) {
+      childExact.add(f.rel_path);
+      childExact.add(`${f.repo_id}:${f.rel_path}`);
+    }
+    const candidateGlobs = new Set<string>([
+      folderGlob,
+      folder.dirPath ? `${folder.dirPath}/**` : "**",
+      folder.dirPath ? `${folder.repoId}:${folder.dirPath}/**` : `${folder.repoId}:**`,
+    ]);
+    const cleaned = excludeGlobs.filter((pat) => !childExact.has(pat) && !candidateGlobs.has(pat));
+    const next = exclude ? [...cleaned, folderGlob] : cleaned;
+    setExcludeText(next.join(", "));
+  };
+
+  const inspectFile = useCallback(
+    async (file: PreviewFileItem) => {
+      setInspectTarget({ repoId: file.repo_id, relPath: file.rel_path });
+      setInspectError(null);
+      const cacheKey = `${targetPreviewKey}::${file.repo_id}:${file.rel_path}`;
+      const cached = fileDiffCacheRef.current[cacheKey];
+      if (cached) {
+        setInspectEntry(cached);
+        setInspectLoading(false);
+        return;
+      }
+      setInspectEntry(null);
+      if (!api.previewFileDiff) {
+        setInspectError("File diff inspection is not available.");
+        setInspectLoading(false);
+        return;
+      }
+      setInspectLoading(true);
+      try {
+        const resp = await api.previewFileDiff({
+          repos: startRepos,
+          prs: prUrls,
+          repo_id: file.repo_id,
+          rel_path: file.rel_path,
+        });
+        fileDiffCacheRef.current[cacheKey] = resp.file;
+        setInspectEntry(resp.file);
+      } catch (err) {
+        setInspectError(message(err));
+      } finally {
+        setInspectLoading(false);
+      }
+    },
+    [api, targetPreviewKey, startRepos, prUrls]
+  );
+
+  const inspectingPreviewFile = useMemo(() => {
+    if (!inspectTarget) return null;
+    return (
+      previewFiles.find(
+        (f) => f.repo_id === inspectTarget.repoId && f.rel_path === inspectTarget.relPath
+      ) ?? null
+    );
+  }, [inspectTarget, previewFiles]);
+
+  const pathOk = pathCheck?.status === "ok" && pathCheck.path === newPath.trim();
+  const addRepo = async () => {
+    const path = newPath.trim();
+    if (!pathOk || adding) return;
+    setAdding(true);
+    try {
+      const repo = await api.addRepo(path);
+      setRepos((prev) => (prev.some((r) => r.path === repo.path) ? prev : [...prev, repo]));
+      setNewPath("");
+      void selectRepo(repo.path);
+    } catch (err) {
+      setPathCheck({ path, status: "error", text: message(err) });
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const forgetRepo = async (path: string) => {
+    setStartError(null);
+    try {
+      await api.forgetRepo(path);
+      setRepos((prev) => prev.filter((r) => r.path !== path));
+      setRows((prev) => {
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+      setGroups(await api.listGroups());
+    } catch (err) {
+      setStartError(message(err));
+    }
+  };
+
+  const start = async () => {
+    setStarting(true);
+    setStartError(null);
+    try {
+      const { review_id } = await api.start(request);
+      navigate(reviewUrl(review_id));
+    } catch (err) {
+      // Another 409 (an analysis already running) is reported as it is.
+      if (err instanceof HttpError && err.status === 409 && err.message === "changed since preview") {
+        setPreview(null);
+        setPreviewRound((n) => n + 1);
+        setStartError("The selection changed since the summary was shown. Check the new summary and start again.");
+      } else {
+        setStartError(message(err));
+      }
+      setStarting(false);
+    }
+  };
+
+  const resume = async (id: string) => {
+    setStartError(null);
+    try {
+      await api.refreshReview(id);
+      navigate(reviewUrl(id));
+    } catch (err) {
+      setStartError(message(err));
+    }
+  };
+
+  const closeReview = async (id: string) => {
+    setStartError(null);
+    try {
+      await api.closeReview(id);
+      reloadRecent();
+    } catch (err) {
+      setStartError(message(err));
+    }
+  };
+
+  const closeGroupDialog = () => {
+    setGroupDialogOpen(false);
+    setGroupError(null);
+  };
+
+  const saveGroup = async () => {
+    setGroupError(null);
+    try {
+      const group = await api.createGroup(groupName, groupPaths);
+      setGroups((prev) => [...prev, group].sort((a, b) => a.name.localeCompare(b.name)));
+      setGroupDialogOpen(false);
+      setGroupName("");
+      setGroupPaths([]);
+    } catch (err) {
+      setGroupError(message(err));
+    }
+  };
+
+  const deleteGroup = async (group: GroupItem) => {
+    if (!window.confirm(`Delete the group "${group.name}"? The repositories stay remembered.`)) return;
+    setStartError(null);
+    try {
+      await api.deleteGroup(group.id);
+      setGroups((prev) => prev.filter((g) => g.id !== group.id));
+      if (groupId === group.id) setGroupId(null);
+    } catch (err) {
+      setStartError(message(err));
+    }
+  };
+
+  const startRef = useRef<() => void>(() => {});
+  startRef.current = () => {
+    if (canStart) void start();
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.defaultPrevented) return;
+      const active = document.activeElement;
+      const idle = (el: unknown) => el == null || el === document.body || el === document;
+      if (!idle(active) || !idle(e.target)) return;
+      startRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const startLabel = isAi
+    ? providerName
+      ? `Start review and send to ${providerName}`
+      : "No AI provider found"
+    : "Start review (offline)";
+
+  return (
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      <div className="w-full space-y-6 px-6 py-6">
+        <header className="flex items-center gap-3">
+          <span className="rounded bg-sky-600 px-2 py-0.5 font-mono text-xs font-bold text-white">hunkweave</span>
+          <h1 className="text-lg font-semibold text-slate-900">What do you want to review?</h1>
+        </header>
+
+        {loadError && (
+          <div role="alert" className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+            {loadError}
+          </div>
+        )}
+
+        <RecentReviews items={recent} onResume={(id) => void resume(id)} onClose={(id) => void closeReview(id)} />
+
+        <PullRequests api={api} prs={prs} repos={repos} onAdd={addPr} onRemove={removePr} />
+
+        <section aria-label="Repositories" className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Repositories</h2>
+            <span className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
+              {groups.map((g) => (
+                <span
+                  key={g.id}
+                  className={`inline-flex items-center rounded border ${
+                    groupId === g.id ? "border-sky-500 bg-sky-50" : "border-slate-300 bg-white"
+                  }`}
+                >
+                  <button type="button" onClick={() => pickGroup(g)} className="px-2 py-0.5 text-slate-800">
+                    {g.name}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete group ${g.name}`}
+                    onClick={() => void deleteGroup(g)}
+                    className="px-1 text-slate-400 hover:text-rose-700"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                onClick={() => setGroupDialogOpen(true)}
+                disabled={repos.length === 0}
+                className="rounded border border-dashed border-slate-300 bg-white px-2 py-0.5 text-slate-600 hover:border-slate-400 hover:text-slate-900 disabled:opacity-40"
+              >
+                + Group
+              </button>
+            </span>
+          </div>
+
+          {prMode && (
+            <p className="text-xs text-amber-800">Reviewing pull requests — repository selections are set aside.</p>
+          )}
+          <ul className="space-y-1.5">
+            {repos.map((repo) => (
+              <RepoRow
+                key={repo.path}
+                repo={repo}
+                row={rows[repo.path]}
+                onToggle={(selected) => toggle(repo.path, selected)}
+                onScope={(scope) =>
+                  patchRow(repo.path, { scope, size: null, sizeKey: null, sizing: false, sizeError: null })
+                }
+                onForget={() => void forgetRepo(repo.path)}
+                disabled={prMode}
+                onShowPrs={repo.missing ? undefined : () => api.listOpenPrs(repo.path)}
+                onPickPr={(url) => void pickPrUrl(url)}
+                pickingPrs={pickingPrs}
+              />
+            ))}
+          </ul>
+
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addRepo();
+            }}
+          >
+            <input
+              aria-label="Repository path"
+              value={newPath}
+              onChange={(e) => setNewPath(e.target.value)}
+              placeholder="/path/to/repository"
+              className="min-w-[20rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+            />
+            <button
+              type="submit"
+              disabled={!pathOk || adding}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-40"
+            >
+              Add repository
+            </button>
+            {pathCheck && (
+              <span
+                data-testid="add-check"
+                className={`w-full text-xs ${
+                  pathCheck.status === "ok"
+                    ? "text-emerald-700"
+                    : pathCheck.status === "error"
+                    ? "text-rose-700"
+                    : "text-slate-500"
+                }`}
+              >
+                {pathCheck.status === "ok" ? `✓ ${pathCheck.text}` : pathCheck.text}
+              </span>
+            )}
+          </form>
+        </section>
+
+        <AnalysisOptionsPanel
+          context={context}
+          options={options}
+          onUpdateOptions={setOptions}
+          isAi={isAi}
+          providerName={providerName}
+          current={current}
+          sameTargetPreview={sameTargetPreview}
+          hasTarget={hasTarget}
+          allExcluded={allExcluded}
+          excludeText={excludeText}
+          onExcludeTextChange={setExcludeText}
+          excludeGlobs={excludeGlobs}
+          filesOpen={filesOpen}
+          onToggleFilesOpen={() => setFilesOpen((v) => !v)}
+          busy={busy}
+          failed={failed}
+          previewFiles={previewFiles}
+          excludedFileCount={excludedFileCount}
+          previewUpdating={previewUpdating}
+          multiRepoPreview={multiRepoPreview}
+          onToggleFileExcluded={toggleFileExcluded}
+          onToggleFolderExcluded={toggleFolderExcluded}
+          onInspectFile={(file) => void inspectFile(file)}
+          specText={specText}
+          onSpecTextChange={setSpecText}
+          fetchModels={api.getProviderModels}
+        />
+
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {startError && (
+            <span role="alert" className="min-w-0 flex-1 text-xs text-rose-700">
+              {startError}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => void start()}
+            disabled={!canStart}
+            className="rounded bg-sky-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+          >
+            {starting ? "Starting…" : startLabel}
+          </button>
+        </div>
+      </div>
+
+      <GroupDialog
+        open={groupDialogOpen}
+        repos={repos}
+        groupName={groupName}
+        groupPaths={groupPaths}
+        groupError={groupError}
+        onNameChange={setGroupName}
+        onPathsChange={setGroupPaths}
+        onSave={() => void saveGroup()}
+        onClose={closeGroupDialog}
+      />
+
+      <FileDiffModal
+        open={inspectTarget !== null}
+        previewFile={inspectingPreviewFile}
+        fileEntry={inspectEntry}
+        loading={inspectLoading}
+        error={inspectError}
+        multiRepo={multiRepoPreview}
+        onToggleExcluded={toggleFileExcluded}
+        onClose={() => {
+          setInspectTarget(null);
+          setInspectEntry(null);
+          setInspectError(null);
+        }}
+      />
+    </main>
+  );
+}

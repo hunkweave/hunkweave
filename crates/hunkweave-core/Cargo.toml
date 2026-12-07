@@ -1,0 +1,32 @@
+[package]
+name = "hunkweave-core"
+description = "Core git diff ledger, secret guard, verifier, and SQLite state store for hunkweave"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+blake3.workspace = true
+futures.workspace = true
+globset.workspace = true
+ignore.workspace = true
+lol_html.workspace = true
+rusqlite.workspace = true
+schemars = { version = "1", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+
+[features]
+schemars = ["dep:schemars"]

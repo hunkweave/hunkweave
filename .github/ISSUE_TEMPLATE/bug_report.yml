@@ -1,0 +1,97 @@
+name: Bug report
+description: File a bug report for hunkweave CLI, server, or web cockpit
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please check existing issues before filing a new one.
+        For security vulnerabilities, please use Private Vulnerability Reporting instead of a public issue.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: A clear and concise description of what the bug is.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands, flags, or UI interactions that reproduce the issue.
+      placeholder: |
+        1. Run `hunkweave ...`
+        2. Open ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs actual behavior
+      description: What you expected to happen and what actually happened.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: hunkweave version
+      description: Output of `hunkweave --version` (or git commit SHA if built from source).
+      placeholder: "e.g. hunkweave 0.1.0-alpha.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+    validations:
+      required: true
+  - type: dropdown
+    id: strategy
+    attributes:
+      label: Analysis strategy
+      options:
+        - digest-ai
+        - ast-hybrid
+        - none
+        - N/A
+    validations:
+      required: false
+  - type: dropdown
+    id: provider
+    attributes:
+      label: AI provider
+      options:
+        - auto
+        - claude
+        - codex
+        - agy
+        - none
+        - N/A
+    validations:
+      required: false
+  - type: dropdown
+    id: diff_mode
+    attributes:
+      label: Diff mode (if UI-related)
+      options:
+        - N/A
+        - Unified
+        - Split
+        - Word-level
+        - Connected Ribbon
+        - 3-Way Diff
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Any relevant CLI stderr output, browser console errors, or screenshots (remember to redact any private paths or tokens).
+      render: shell
+    validations:
+      required: false

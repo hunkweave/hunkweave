@@ -1,0 +1,22 @@
+[package]
+name = "hunkweave-ast"
+description = "Tree-sitter symbol and static dependency graph extraction for hunkweave"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+hunkweave-core.workspace = true
+serde.workspace = true
+tree-sitter = "0.24"
+tree-sitter-rust = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.23"
+
+[dev-dependencies]
+tempfile.workspace = true

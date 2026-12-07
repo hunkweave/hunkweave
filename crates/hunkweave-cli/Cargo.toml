@@ -1,0 +1,39 @@
+[package]
+name = "hunkweave-cli"
+description = "Story-driven multi-repo local code review CLI and web cockpit"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "hunkweave"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+hunkweave-ai.workspace = true
+hunkweave-core.workspace = true
+hunkweave-server = { workspace = true, features = ["schemars"] }
+open.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/hunkweave-v{ version }-{ target }.tar.gz"
+bin-dir = "hunkweave-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/hunkweave-v{ version }-{ target }.zip"
+pkg-fmt = "zip"

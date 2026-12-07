@@ -1,0 +1,39 @@
+[package]
+name = "hunkweave-server"
+description = "Localhost HTTP/SSE server and embedded web UI for hunkweave"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["embed-ui"]
+embed-ui = ["dep:rust-embed"]
+schemars = ["dep:schemars", "hunkweave-core/schemars", "hunkweave-ai/schemars"]
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+blake3.workspace = true
+hunkweave-ai.workspace = true
+hunkweave-core.workspace = true
+futures.workspace = true
+mime_guess.workspace = true
+rand.workspace = true
+rust-embed = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+schemars = { version = "1", optional = true }
+
+[dev-dependencies]
+reqwest.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true

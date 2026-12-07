@@ -1,0 +1,14 @@
+/target/
+/web/node_modules/
+/web/dist/
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*.sqlite
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*

@@ -1,0 +1,951 @@
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
+
+use crate::config::Config;
+use crate::types::{
+    CoreError, ExplainMode, ExplainPayload, HunkLedger, ReviewNote, ReviewNoteDraft, ReviewPlan,
+};
+
+const SQL_PARAM_CHUNK: usize = 500;
+const UPSERT_HUNK_REVIEW_SQL: &str =
+    "INSERT INTO hunk_reviews (content_hash, repo_id, file_path, reviewed, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(content_hash) DO UPDATE SET
+         repo_id = excluded.repo_id,
+         file_path = excluded.file_path,
+         reviewed = excluded.reviewed,
+         updated_at = excluded.updated_at";
+
+static NOTE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// Review notes loaded for an active ledger, partitioned into live-attached and changed-since-last-run notes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LoadedNotes {
+    pub attached: Vec<ReviewNote>,
+    pub changed_notes: Vec<ReviewNote>,
+}
+
+/// One saved repository group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupRow {
+    pub id: String,
+    pub name: String,
+    pub repos_json: String,
+    pub last_options_json: Option<String>,
+}
+
+/// One review that can be resumed: it has a saved selection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentReviewRow {
+    pub id: String,
+    pub title: Option<String>,
+    pub selection_json: String,
+    pub last_opened_at: Option<i64>,
+    pub progress_reviewed: Option<i64>,
+    pub progress_total: Option<i64>,
+    pub open_notes: Option<i64>,
+}
+
+/// Thread-safe SQLite persistence store for review sessions, global hunk review flags,
+/// stream-scoped review notes, and AI analysis/explain caches.
+pub struct StateStore {
+    conn: Mutex<Connection>,
+}
+
+impl StateStore {
+    /// Opens (or initializes) a SQLite database at `db_path` with WAL mode and foreign keys enabled.
+    pub fn open(db_path: &Path) -> Result<Self, CoreError> {
+        let is_memory = db_path == Path::new(":memory:");
+        if !is_memory
+            && let Some(parent) = db_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let parent_existed = parent.exists();
+            fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            if !parent_existed || parent.file_name().is_some_and(|n| n == "hunkweave") {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
+        }
+
+        let conn = Connection::open(db_path).map_err(storage_err)?;
+        init_connection(&conn)?;
+
+        #[cfg(unix)]
+        if !is_memory {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(db_path, fs::Permissions::from_mode(0o600));
+            for suffix in ["-wal", "-shm"] {
+                let mut sidecar = db_path.as_os_str().to_os_string();
+                sidecar.push(suffix);
+                let sidecar_path = Path::new(&sidecar);
+                if sidecar_path.exists() {
+                    let _ = fs::set_permissions(sidecar_path, fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
+
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Opens the default SQLite store at `$XDG_DATA_HOME/hunkweave/state.db` (or `~/.local/share/hunkweave/state.db`).
+    pub fn open_default() -> Result<Self, CoreError> {
+        let data_dir = Config::default_data_dir().ok_or_else(|| {
+            CoreError::Storage(
+                "cannot determine default data directory (neither XDG_DATA_HOME nor HOME is set)"
+                    .to_string(),
+            )
+        })?;
+        Self::open(&data_dir.join("state.db"))
+    }
+
+    /// Inserts or updates a row in `review_sessions`.
+    pub fn upsert_session(
+        &self,
+        session_id: &str,
+        session_key: &str,
+        targets_json: &str,
+        spec_hashes_json: &str,
+    ) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        let now = now_unix_secs();
+        conn.execute(
+            "INSERT INTO review_sessions (id, session_key, targets_json, spec_hashes_json, last_opened_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                 session_key = excluded.session_key,
+                 targets_json = excluded.targets_json,
+                 spec_hashes_json = excluded.spec_hashes_json,
+                 last_opened_at = excluded.last_opened_at",
+            params![session_id, session_key, targets_json, spec_hashes_json, now],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Saves everything needed to rebuild a review from its id.
+    pub fn save_review_selection(
+        &self,
+        id: &str,
+        title: &str,
+        selection_json: &str,
+    ) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        let now = now_unix_secs();
+        conn.execute(
+            "INSERT INTO review_sessions (id, session_key, selection_json, title, last_opened_at)
+             VALUES (?1, ?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+                 selection_json = excluded.selection_json,
+                 title = excluded.title,
+                 last_opened_at = excluded.last_opened_at",
+            params![id, selection_json, title, now],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Returns the saved selection JSON, or `None` for an unknown or pre-selection row.
+    pub fn load_review_selection(&self, id: &str) -> Result<Option<String>, CoreError> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT selection_json FROM review_sessions WHERE id = ?1",
+            params![id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map(Option::flatten)
+        .map_err(storage_err)
+    }
+
+    /// Reads one note without modifying it.
+    pub fn get_note(&self, note_id: &str) -> Result<Option<ReviewNote>, CoreError> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
+                    repo_id, file_path, line_start, line_end, body, severity, resolved, created_at
+             FROM review_notes WHERE id = ?1",
+            params![note_id],
+            row_to_review_note,
+        )
+        .optional()
+        .map_err(storage_err)
+    }
+
+    /// Remembers a repository path; adding it again keeps its first position.
+    pub fn remember_repo(&self, path: &str) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT OR IGNORE INTO remembered_repos (path, added_at) VALUES (?1, ?2)",
+            params![path, now_unix_secs()],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Forgets a repository and drops it from every group.
+    pub fn forget_repo(&self, path: &str) -> Result<bool, CoreError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let removed = tx
+            .execute(
+                "DELETE FROM remembered_repos WHERE path = ?1",
+                params![path],
+            )
+            .map_err(storage_err)?;
+        let groups: Vec<(String, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, repos_json FROM repo_groups")
+                .map_err(storage_err)?;
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(storage_err)?
+                .collect::<Result<_, _>>()
+                .map_err(storage_err)?
+        };
+        for (id, repos_json) in groups {
+            let mut paths: Vec<String> = serde_json::from_str(&repos_json).unwrap_or_default();
+            let before = paths.len();
+            paths.retain(|p| p != path);
+            if paths.len() != before {
+                tx.execute(
+                    "UPDATE repo_groups SET repos_json = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![serde_json::to_string(&paths)?, now_unix_secs(), id],
+                )
+                .map_err(storage_err)?;
+            }
+        }
+        tx.commit().map_err(storage_err)?;
+        Ok(removed > 0)
+    }
+
+    pub fn list_remembered_repos(&self) -> Result<Vec<String>, CoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            // rowid, not added_at: whole seconds tie for repos added together.
+            .prepare("SELECT path FROM remembered_repos ORDER BY rowid ASC")
+            .map_err(storage_err)?;
+        stmt.query_map([], |row| row.get(0))
+            .map_err(storage_err)?
+            .collect::<Result<_, _>>()
+            .map_err(storage_err)
+    }
+
+    pub fn create_group(&self, id: &str, name: &str, repos_json: &str) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO repo_groups (id, name, repos_json, updated_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, name, repos_json, now_unix_secs()],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub fn update_group(&self, id: &str, name: &str, repos_json: &str) -> Result<bool, CoreError> {
+        let conn = self.lock_conn()?;
+        let changed = conn
+            .execute(
+                "UPDATE repo_groups SET name = ?1, repos_json = ?2, updated_at = ?3 WHERE id = ?4",
+                params![name, repos_json, now_unix_secs(), id],
+            )
+            .map_err(storage_err)?;
+        Ok(changed > 0)
+    }
+
+    pub fn set_group_last_options(&self, id: &str, options_json: &str) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE repo_groups SET last_options_json = ?1 WHERE id = ?2",
+            params![options_json, id],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub fn delete_group(&self, id: &str) -> Result<bool, CoreError> {
+        let conn = self.lock_conn()?;
+        let removed = conn
+            .execute("DELETE FROM repo_groups WHERE id = ?1", params![id])
+            .map_err(storage_err)?;
+        Ok(removed > 0)
+    }
+
+    pub fn list_groups(&self) -> Result<Vec<GroupRow>, CoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, repos_json, last_options_json FROM repo_groups
+                 ORDER BY name COLLATE NOCASE ASC, id ASC",
+            )
+            .map_err(storage_err)?;
+        stmt.query_map([], |row| {
+            Ok(GroupRow {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                repos_json: row.get(2)?,
+                last_options_json: row.get(3)?,
+            })
+        })
+        .map_err(storage_err)?
+        .collect::<Result<_, _>>()
+        .map_err(storage_err)
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, CoreError> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage_err)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Snapshot shown by Recent reviews; refreshed whenever the review is used.
+    pub fn save_review_progress(
+        &self,
+        id: &str,
+        reviewed: i64,
+        total: i64,
+        open_notes: i64,
+    ) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE review_sessions SET progress_reviewed = ?1, progress_total = ?2, open_notes = ?3
+             WHERE id = ?4",
+            params![reviewed, total, open_notes, id],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    pub fn list_recent_reviews(&self, limit: usize) -> Result<Vec<RecentReviewRow>, CoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, title, selection_json, last_opened_at, progress_reviewed,
+                        progress_total, open_notes
+                 FROM review_sessions WHERE selection_json IS NOT NULL
+                 ORDER BY last_opened_at DESC, id ASC LIMIT ?1",
+            )
+            .map_err(storage_err)?;
+        stmt.query_map(params![limit as i64], |row| {
+            Ok(RecentReviewRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                selection_json: row.get(2)?,
+                last_opened_at: row.get(3)?,
+                progress_reviewed: row.get(4)?,
+                progress_total: row.get(5)?,
+                open_notes: row.get(6)?,
+            })
+        })
+        .map_err(storage_err)?
+        .collect::<Result<_, _>>()
+        .map_err(storage_err)
+    }
+
+    /// Persists the reviewed flag for a single hunk keyed globally by `content_hash`.
+    pub fn set_hunk_reviewed(
+        &self,
+        content_hash: &str,
+        repo_id: &str,
+        file_path: &str,
+        reviewed: bool,
+    ) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        let now = now_unix_secs();
+        let reviewed_int: i64 = i64::from(reviewed);
+        conn.execute(
+            UPSERT_HUNK_REVIEW_SQL,
+            params![content_hash, repo_id, file_path, reviewed_int, now],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Atomically updates reviewed status for a slice of `(content_hash, repo_id, file_path)` tuples.
+    pub fn bulk_set_reviewed(
+        &self,
+        items: &[(&str, &str, &str)],
+        reviewed: bool,
+    ) -> Result<(), CoreError> {
+        if items.is_empty() {
+            return Ok(());
+        }
+
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let now = now_unix_secs();
+        let reviewed_int: i64 = i64::from(reviewed);
+
+        {
+            let mut stmt = tx.prepare(UPSERT_HUNK_REVIEW_SQL).map_err(storage_err)?;
+
+            for (content_hash, repo_id, file_path) in items {
+                stmt.execute(params![content_hash, repo_id, file_path, reviewed_int, now])
+                    .map_err(storage_err)?;
+            }
+        }
+
+        tx.commit().map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Loads the subset of `content_hashes` currently marked `reviewed = 1`.
+    pub fn load_reviewed_hashes(
+        &self,
+        content_hashes: &[String],
+    ) -> Result<HashSet<String>, CoreError> {
+        if content_hashes.is_empty() {
+            return Ok(HashSet::new());
+        }
+
+        let conn = self.lock_conn()?;
+        let mut reviewed = HashSet::new();
+
+        for chunk in content_hashes.chunks(SQL_PARAM_CHUNK) {
+            let placeholders = sql_placeholders(chunk.len());
+            let sql = format!(
+                "SELECT content_hash FROM hunk_reviews WHERE reviewed = 1 AND content_hash IN ({placeholders})"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
+            let params = chunk
+                .iter()
+                .map(|s| Value::Text(s.clone()))
+                .collect::<Vec<_>>();
+            let rows = stmt
+                .query_map(params_from_iter(params), |row| row.get::<_, String>(0))
+                .map_err(storage_err)?;
+            for row in rows {
+                reviewed.insert(row.map_err(storage_err)?);
+            }
+        }
+
+        Ok(reviewed)
+    }
+
+    /// Creates a new unresolved review note scoped to `repo_stream_key`.
+    pub fn create_note(
+        &self,
+        session_id: &str,
+        repo_stream_key: &str,
+        draft: &ReviewNoteDraft,
+    ) -> Result<ReviewNote, CoreError> {
+        let conn = self.lock_conn()?;
+        let id = next_note_id();
+        let created_at = now_unix_secs();
+        let line_start = draft
+            .line_start
+            .map(|v| i64::try_from(v).map_err(|_| CoreError::Storage("line_start overflow".into())))
+            .transpose()?;
+        let line_end = draft
+            .line_end
+            .map(|v| i64::try_from(v).map_err(|_| CoreError::Storage("line_end overflow".into())))
+            .transpose()?;
+
+        conn.execute(
+            "INSERT INTO review_notes (
+                 id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
+                 repo_id, file_path, line_start, line_end, body, severity, resolved, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13)",
+            params![
+                id,
+                session_id,
+                repo_stream_key,
+                draft.content_hash,
+                draft.chapter_id,
+                draft.hunk_id,
+                draft.repo_id,
+                draft.file_path,
+                line_start,
+                line_end,
+                draft.body,
+                draft.severity,
+                created_at,
+            ],
+        )
+        .map_err(storage_err)?;
+
+        Ok(ReviewNote {
+            id,
+            session_id: session_id.to_string(),
+            repo_stream_key: repo_stream_key.to_string(),
+            chapter_id: draft.chapter_id.clone(),
+            hunk_id: draft.hunk_id.clone(),
+            content_hash: draft.content_hash.clone(),
+            repo_id: draft.repo_id.clone(),
+            file_path: draft.file_path.clone(),
+            line_start: draft.line_start,
+            line_end: draft.line_end,
+            body: draft.body.clone(),
+            severity: draft.severity.clone(),
+            resolved: false,
+            created_at,
+        })
+    }
+
+    /// Updates a note's `body` and/or `resolved` state, returning the updated note.
+    pub fn update_note(
+        &self,
+        note_id: &str,
+        body: Option<&str>,
+        resolved: Option<bool>,
+    ) -> Result<ReviewNote, CoreError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+
+        let existing = tx
+            .query_row(
+                "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
+                        repo_id, file_path, line_start, line_end, body, severity, resolved, created_at
+                 FROM review_notes WHERE id = ?1",
+                params![note_id],
+                row_to_review_note,
+            )
+            .optional()
+            .map_err(storage_err)?
+            .ok_or_else(|| CoreError::NotFound(format!("review note not found: {note_id}")))?;
+
+        let next_body = body.unwrap_or(&existing.body).to_string();
+        let next_resolved = resolved.unwrap_or(existing.resolved);
+
+        tx.execute(
+            "UPDATE review_notes SET body = ?1, resolved = ?2 WHERE id = ?3",
+            params![next_body, i64::from(next_resolved), note_id],
+        )
+        .map_err(storage_err)?;
+
+        tx.commit().map_err(storage_err)?;
+
+        Ok(ReviewNote {
+            body: next_body,
+            resolved: next_resolved,
+            ..existing
+        })
+    }
+
+    /// Deletes a review note by ID, returning `CoreError::NotFound` if no matching row existed.
+    pub fn delete_note(&self, note_id: &str) -> Result<(), CoreError> {
+        let conn = self.lock_conn()?;
+        let affected = conn
+            .execute("DELETE FROM review_notes WHERE id = ?1", params![note_id])
+            .map_err(storage_err)?;
+        if affected == 0 {
+            return Err(CoreError::NotFound(format!(
+                "review note not found: {note_id}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Loads all unresolved notes matching any active `repo_stream_key` and partitions them into:
+    /// - `attached`: notes without a `content_hash` or whose `content_hash` still exists in `ledger`
+    /// - `changed_notes`: notes whose `content_hash` disappeared because lines changed since the last run
+    pub fn load_notes_for_ledger(
+        &self,
+        stream_keys: &[String],
+        ledger: &HunkLedger,
+    ) -> Result<LoadedNotes, CoreError> {
+        let stream_keys = dedupe_keys(stream_keys);
+        if stream_keys.is_empty() {
+            return Ok(LoadedNotes::default());
+        }
+
+        let conn = self.lock_conn()?;
+        let mut notes = Vec::new();
+
+        for chunk in stream_keys.chunks(SQL_PARAM_CHUNK) {
+            let placeholders = sql_placeholders(chunk.len());
+            let sql = format!(
+                "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
+                        repo_id, file_path, line_start, line_end, body, severity, resolved, created_at
+                 FROM review_notes
+                 WHERE resolved = 0 AND repo_stream_key IN ({placeholders})
+                 ORDER BY created_at ASC, id ASC"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
+            let params = chunk
+                .iter()
+                .map(|s| Value::Text(s.clone()))
+                .collect::<Vec<_>>();
+            let rows = stmt
+                .query_map(params_from_iter(params), row_to_review_note)
+                .map_err(storage_err)?;
+            for row in rows {
+                notes.push(row.map_err(storage_err)?);
+            }
+        }
+
+        if stream_keys.len() > SQL_PARAM_CHUNK {
+            notes.sort_by(|a, b| {
+                a.created_at
+                    .cmp(&b.created_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+
+        let ledger_hashes: HashSet<&str> = ledger
+            .files
+            .iter()
+            .flat_map(|file| file.hunks.iter())
+            .map(|hunk| hunk.content_hash.as_str())
+            .collect();
+
+        let mut loaded = LoadedNotes::default();
+        for note in notes {
+            match note.content_hash.as_deref() {
+                Some(hash) if !ledger_hashes.contains(hash) => loaded.changed_notes.push(note),
+                _ => loaded.attached.push(note),
+            }
+        }
+
+        Ok(loaded)
+    }
+
+    /// Marks all unresolved notes for the given `stream_keys` as resolved, returning the count updated.
+    pub fn resolve_all_notes(&self, stream_keys: &[String]) -> Result<usize, CoreError> {
+        let stream_keys = dedupe_keys(stream_keys);
+        if stream_keys.is_empty() {
+            return Ok(0);
+        }
+
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let mut total_resolved = 0usize;
+
+        for chunk in stream_keys.chunks(SQL_PARAM_CHUNK) {
+            let placeholders = sql_placeholders(chunk.len());
+            let sql = format!(
+                "UPDATE review_notes SET resolved = 1 WHERE resolved = 0 AND repo_stream_key IN ({placeholders})"
+            );
+            let params = chunk
+                .iter()
+                .map(|s| Value::Text(s.clone()))
+                .collect::<Vec<_>>();
+            let affected = tx
+                .execute(&sql, params_from_iter(params))
+                .map_err(storage_err)?;
+            total_resolved += affected;
+        }
+
+        tx.commit().map_err(storage_err)?;
+        Ok(total_resolved)
+    }
+
+    /// Retrieves a cached `(ReviewPlan, Option<metrics_json>)` entry from `analysis_cache`.
+    pub fn get_cached_analysis(
+        &self,
+        cache_key: &str,
+    ) -> Result<Option<(ReviewPlan, Option<String>)>, CoreError> {
+        let conn = self.lock_conn()?;
+        let row: Option<(String, Option<String>)> = conn
+            .query_row(
+                "SELECT plan_json, metrics_json FROM analysis_cache WHERE cache_key = ?1",
+                params![cache_key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(storage_err)?;
+
+        match row {
+            Some((plan_json, metrics_json)) => {
+                let plan: ReviewPlan = serde_json::from_str(&plan_json)?;
+                Ok(Some((plan, metrics_json)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Stores or updates a `ReviewPlan` and optional metrics JSON in `analysis_cache`.
+    pub fn put_cached_analysis(
+        &self,
+        cache_key: &str,
+        strategy: &str,
+        provider: &str,
+        model: &str,
+        plan: &ReviewPlan,
+        metrics_json: Option<&str>,
+    ) -> Result<(), CoreError> {
+        let plan_json = serde_json::to_string(plan)?;
+        let now = now_unix_secs();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO analysis_cache (cache_key, strategy, provider, model, plan_json, metrics_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(cache_key) DO UPDATE SET
+                 strategy = excluded.strategy,
+                 provider = excluded.provider,
+                 model = excluded.model,
+                 plan_json = excluded.plan_json,
+                 metrics_json = excluded.metrics_json,
+                 created_at = excluded.created_at",
+            params![
+                cache_key,
+                strategy,
+                provider,
+                model,
+                plan_json,
+                metrics_json,
+                now,
+            ],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Retrieves a cached `ExplainPayload` from `explain_cache`.
+    pub fn get_cached_explain(&self, cache_key: &str) -> Result<Option<ExplainPayload>, CoreError> {
+        let conn = self.lock_conn()?;
+        let payload_json: Option<String> = conn
+            .query_row(
+                "SELECT payload_json FROM explain_cache WHERE cache_key = ?1",
+                params![cache_key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_err)?;
+
+        match payload_json {
+            Some(raw) => Ok(Some(serde_json::from_str(&raw)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Stores or updates an `ExplainPayload` in `explain_cache`.
+    pub fn put_cached_explain(
+        &self,
+        cache_key: &str,
+        payload: &ExplainPayload,
+    ) -> Result<(), CoreError> {
+        let payload_json = serde_json::to_string(payload)?;
+        let format = explain_mode_label(payload.format);
+        let now = now_unix_secs();
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO explain_cache (cache_key, format, payload_json, created_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(cache_key) DO UPDATE SET
+                 format = excluded.format,
+                 payload_json = excluded.payload_json,
+                 created_at = excluded.created_at",
+            params![cache_key, format, payload_json, now],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
+    fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, CoreError> {
+        self.conn
+            .lock()
+            .map_err(|_| CoreError::Storage("database mutex poisoned".to_string()))
+    }
+}
+
+fn dedupe_keys(keys: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    keys.iter()
+        .filter(|key| seen.insert(key.as_str()))
+        .cloned()
+        .collect()
+}
+
+fn init_connection(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "PRAGMA busy_timeout = 5000;
+         PRAGMA journal_mode = WAL;
+         PRAGMA foreign_keys = ON;
+
+         CREATE TABLE IF NOT EXISTS review_sessions (
+             id TEXT PRIMARY KEY,
+             session_key TEXT NOT NULL,
+             targets_json TEXT,
+             spec_hashes_json TEXT,
+             last_opened_at INTEGER
+         );
+
+         CREATE TABLE IF NOT EXISTS hunk_reviews (
+             content_hash TEXT PRIMARY KEY,
+             repo_id TEXT,
+             file_path TEXT,
+             reviewed INTEGER NOT NULL,
+             updated_at INTEGER
+         );
+
+         CREATE TABLE IF NOT EXISTS review_notes (
+             id TEXT PRIMARY KEY,
+             session_id TEXT,
+             repo_stream_key TEXT NOT NULL,
+             content_hash TEXT,
+             chapter_id TEXT,
+             hunk_id TEXT,
+             repo_id TEXT,
+             file_path TEXT,
+             line_start INTEGER,
+             line_end INTEGER,
+             body TEXT NOT NULL,
+             severity TEXT,
+             resolved INTEGER NOT NULL DEFAULT 0,
+             created_at INTEGER
+         );
+
+         CREATE INDEX IF NOT EXISTS idx_review_notes_stream_resolved
+             ON review_notes (repo_stream_key, resolved);
+
+         CREATE TABLE IF NOT EXISTS analysis_cache (
+             cache_key TEXT PRIMARY KEY,
+             strategy TEXT,
+             provider TEXT,
+             model TEXT,
+             plan_json TEXT NOT NULL,
+             metrics_json TEXT,
+             created_at INTEGER
+         );
+
+         CREATE TABLE IF NOT EXISTS explain_cache (
+             cache_key TEXT PRIMARY KEY,
+             format TEXT,
+             payload_json TEXT NOT NULL,
+             created_at INTEGER
+         );
+
+         CREATE TABLE IF NOT EXISTS remembered_repos (
+             path TEXT PRIMARY KEY,
+             added_at INTEGER
+         );
+
+         CREATE TABLE IF NOT EXISTS repo_groups (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             repos_json TEXT NOT NULL,
+             last_options_json TEXT,
+             updated_at INTEGER
+         );
+
+         CREATE TABLE IF NOT EXISTS app_settings (
+             key TEXT PRIMARY KEY,
+             value TEXT NOT NULL
+         );",
+    )
+    .map_err(storage_err)?;
+
+    // Idempotently upgrade older review_notes schemas that lacked hunk_id or severity.
+    ensure_column(conn, "review_notes", "hunk_id", "TEXT")?;
+    ensure_column(conn, "review_notes", "severity", "TEXT")?;
+    ensure_column(conn, "review_sessions", "selection_json", "TEXT")?;
+    ensure_column(conn, "review_sessions", "title", "TEXT")?;
+    ensure_column(conn, "review_sessions", "progress_reviewed", "INTEGER")?;
+    ensure_column(conn, "review_sessions", "progress_total", "INTEGER")?;
+    ensure_column(conn, "review_sessions", "open_notes", "INTEGER")?;
+
+    Ok(())
+}
+
+fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    col_type: &str,
+) -> Result<(), CoreError> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&pragma).map_err(storage_err)?;
+    let existing = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(storage_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_err)?;
+
+    if !existing.iter().any(|name| name == column) {
+        let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {col_type}");
+        conn.execute(&alter, []).map_err(storage_err)?;
+    }
+    Ok(())
+}
+
+fn row_to_review_note(row: &Row<'_>) -> rusqlite::Result<ReviewNote> {
+    let line_start = row
+        .get::<_, Option<i64>>(8)?
+        .and_then(|v| usize::try_from(v).ok());
+    let line_end = row
+        .get::<_, Option<i64>>(9)?
+        .and_then(|v| usize::try_from(v).ok());
+    let resolved_int: i64 = row.get(12)?;
+
+    Ok(ReviewNote {
+        id: row.get(0)?,
+        session_id: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+        repo_stream_key: row.get(2)?,
+        content_hash: row.get(3)?,
+        chapter_id: row.get(4)?,
+        hunk_id: row.get(5)?,
+        repo_id: row.get(6)?,
+        file_path: row.get(7)?,
+        line_start,
+        line_end,
+        body: row.get(10)?,
+        severity: row.get(11)?,
+        resolved: resolved_int != 0,
+        created_at: row.get::<_, Option<i64>>(13)?.unwrap_or(0),
+    })
+}
+
+fn sql_placeholders(count: usize) -> String {
+    std::iter::repeat_n("?", count)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn explain_mode_label(mode: ExplainMode) -> &'static str {
+    match mode {
+        ExplainMode::Auto => "auto",
+        ExplainMode::Example => "example",
+        ExplainMode::Diagram => "diagram",
+        ExplainMode::InteractiveHtml => "interactive_html",
+        ExplainMode::Ask => "ask",
+    }
+}
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+fn next_note_id() -> String {
+    let seq = NOTE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&std::process::id().to_le_bytes());
+    hasher.update(&nanos.to_le_bytes());
+    hasher.update(&seq.to_le_bytes());
+    let hex = hasher.finalize().to_hex();
+    format!("note-{}", &hex[..16])
+}
+
+fn storage_err(err: rusqlite::Error) -> CoreError {
+    CoreError::Storage(err.to_string())
+}

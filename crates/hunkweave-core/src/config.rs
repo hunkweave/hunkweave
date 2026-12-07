@@ -1,0 +1,211 @@
+use std::env;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use serde::{Deserialize, Serialize};
+
+use crate::types::CoreError;
+
+const DEFAULT_STRATEGY: &str = "digest-ai";
+const DEFAULT_PROVIDER: &str = "auto";
+const DEFAULT_CLAUDE_BIN: &str = "claude";
+const DEFAULT_CODEX_BIN: &str = "codex";
+const DEFAULT_AGY_BIN: &str = "agy";
+const DEFAULT_EDITOR_URI_TEMPLATE: &str = "vscode://file/{abs_path}:{line}";
+const DEFAULT_CLI_TIMEOUT_SECS: u64 = 300;
+const DEFAULT_BULK_LINE_THRESHOLD: usize = 1500;
+
+const ALLOWED_EDITOR_URI_SCHEMES: &[&str] = &[
+    "vscode:",
+    "vscode-insiders:",
+    "cursor:",
+    "zed:",
+    "windsurf:",
+    "idea:",
+    "jetbrains:",
+    "pycharm:",
+    "webstorm:",
+    "goland:",
+    "clion:",
+    "rustrover:",
+    "subl:",
+    "atom:",
+    "emacs:",
+    "vim:",
+    "mvim:",
+    "nvim:",
+    "txmt:",
+    "nova:",
+    "fleet:",
+    "antigravity:",
+];
+
+/// Returns `true` when `template` uses an allowlisted editor URI scheme and contains no control characters.
+pub fn is_safe_editor_uri_template(template: &str) -> bool {
+    let trimmed = template.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    ALLOWED_EDITOR_URI_SCHEMES
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+}
+
+/// User configuration loaded from `$XDG_CONFIG_HOME/hunkweave/config.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub default_strategy: String,
+    pub default_provider: String,
+    pub default_model: Option<String>,
+    pub claude_bin: String,
+    pub codex_bin: String,
+    pub agy_bin: String,
+    pub editor_uri_template: String,
+    pub cli_timeout_secs: u64,
+    pub bulk_line_threshold: usize,
+    pub custom_sensitive_globs: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            default_strategy: DEFAULT_STRATEGY.to_string(),
+            default_provider: DEFAULT_PROVIDER.to_string(),
+            default_model: None,
+            claude_bin: DEFAULT_CLAUDE_BIN.to_string(),
+            codex_bin: DEFAULT_CODEX_BIN.to_string(),
+            agy_bin: DEFAULT_AGY_BIN.to_string(),
+            editor_uri_template: DEFAULT_EDITOR_URI_TEMPLATE.to_string(),
+            cli_timeout_secs: DEFAULT_CLI_TIMEOUT_SECS,
+            bulk_line_threshold: DEFAULT_BULK_LINE_THRESHOLD,
+            custom_sensitive_globs: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    /// Parses a TOML configuration string, filling omitted fields with defaults.
+    pub fn from_toml_str(raw: &str) -> Result<Self, CoreError> {
+        let cfg: Self = toml::from_str(raw)?;
+        if !is_safe_editor_uri_template(&cfg.editor_uri_template) {
+            return Err(CoreError::InvalidConfig(
+                "editor_uri_template must use an allowlisted editor URI scheme (e.g. vscode://, cursor://, zed://, idea://)".to_string(),
+            ));
+        }
+        Ok(cfg)
+    }
+
+    /// Returns `$XDG_CONFIG_HOME/hunkweave/config.toml` or `~/.config/hunkweave/config.toml`.
+    pub fn default_config_path() -> Option<PathBuf> {
+        xdg_dir("XDG_CONFIG_HOME", ".config").map(|dir| dir.join("hunkweave").join("config.toml"))
+    }
+
+    /// Returns `$XDG_DATA_HOME/hunkweave` or `~/.local/share/hunkweave`.
+    pub fn default_data_dir() -> Option<PathBuf> {
+        xdg_dir("XDG_DATA_HOME", ".local/share").map(|dir| dir.join("hunkweave"))
+    }
+
+    /// Returns `$XDG_CACHE_HOME/hunkweave` or `~/.cache/hunkweave`.
+    pub fn default_cache_dir() -> Option<PathBuf> {
+        xdg_dir("XDG_CACHE_HOME", ".cache").map(|dir| dir.join("hunkweave"))
+    }
+
+    /// Loads configuration from `path_override`, or from XDG discovery, falling back to `Config::default()`.
+    pub fn load_or_default(path_override: Option<&Path>) -> Result<Self, CoreError> {
+        if let Some(path) = path_override {
+            let contents = fs::read_to_string(path)?;
+            return Self::from_toml_str(&contents);
+        }
+
+        if let Some(default_path) = Self::default_config_path()
+            && default_path.exists()
+        {
+            let contents = fs::read_to_string(&default_path)?;
+            return Self::from_toml_str(&contents);
+        }
+
+        Ok(Self::default())
+    }
+}
+
+fn xdg_dir(env_key: &str, home_fallback_suffix: &str) -> Option<PathBuf> {
+    if let Some(val) = env::var_os(env_key)
+        && !val.is_empty()
+    {
+        return Some(PathBuf::from(val));
+    }
+    env::var_os("HOME")
+        .filter(|val| !val.is_empty())
+        .map(|home| PathBuf::from(home).join(home_fallback_suffix))
+}
+
+/// Per-repository `.hunkweaveignore` matcher using `.gitignore` glob semantics.
+#[derive(Debug, Clone)]
+pub struct IgnoreMatcher {
+    root: PathBuf,
+    gitignore: Gitignore,
+}
+
+impl IgnoreMatcher {
+    /// Loads `<root>/.hunkweaveignore` if present; returns an empty matcher if absent.
+    pub fn from_repo_root(root: &Path) -> Result<Self, CoreError> {
+        let mut builder = GitignoreBuilder::new(root);
+        let ignore_file = root.join(".hunkweaveignore");
+        if ignore_file.exists()
+            && let Some(err) = builder.add(&ignore_file)
+        {
+            return Err(CoreError::Ignore(err));
+        }
+        let gitignore = builder.build()?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            gitignore,
+        })
+    }
+
+    /// Builds a matcher from an explicit list of `.gitignore`-style patterns.
+    pub fn from_patterns(root: &Path, patterns: &[String]) -> Result<Self, CoreError> {
+        let mut builder = GitignoreBuilder::new(root);
+        for raw in patterns {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            builder.add_line(None, trimmed)?;
+        }
+        let gitignore = builder.build()?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            gitignore,
+        })
+    }
+
+    /// Returns `true` if `rel_path` matches a `.hunkweaveignore` rule.
+    pub fn is_ignored(&self, rel_path: &Path) -> bool {
+        let normalized = normalize_rel_path(rel_path);
+        if normalized.as_os_str().is_empty() {
+            return false;
+        }
+        let full_path = self.root.join(&normalized);
+        self.gitignore
+            .matched_path_or_any_parents(&full_path, false)
+            .is_ignore()
+    }
+}
+
+fn normalize_rel_path(rel_path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in rel_path.components() {
+        match component {
+            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
