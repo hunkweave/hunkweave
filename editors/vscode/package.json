@@ -2,7 +2,7 @@
   "name": "hunkweave",
   "displayName": "Hunkweave",
   "description": "Story-driven local code review cockpit inside VS Code, Cursor, and Windsurf",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "publisher": "hunkweave",
   "author": {
     "name": "Mohamed Samir",

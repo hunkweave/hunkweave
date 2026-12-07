@@ -360,6 +360,9 @@ jobs:
           ' "$vsix_ver"
 
           mkdir -p vsix-out
+          rm -rf editors/vscode/bin
+          (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-universal.vsix")
+
           package_target() {
             vsce_target="$1"
             rust_target="$2"
@@ -376,7 +379,7 @@ jobs:
             else
               tar -xzf "$archive" -C editors/vscode/bin --strip-components=1 "hunkweave-${tag}-${rust_target}/hunkweave"
             fi
-            (cd editors/vscode && npx --yes @vscode/vsce package --no-dependencies --target "$vsce_target" ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-${vsce_target}.vsix")
+            (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies --target "$vsce_target" ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-${vsce_target}.vsix")
           }
 
           package_target linux-x64 x86_64-unknown-linux-musl tar.gz
@@ -390,9 +393,7 @@ jobs:
           files: vsix-out/*.vsix
       - name: Publish to VS Code Marketplace
         run: |
-          for vsix in vsix-out/*.vsix; do
-            npx --yes @vscode/vsce@latest publish --oidc --packagePath "$vsix" ${{ steps.pkg.outputs.pre_flag }}
-          done
+          npx --yes @vscode/vsce@latest publish --oidc --packagePath vsix-out/*.vsix ${{ steps.pkg.outputs.pre_flag }}
       - name: Publish to Open VSX
         if: env.OVSX_PAT != ''
         run: |
@@ -403,7 +404,7 @@ jobs:
   jetbrains:
     # Builds the JetBrains IDE plugin .zip, attaches it to the GitHub Release,
     # and publishes to JetBrains Marketplace when JETBRAINS_TOKEN is set.
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
     needs: [web, release]
     runs-on: ubuntu-latest
     permissions:

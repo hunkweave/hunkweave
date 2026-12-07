@@ -61,10 +61,9 @@ jobs:
           path: editors/jetbrains/build/distributions/*.zip
       - name: Attach JetBrains plugin zip to GitHub Release
         if: inputs.tag != ''
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag }}
-          files: editors/jetbrains/build/distributions/*.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" editors/jetbrains/build/distributions/*.zip --clobber
       - name: Publish to JetBrains Marketplace
         if: inputs.publish && env.JETBRAINS_TOKEN != ''
         working-directory: editors/jetbrains

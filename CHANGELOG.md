@@ -5,6 +5,13 @@ All notable changes to `hunkweave` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.4] - 2026-12-07
+
+### Fixed
+
+- **VS Code Multi-Platform + Universal Marketplace Publishing**: Publish a universal fallback `.vsix` alongside all platform `.vsix` packages in a single `vsce publish` invocation so Linux/macOS/Windows clients resolve README, icon, and matching binaries cleanly.
+- **JetBrains Plugin Build & Release Attachment**: Fixed Kotlin 2024.3 `FileEditor.setState` and `FormBuilder.addComponentFillVertically` compile errors, and made manual `jetbrains.yml` release attachments explicit.
+
 ## [0.1.0-alpha.3] - 2026-12-07
 
 ### Added

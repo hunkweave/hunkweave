@@ -683,7 +683,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
 name = "hunkweave-ai"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "async-trait",
  "blake3",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "hunkweave-ast"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "hunkweave-core",
  "serde",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "hunkweave-cli"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "async-trait",
  "clap",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "hunkweave-core"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "async-trait",
  "blake3",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "hunkweave-server"
-version = "0.1.0-alpha.3"
+version = "0.1.0-alpha.4"
 dependencies = [
  "async-trait",
  "axum",
