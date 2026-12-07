@@ -26,6 +26,7 @@ import {
   type FocusFileItem,
   type MinimapStyle,
 } from "../../lib/diff";
+import { isIdeHost, openInIdeDiff, openInIdeEditor } from "../../lib/ideBridge";
 import { renderInline } from "../../lib/markdown";
 import { ChangeNavigatorBar } from "../diff/ChangeNavigatorBar";
 import { FileMinimap } from "../diff/FileMinimap";
@@ -42,6 +43,7 @@ import {
   IconExternalLink,
   IconFileSummary,
   IconSparkles,
+  IconSplit,
 } from "../ui/Icons";
 import type { FileSummaryState } from "./FileSummaryDrawer";
 
@@ -634,14 +636,39 @@ export function ChapterView(props: ChapterViewProps) {
                       No local checkout
                     </span>
                   ) : (
-                    <a
-                      href={buildEditorUri(editorUriTemplate, repo?.root, file.rel_path, hunks[0]?.new_start ?? 1)}
-                      aria-label="Open in Editor"
-                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                      title={`Open ${file.rel_path} in your editor`}
-                    >
-                      <IconExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                    <>
+                      {isIdeHost() && repo?.root && (
+                        <button
+                          type="button"
+                          onClick={() => openInIdeDiff(repo.root, file.rel_path, file.status)}
+                          aria-label="Open Native Diff"
+                          title={`Open native IDE diff for ${file.rel_path}`}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                        >
+                          <IconSplit className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {isIdeHost() && repo?.root ? (
+                        <button
+                          type="button"
+                          onClick={() => openInIdeEditor(repo.root, file.rel_path, hunks[0]?.new_start ?? 1)}
+                          aria-label="Open in Editor"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                          title={`Open ${file.rel_path} in your editor`}
+                        >
+                          <IconExternalLink className="h-3.5 w-3.5" />
+                        </button>
+                      ) : (
+                        <a
+                          href={buildEditorUri(editorUriTemplate, repo?.root, file.rel_path, hunks[0]?.new_start ?? 1)}
+                          aria-label="Open in Editor"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                          title={`Open ${file.rel_path} in your editor`}
+                        >
+                          <IconExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </>
                   )}
                   <button
                     type="button"

@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { parseHandshakeLine, rewriteWebviewHtml } from "../handshake.js";
+
+describe("parseHandshakeLine", () => {
+  it("parses valid JSON handshake lines and strips trailing slashes", () => {
+    const line = JSON.stringify({
+      api_version: 1,
+      server_version: "0.1.0-alpha.2",
+      port: 4173,
+      base_url: "http://127.0.0.1:4173/",
+      token: "secret-token",
+      pid: 12345,
+    });
+    expect(parseHandshakeLine(line)).toEqual({
+      api_version: 1,
+      server_version: "0.1.0-alpha.2",
+      port: 4173,
+      base_url: "http://127.0.0.1:4173",
+      token: "secret-token",
+      pid: 12345,
+    });
+  });
+
+  it("rejects non-JSON or incomplete lines", () => {
+    expect(parseHandshakeLine("not json")).toBeNull();
+    expect(parseHandshakeLine('{"port": 4173}')).toBeNull();
+  });
+});
+
+describe("rewriteWebviewHtml", () => {
+  it("rewrites root asset URLs, injects CSP, and safely serializes initial path", () => {
+    const raw = `<!doctype html><html><head><script type="module" src="/assets/index.js"></script><link rel="stylesheet" href="/assets/index.css"></head><body><div id="root"></div></body></html>`;
+    const out = rewriteWebviewHtml(
+      raw,
+      (rel) => `vscode-webview://host/${rel}`,
+      "vscode-webview://host",
+      "/r/rev-1</script>"
+    );
+
+    expect(out).toContain('src="vscode-webview://host/assets/index.js"');
+    expect(out).toContain('href="vscode-webview://host/assets/index.css"');
+    expect(out).toContain("Content-Security-Policy");
+    expect(out).toContain("\\u003c/script>");
+  });
+});

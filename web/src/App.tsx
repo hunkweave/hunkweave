@@ -47,10 +47,12 @@ import { RuntimeModelPopover } from "./components/layout/RuntimeModelPopover";
 import { ShortcutsDialog } from "./components/layout/ShortcutsDialog";
 import { ViewSettingsPopover, type ViewSettings } from "./components/layout/ViewSettingsPopover";
 import { AgentPromptModal } from "./components/notes/AgentPromptModal";
+import { isIdeHost, notifyIdeReviewProgress } from "./lib/ideBridge";
 import { renderInline } from "./lib/markdown";
 
 export interface AppProps {
   api?: HunkweaveApi;
+  onNavigateHome?: () => void;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -116,7 +118,7 @@ export function runTargetLabel(
   return provider;
 }
 
-export function App({ api: rawApi = hunkweaveApi }: AppProps) {
+export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
   const [closedByServer, setClosedByServer] = useState(false);
   const api = useMemo(() => watchNotOpen(rawApi, () => setClosedByServer(true)), [rawApi]);
   const [session, setSession] = useState<SessionResponse | null>(null);
@@ -1309,6 +1311,12 @@ export function App({ api: rawApi = hunkweaveApi }: AppProps) {
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
+  const sessionReviewId = session?.review_id ?? null;
+  useEffect(() => {
+    if (!isIdeHost() || !sessionReviewId) return;
+    notifyIdeReviewProgress(reviewedHunkCount, totalHunkCount, sessionReviewId);
+  }, [reviewedHunkCount, totalHunkCount, sessionReviewId]);
+
   const updateNoteEverywhere = (updated: ReviewNote) => {
     setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
     setChangedNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
@@ -1404,6 +1412,7 @@ export function App({ api: rawApi = hunkweaveApi }: AppProps) {
         hasStartedReview={reviewedHunkCount > 0}
         onStartOrContinueFocus={startOrContinueFocus}
         onPauseFocus={pauseFocus}
+        onNavigateHome={onNavigateHome}
       />
 
       <AnalysisPopover

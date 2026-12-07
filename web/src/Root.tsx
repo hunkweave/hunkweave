@@ -1,8 +1,29 @@
+import { useEffect, useState } from "react";
 import { App } from "./App";
 import { createHunkweaveApi, reviewIdFromPath } from "./lib/api";
+import { getInitialIdePath, isIdeHost, subscribeIdeNavigate } from "./lib/ideBridge";
 import { StartScreen } from "./components/start/StartScreen";
 
 export function Root({ pathname = window.location.pathname }: { pathname?: string }) {
-  const reviewId = reviewIdFromPath(pathname);
-  return reviewId ? <App api={createHunkweaveApi(reviewId)} /> : <StartScreen />;
+  const ideHost = isIdeHost();
+  const [idePath, setIdePath] = useState<string>(() => getInitialIdePath() ?? pathname);
+
+  useEffect(() => {
+    if (!ideHost) return;
+    return subscribeIdeNavigate((nextPath) => {
+      setIdePath(nextPath);
+    });
+  }, [ideHost]);
+
+  const activePathname = ideHost ? idePath : pathname;
+  const reviewId = reviewIdFromPath(activePathname);
+  return reviewId ? (
+    <App
+      key={reviewId}
+      api={createHunkweaveApi(reviewId)}
+      onNavigateHome={ideHost ? () => setIdePath("/") : undefined}
+    />
+  ) : (
+    <StartScreen navigate={ideHost ? (url) => setIdePath(url) : undefined} />
+  );
 }

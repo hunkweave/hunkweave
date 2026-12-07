@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
 import { detectLanguageFromPath } from "../../lib/diff";
+import { isIdeHost } from "../../lib/ideBridge";
 import { Markdown } from "../../lib/markdown";
 import {
   ensureShikiLanguage,
@@ -702,7 +703,7 @@ export function ExplainDrawer({
                     title="Explain Selection Interactive Widget"
                     sandbox="allow-scripts"
                     referrerPolicy="no-referrer"
-                    {...(payload.widget_url
+                    {...(payload.widget_url && (!isIdeHost() || !payload.sanitized_html)
                       ? { src: payload.widget_url }
                       : { srcDoc: payload.sanitized_html ?? undefined })}
                     style={{ height: `${iframeHeight}px` }}

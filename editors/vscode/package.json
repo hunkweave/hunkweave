@@ -1,0 +1,168 @@
+{
+  "name": "hunkweave",
+  "displayName": "Hunkweave",
+  "description": "Story-driven local code review cockpit inside VS Code, Cursor, and Windsurf",
+  "version": "0.0.3",
+  "publisher": "hunkweave",
+  "author": {
+    "name": "Mohamed Samir",
+    "url": "https://github.com/MohamedSamir245"
+  },
+  "icon": "media/icon.png",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hunkweave/hunkweave.git"
+  },
+  "homepage": "https://github.com/hunkweave/hunkweave",
+  "bugs": {
+    "url": "https://github.com/hunkweave/hunkweave/issues"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "code review",
+    "git",
+    "diff",
+    "pull request",
+    "ai"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "scripts": {
+    "sync-web": "node scripts/sync-web.mjs",
+    "build": "node scripts/sync-web.mjs && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap",
+    "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap --watch",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "vsce package --no-dependencies"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "hunkweave",
+          "title": "Hunkweave",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "hunkweave": [
+        {
+          "id": "hunkweave.actions",
+          "name": "Quick Start"
+        },
+        {
+          "id": "hunkweave.reviews",
+          "name": "Reviews"
+        },
+        {
+          "id": "hunkweave.server",
+          "name": "Server"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "hunkweave.openStart",
+        "title": "Hunkweave: Open Cockpit / Start Screen",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "hunkweave.reviewWorkingTree",
+        "title": "Hunkweave: Review Working Tree",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "hunkweave.reviewStaged",
+        "title": "Hunkweave: Review Staged Changes",
+        "icon": "$(diff-added)"
+      },
+      {
+        "command": "hunkweave.reviewBranchRange",
+        "title": "Hunkweave: Review Branch Range...",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "hunkweave.reviewPr",
+        "title": "Hunkweave: Review Pull Request...",
+        "icon": "$(git-pull-request)"
+      },
+      {
+        "command": "hunkweave.openReview",
+        "title": "Hunkweave: Open Review"
+      },
+      {
+        "command": "hunkweave.refreshSidebar",
+        "title": "Hunkweave: Refresh Reviews",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "hunkweave.restartServer",
+        "title": "Hunkweave: Restart Sidecar Server",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "hunkweave.showLogs",
+        "title": "Hunkweave: Show Output Logs",
+        "icon": "$(output)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "hunkweave.refreshSidebar",
+          "when": "view == hunkweave.reviews",
+          "group": "navigation"
+        },
+        {
+          "command": "hunkweave.restartServer",
+          "when": "view == hunkweave.server",
+          "group": "navigation"
+        },
+        {
+          "command": "hunkweave.showLogs",
+          "when": "view == hunkweave.server",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Hunkweave",
+      "properties": {
+        "hunkweave.binaryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom path to the `hunkweave` CLI binary. Leave blank to use the bundled binary or `hunkweave` from PATH."
+        },
+        "hunkweave.defaultStrategy": {
+          "type": "string",
+          "enum": [
+            "default",
+            "digest-ai",
+            "ast-hybrid",
+            "none"
+          ],
+          "default": "default",
+          "description": "Analysis strategy used by Quick Start actions (`default` follows Hunkweave's own config/defaults)."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/vscode": "^1.90.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

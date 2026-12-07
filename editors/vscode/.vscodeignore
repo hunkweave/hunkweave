@@ -1,0 +1,7 @@
+src/
+node_modules/
+scripts/
+tsconfig.json
+*.tsbuildinfo
+*.vsix
+dist/*.map

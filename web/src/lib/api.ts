@@ -22,6 +22,12 @@ import type {
   SessionResponse,
   UpdateNoteRequest,
 } from "../types/api";
+import {
+  idePostSseStream,
+  ideRequestJson,
+  ideStreamAnalysis,
+  isIdeHost,
+} from "./ideBridge";
 
 export interface HunkweaveApi {
   getSession(): Promise<SessionResponse>;
@@ -129,6 +135,9 @@ async function parseErrorResponse(response: Response): Promise<never> {
 }
 
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  if (isIdeHost()) {
+    return ideRequestJson<T>(url, init);
+  }
   const response = await fetch(url, {
     credentials: "same-origin",
     headers: {
@@ -154,6 +163,9 @@ async function postSseStream<TReq, TRes>(
     signal?: AbortSignal;
   }
 ): Promise<TRes> {
+  if (isIdeHost()) {
+    return idePostSseStream<TReq, TRes>(url, req, opts);
+  }
   const response = await fetch(url, {
     method: "POST",
     credentials: "same-origin",
@@ -280,6 +292,9 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
     },
 
     streamAnalysis(onProgress, onError) {
+      if (isIdeHost()) {
+        return ideStreamAnalysis(u("/analysis/stream"), onProgress, onError);
+      }
       const source = new EventSource(u("/analysis/stream"), {
         withCredentials: true,
       });
@@ -421,6 +436,12 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
     },
 
     async closeAskChatSession(sessionId) {
+      if (isIdeHost()) {
+        await ideRequestJson<void>(u(`/explain/chat/session/${encodeURIComponent(sessionId)}`), {
+          method: "DELETE",
+        });
+        return;
+      }
       const response = await fetch(u(`/explain/chat/session/${encodeURIComponent(sessionId)}`), {
         method: "DELETE",
         credentials: "same-origin",

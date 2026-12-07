@@ -45,6 +45,7 @@ export interface CockpitHeaderProps {
   hasStartedReview?: boolean;
   onStartOrContinueFocus?: () => void;
   onPauseFocus?: () => void;
+  onNavigateHome?: () => void;
 }
 
 /** Top navigation, coverage progress, diff layout toggles, analysis popover trigger, and actions. */
@@ -76,6 +77,7 @@ export function CockpitHeader({
   hasStartedReview = false,
   onStartOrContinueFocus,
   onPauseFocus,
+  onNavigateHome,
 }: CockpitHeaderProps) {
   return (
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-4 py-2 shadow-2xs">
@@ -83,6 +85,14 @@ export function CockpitHeader({
         <span className="rounded bg-sky-600 px-2 py-0.5 font-mono text-xs font-bold text-white">hunkweave</span>
         <a
           href="/"
+          onClick={
+            onNavigateHome
+              ? (e) => {
+                  e.preventDefault();
+                  onNavigateHome();
+                }
+              : undefined
+          }
           aria-label="New review"
           title="New review"
           className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"

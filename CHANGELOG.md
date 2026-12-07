@@ -5,6 +5,14 @@ All notable changes to `hunkweave` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.3] - 2026-12-07
+
+### Added
+
+- **VS Code / Cursor / Windsurf Extension (`editors/vscode/`)**: Cockpit-in-a-Tab embedding the full Hunkweave UI, minimal Quick Start / Reviews / Server sidebar, multi-root workspace commands, native **Open in Editor** & **Open Native Diff**, status bar review progress (`Hunkweave: X/Y hunks`), Remote-SSH compatibility, and platform-specific `.vsix` bundles with embedded static binaries.
+- **JetBrains IDE Plugin (`editors/jetbrains/`)**: Cockpit-in-a-Tab (JCEF) for IntelliJ IDEA, RustRover, WebStorm, PyCharm, GoLand, and CLion, Quick Start & recent reviews tool window, native file/diff jumps, status bar progress widget, and SHA-256-verified binary auto-download.
+- **Custom Hunkweave Brand Icon**: New transparent squircle icon exported across the VS Code extension, JetBrains plugin, and web cockpit favicon.
+
 ## [0.1.0-alpha.2] - 2026-12-07
 
 ### Added

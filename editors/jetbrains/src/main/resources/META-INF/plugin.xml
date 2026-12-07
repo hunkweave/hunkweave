@@ -1,0 +1,42 @@
+<idea-plugin>
+    <id>dev.hunkweave.jetbrains</id>
+    <name>Hunkweave</name>
+    <vendor url="https://github.com/hunkweave/hunkweave">Hunkweave (Mohamed Samir)</vendor>
+    <description><![CDATA[
+    Story-driven local code review cockpit inside JetBrains IDEs — across single or multi-repository diffs, pull requests, and design specs. Created by Mohamed Samir (<a href="https://github.com/MohamedSamir245">@MohamedSamir245</a>).
+    <ul>
+      <li><b>Cockpit-in-a-Tab</b>: Focused Review Mode, Connected Ribbon, 3-Way Diff, IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, and Ask chat.</li>
+      <li><b>Quick Start Sidebar</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests directly for the active project.</li>
+      <li><b>Native IDE Integration</b>: Jump straight to files/lines in the editor, open native diffs, and track progress in the status bar.</li>
+    </ul>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends optional="true" config-file="hunkweave-git.xml">Git4Idea</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService
+            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveSettings"/>
+        <projectService
+            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveServerService"/>
+
+        <toolWindow
+            id="Hunkweave"
+            anchor="left"
+            icon="/icons/hunkweave.svg"
+            factoryClass="dev.hunkweave.jetbrains.HunkweaveToolWindowFactory"/>
+
+        <fileEditorProvider
+            implementation="dev.hunkweave.jetbrains.HunkweaveCockpitEditorProvider"/>
+
+        <statusBarWidgetFactory
+            id="HunkweaveStatusBar"
+            implementation="dev.hunkweave.jetbrains.HunkweaveStatusBarWidgetFactory"/>
+
+        <applicationConfigurable
+            id="dev.hunkweave.jetbrains.settings"
+            displayName="Hunkweave"
+            parentId="tools"
+            instance="dev.hunkweave.jetbrains.HunkweaveConfigurable"/>
+    </extensions>
+</idea-plugin>

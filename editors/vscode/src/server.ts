@@ -1,0 +1,336 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import readline from "node:readline";
+import * as vscode from "vscode";
+import { resolveHunkweaveBinary, type BinarySource } from "./binary.js";
+import { parseHandshakeLine, type HeadlessHandshake } from "./handshake.js";
+
+export type ServerState =
+  | { status: "stopped"; error?: string }
+  | { status: "starting" }
+  | { status: "running"; handshake: HeadlessHandshake; source: BinarySource };
+
+export interface ApiProxyResult {
+  ok: boolean;
+  status: number;
+  bodyText: string;
+}
+
+/**
+ * Manages the `hunkweave serve --headless --json --exit-on-stdin-eof` child process
+ * and proxies authenticated HTTP and SSE requests using the launch `Bearer` token.
+ */
+export class HunkweaveServerManager implements vscode.Disposable {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private startPromise: Promise<HeadlessHandshake> | null = null;
+  private state: ServerState = { status: "stopped" };
+  private disposed = false;
+  private readonly onDidChangeStatusEmitter = new vscode.EventEmitter<ServerState>();
+  readonly onDidChangeStatus = this.onDidChangeStatusEmitter.event;
+
+  constructor(
+    private readonly extensionPath: string,
+    private readonly output: vscode.OutputChannel
+  ) {}
+
+  getState(): ServerState {
+    return this.state;
+  }
+
+  private setState(next: ServerState): void {
+    this.state = next;
+    this.onDidChangeStatusEmitter.fire(next);
+  }
+
+  async ensureRunning(): Promise<HeadlessHandshake> {
+    if (this.disposed) {
+      throw new Error("Hunkweave extension is shutting down");
+    }
+    if (this.state.status === "running") {
+      return this.state.handshake;
+    }
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+    this.startPromise = this.spawnServer().finally(() => {
+      this.startPromise = null;
+    });
+    return this.startPromise;
+  }
+
+  async restart(): Promise<HeadlessHandshake> {
+    this.stopProcess();
+    return this.ensureRunning();
+  }
+
+  private async spawnServer(): Promise<HeadlessHandshake> {
+    const configuredPath = vscode.workspace
+      .getConfiguration("hunkweave")
+      .get<string>("binaryPath");
+    const resolved = resolveHunkweaveBinary({
+      configuredPath,
+      extensionPath: this.extensionPath,
+    });
+
+    this.output.appendLine(
+      `[sidecar] starting ${resolved.command} (source=${resolved.source})`
+    );
+    this.setState({ status: "starting" });
+
+    const child = spawn(
+      resolved.command,
+      ["serve", "--headless", "--json", "--exit-on-stdin-eof"],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+      }
+    );
+    this.child = child;
+
+    const rl = readline.createInterface({ input: child.stdout });
+    const stderrLines: string[] = [];
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      for (const line of text.split(/\r?\n/)) {
+        if (!line) continue;
+        stderrLines.push(line);
+        if (stderrLines.length > 20) stderrLines.shift();
+        this.output.appendLine(`[server] ${line}`);
+      }
+    });
+
+    return await new Promise<HeadlessHandshake>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        rl.close();
+        this.stopProcess();
+        const errMsg = "Timed out waiting for hunkweave sidecar handshake";
+        this.setState({ status: "stopped", error: errMsg });
+        reject(new Error(errMsg));
+      }, 15_000);
+
+      rl.on("line", (line) => {
+        if (settled) return;
+        const handshake = parseHandshakeLine(line);
+        if (!handshake) {
+          this.output.appendLine(`[stdout] ${line}`);
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        this.output.appendLine(
+          `[sidecar] ready at ${handshake.base_url} (v${handshake.server_version}, pid=${handshake.pid})`
+        );
+        this.setState({
+          status: "running",
+          handshake,
+          source: resolved.source,
+        });
+        resolve(handshake);
+      });
+
+      child.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        rl.close();
+        const hint =
+          (err as NodeJS.ErrnoException).code === "ENOENT"
+            ? `Could not find "${resolved.command}". Set \`hunkweave.binaryPath\` or install hunkweave on PATH.`
+            : `Failed to start hunkweave sidecar: ${err.message}`;
+        this.output.appendLine(`[error] ${hint}`);
+        this.setState({ status: "stopped", error: hint });
+        reject(new Error(hint));
+      });
+
+      child.on("exit", (code, signal) => {
+        rl.close();
+        if (this.child === child) {
+          this.child = null;
+        }
+        const tail = stderrLines.slice(-3).join(" | ");
+        const msg = `hunkweave sidecar exited (code=${code ?? "null"}, signal=${signal ?? "null"})${tail ? `: ${tail}` : ""}`;
+        this.output.appendLine(`[sidecar] ${msg}`);
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          this.setState({ status: "stopped", error: msg });
+          reject(new Error(msg));
+        } else {
+          this.setState({ status: "stopped", error: this.disposed ? undefined : msg });
+        }
+      });
+    });
+  }
+
+  /** Executes a JSON or HTTP API call against the sidecar with Bearer authentication. */
+  async apiRequest(urlPath: string, method = "GET", body?: string): Promise<ApiProxyResult> {
+    const handshake = await this.ensureRunning();
+    const targetUrl = new URL(urlPath, handshake.base_url).toString();
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${handshake.token}`,
+    };
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    const response = await fetch(targetUrl, {
+      method,
+      headers,
+      body,
+    });
+    const bodyText = await response.text();
+    return {
+      ok: response.ok,
+      status: response.status,
+      bodyText,
+    };
+  }
+
+  /** Subscribes to a GET SSE stream (e.g. `/api/r/{id}/analysis/stream`). */
+  async openGetSse(
+    urlPath: string,
+    signal: AbortSignal,
+    onData: (data: string) => void,
+    onError: (message: string) => void
+  ): Promise<void> {
+    try {
+      const handshake = await this.ensureRunning();
+      const targetUrl = new URL(urlPath, handshake.base_url).toString();
+      const response = await fetch(targetUrl, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${handshake.token}`,
+          Accept: "text/event-stream",
+        },
+        signal,
+      });
+      if (!response.ok || !response.body) {
+        const text = await response.text().catch(() => "");
+        onError(text.trim() || `HTTP ${response.status}`);
+        return;
+      }
+      await consumeSseStream(response.body, signal, (_eventName, data) => {
+        onData(data);
+      });
+    } catch (err) {
+      if (signal.aborted) return;
+      onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** Streams a POST SSE endpoint (Explain Selection, Ask chat, File Summary). */
+  async openPostSse(
+    urlPath: string,
+    body: string,
+    signal: AbortSignal,
+    onEvent: (eventName: string, data: string) => void,
+    onDone: () => void,
+    onError: (message: string, status?: number) => void
+  ): Promise<void> {
+    try {
+      const handshake = await this.ensureRunning();
+      const targetUrl = new URL(urlPath, handshake.base_url).toString();
+      const response = await fetch(targetUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${handshake.token}`,
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body,
+        signal,
+      });
+      if (!response.ok || !response.body) {
+        const raw = await response.text().catch(() => "");
+        let message = raw.trim() || `HTTP ${response.status}`;
+        try {
+          const parsed = JSON.parse(raw) as { error?: string };
+          if (parsed.error) message = parsed.error;
+        } catch {
+          // Preserve raw text error.
+        }
+        onError(message, response.status);
+        return;
+      }
+      await consumeSseStream(response.body, signal, onEvent);
+      if (!signal.aborted) {
+        onDone();
+      }
+    } catch (err) {
+      if (signal.aborted) return;
+      onError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private stopProcess(): void {
+    const child = this.child;
+    this.child = null;
+    if (!child) return;
+    try {
+      child.stdin.end();
+    } catch {
+      // Ignore already-closed stdin.
+    }
+    setTimeout(() => {
+      if (!child.killed) {
+        child.kill();
+      }
+    }, 500);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.stopProcess();
+    this.onDidChangeStatusEmitter.dispose();
+  }
+}
+
+async function consumeSseStream(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  onEvent: (eventName: string, data: string) => void
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const dispatchBlock = (block: string) => {
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const rawLine of block.split(/\r?\n/)) {
+      if (!rawLine || rawLine.startsWith(":")) continue;
+      if (rawLine.startsWith("event:")) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith("data:")) {
+        dataLines.push(rawLine.slice(5).trimStart());
+      }
+    }
+    const rawData = dataLines.join("\n");
+    if (!rawData) return;
+    onEvent(eventName, rawData);
+  };
+
+  while (!signal.aborted) {
+    const { value, done } = await reader.read();
+    if (value) {
+      buffer += decoder.decode(value, { stream: !done });
+    } else if (done) {
+      buffer += decoder.decode();
+    }
+
+    let boundary = buffer.search(/\r?\n\r?\n/);
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary);
+      const sepMatch = /^\r?\n\r?\n/.exec(buffer.slice(boundary));
+      buffer = buffer.slice(boundary + (sepMatch ? sepMatch[0].length : 2));
+      if (block.trim()) dispatchBlock(block);
+      boundary = buffer.search(/\r?\n\r?\n/);
+    }
+
+    if (done) {
+      if (buffer.trim()) dispatchBlock(buffer);
+      break;
+    }
+  }
+}
