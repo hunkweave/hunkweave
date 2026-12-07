@@ -1,0 +1,71 @@
+name: JetBrains Plugin
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional existing GitHub Release tag (e.g. v0.1.0-alpha.3) to attach the plugin .zip
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Publish to JetBrains Marketplace (requires JETBRAINS_TOKEN secret)
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  build-jetbrains:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      JETBRAINS_TOKEN: ${{ secrets.JETBRAINS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build web cockpit bundle
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.13
+      - name: Resolve plugin version
+        id: ver
+        run: |
+          tag="${{ inputs.tag }}"
+          if [ -n "$tag" ]; then
+            version="${tag#v}"
+          else
+            version=$(grep -m1 '^pluginVersion=' editors/jetbrains/gradle.properties | cut -d'=' -f2)
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Build & test JetBrains plugin
+        working-directory: editors/jetbrains
+        run: gradle -PpluginVersion="${{ steps.ver.outputs.version }}" test buildPlugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hunkweave-jetbrains-${{ steps.ver.outputs.version }}
+          path: editors/jetbrains/build/distributions/*.zip
+      - name: Attach JetBrains plugin zip to GitHub Release
+        if: inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: editors/jetbrains/build/distributions/*.zip
+      - name: Publish to JetBrains Marketplace
+        if: inputs.publish && env.JETBRAINS_TOKEN != ''
+        working-directory: editors/jetbrains
+        run: gradle -PpluginVersion="${{ steps.ver.outputs.version }}" publishPlugin

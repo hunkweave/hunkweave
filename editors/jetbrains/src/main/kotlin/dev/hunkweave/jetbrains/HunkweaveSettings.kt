@@ -55,7 +55,7 @@ class HunkweaveConfigurable : Configurable {
         return FormBuilder.createFormBuilder()
             .addLabeledComponent("Hunkweave binary path:", bin, 1, false)
             .addLabeledComponent("Default Quick Start strategy:", strategy, 1, false)
-            .addComponentFillVertical(javax.swing.JPanel(), 0)
+            .addComponentFillVertically(javax.swing.JPanel(), 0)
             .panel
     }
 
