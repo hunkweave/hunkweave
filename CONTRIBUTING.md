@@ -35,11 +35,12 @@ cargo check -p hunkweave-server --no-default-features
 
 ## Releasing
 
-1. Bump `version` in `[workspace.package]` in `Cargo.toml`; run `cargo check` to update `Cargo.lock`.
-2. Regenerate the API schema if wire types changed:
+1. Update `CHANGELOG.md` with a `## [X.Y.Z]` section (used directly as the GitHub Release notes when tagging).
+2. Bump `version` in `[workspace.package]` in `Cargo.toml`; run `cargo check` to update `Cargo.lock`.
+3. Regenerate the API schema if wire types changed:
    `cargo run -p hunkweave-cli -- schema --out schemas/hunkweave-api.schema.json`.
-3. Merge to `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. `.github/workflows/release.yml` builds all seven targets (including static Linux musl builds), publishes
+4. Merge to `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+5. `.github/workflows/release.yml` builds all seven targets (including static Linux musl builds), publishes
    the GitHub Release, and on stable tags (no `-` suffix) updates `hunkweave/homebrew-tap` (when `HOMEBREW_TAP_TOKEN`
    is set) and `hunkweave-bin` on the AUR (when `AUR_SSH_PRIVATE_KEY` is set).
    Run the workflow manually (`workflow_dispatch`) to dry-run the builds without releasing.

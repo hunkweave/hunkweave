@@ -134,10 +134,36 @@ jobs:
           merge-multiple: true
       - name: Add API schema for IDE clients
         run: cp schemas/hunkweave-api.schema.json "dist/hunkweave-api.schema.json"
+      - name: Extract release notes from CHANGELOG.md
+        id: changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v ver="$version" '
+            BEGIN { capture = 0 }
+            /^## / {
+              if (capture) exit
+              if (index($0, "## [" ver "]") == 1 || index($0, "## [v" ver "]") == 1) {
+                capture = 1
+                next
+              }
+            }
+            capture { print }
+          ' CHANGELOG.md > release-notes.md
+
+          if [ -s release-notes.md ] && grep -q '[^[:space:]]' release-notes.md; then
+            echo "body_path=release-notes.md" >> "$GITHUB_OUTPUT"
+            echo "generate_notes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "No CHANGELOG.md entry found for ${version}; falling back to generated release notes."
+            rm -f release-notes.md
+            echo "body_path=" >> "$GITHUB_OUTPUT"
+            echo "generate_notes=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: ${{ steps.changelog.outputs.body_path }}
+          generate_release_notes: ${{ steps.changelog.outputs.generate_notes }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: dist/*
 

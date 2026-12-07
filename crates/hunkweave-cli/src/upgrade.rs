@@ -1,0 +1,437 @@
+//! Self-upgrade support for prebuilt `hunkweave` GitHub Release binaries.
+
+use std::error::Error;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Deserialize;
+
+const REPO: &str = "hunkweave/hunkweave";
+const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Options controlling `hunkweave upgrade`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpgradeOptions {
+    /// Explicit release tag (e.g. `v0.1.0-alpha.2` or `0.1.0-alpha.2`).
+    pub version: Option<String>,
+    /// Allow prerelease tags when resolving the latest release.
+    pub prerelease: bool,
+    /// Only check whether a newer release is available without modifying the binary.
+    pub check_only: bool,
+    /// Reinstall even if the resolved tag matches the running version.
+    pub force: bool,
+}
+
+/// Minimal subset of GitHub Releases API fields needed for version resolution.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct GitHubRelease {
+    pub tag_name: String,
+    #[serde(default)]
+    pub draft: bool,
+    #[serde(default)]
+    pub prerelease: bool,
+}
+
+/// RAII temporary directory removed automatically when dropped.
+struct TempDirGuard {
+    path: PathBuf,
+}
+
+impl TempDirGuard {
+    fn create() -> Result<Self, Box<dyn Error>> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path =
+            std::env::temp_dir().join(format!("hunkweave-upgrade-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Normalizes an optional leading `v` and rejects unsafe or invalid release tags.
+pub fn normalize_and_validate_tag(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("release version cannot be empty".to_string());
+    }
+    let normalized = if trimmed.starts_with('v') {
+        trimmed.to_string()
+    } else {
+        format!("v{trimmed}")
+    };
+    if normalized == "v"
+        || normalized.contains("..")
+        || normalized.contains('/')
+        || normalized.contains('\\')
+        || !normalized
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+    {
+        return Err(format!("invalid release tag: {raw}"));
+    }
+    Ok(normalized)
+}
+
+/// Selects the target release tag from a newest-first list of GitHub releases.
+pub fn select_release_tag(releases: &[GitHubRelease], include_prerelease: bool) -> Option<String> {
+    if !include_prerelease
+        && let Some(stable) = releases
+            .iter()
+            .find(|rel| !rel.draft && !rel.prerelease && !rel.tag_name.trim().is_empty())
+    {
+        return Some(stable.tag_name.trim().to_string());
+    }
+    releases
+        .iter()
+        .find(|rel| !rel.draft && !rel.tag_name.trim().is_empty())
+        .map(|rel| rel.tag_name.trim().to_string())
+}
+
+/// Extracts and validates the 64-character lowercase hex SHA-256 digest from checksum output.
+pub fn parse_sha256_digest(contents: &str) -> Result<String, String> {
+    let token = contents
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| "SHA-256 checksum output is empty".to_string())?;
+    if token.len() != 64 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("invalid SHA-256 digest format: {token}"));
+    }
+    Ok(token.to_ascii_lowercase())
+}
+
+/// Builds the release archive name, tarball URL, and `.sha256` URL matching `release.yml`.
+pub fn release_asset_urls(tag: &str, target: &str) -> (String, String, String) {
+    let asset = format!("hunkweave-{tag}-{target}.tar.gz");
+    let base = format!("https://github.com/{REPO}/releases/download/{tag}/{asset}");
+    let sha256 = format!("{base}.sha256");
+    (asset, base, sha256)
+}
+
+/// Returns the release target triple published in GitHub Releases for this platform.
+pub fn current_release_target() -> Result<&'static str, String> {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Ok("x86_64-unknown-linux-musl")
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Ok("aarch64-unknown-linux-musl")
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Ok("x86_64-apple-darwin")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Ok("aarch64-apple-darwin")
+    } else if cfg!(target_os = "windows") {
+        Err("`hunkweave upgrade` is not supported on Windows; download the latest .zip from GitHub Releases".to_string())
+    } else {
+        Err(format!(
+            "unsupported platform for self-upgrade; download binaries manually from https://github.com/{REPO}/releases"
+        ))
+    }
+}
+
+/// Executes `hunkweave upgrade` according to `opts`.
+pub fn run_upgrade(opts: &UpgradeOptions) -> Result<(), Box<dyn Error>> {
+    let target = current_release_target()?;
+    let include_prerelease = opts.prerelease || CURRENT_VERSION.contains('-');
+    let current_tag = format!("v{CURRENT_VERSION}");
+
+    let target_tag = match &opts.version {
+        Some(raw) => normalize_and_validate_tag(raw)?,
+        None => resolve_latest_release_tag(include_prerelease)?,
+    };
+
+    if opts.check_only {
+        if target_tag == current_tag {
+            println!("hunkweave is up to date ({current_tag}).");
+        } else {
+            println!("Update available: {current_tag} -> {target_tag}");
+        }
+        return Ok(());
+    }
+
+    if target_tag == current_tag && !opts.force {
+        println!("hunkweave is already up to date ({current_tag}).");
+        return Ok(());
+    }
+
+    let (asset_name, tarball_url, sha_url) = release_asset_urls(&target_tag, target);
+    let tmp = TempDirGuard::create()?;
+    let tarball_path = tmp.path().join(&asset_name);
+    let sha_path = tmp.path().join(format!("{asset_name}.sha256"));
+
+    println!("Downloading hunkweave {target_tag} ({target})...");
+    download_to_file(&tarball_url, &tarball_path)?;
+    download_to_file(&sha_url, &sha_path)?;
+
+    let expected_raw = fs::read_to_string(&sha_path)?;
+    let expected_digest = parse_sha256_digest(&expected_raw)?;
+    let actual_digest = compute_file_sha256(&tarball_path)?;
+    if expected_digest != actual_digest {
+        return Err(format!(
+            "SHA-256 checksum mismatch for {asset_name}: expected {expected_digest}, got {actual_digest}"
+        )
+        .into());
+    }
+
+    extract_tar_gz(&tarball_path, tmp.path())?;
+    let extracted_bin = tmp
+        .path()
+        .join(format!("hunkweave-{target_tag}-{target}"))
+        .join("hunkweave");
+    if !extracted_bin.is_file() {
+        return Err(format!(
+            "extracted archive did not contain expected binary at {}",
+            extracted_bin.display()
+        )
+        .into());
+    }
+
+    let current_exe = fs::canonicalize(std::env::current_exe()?)?;
+    replace_executable_atomically(&extracted_bin, &current_exe)?;
+
+    println!(
+        "Upgraded hunkweave from {current_tag} to {target_tag} ({}).",
+        current_exe.display()
+    );
+    Ok(())
+}
+
+fn resolve_latest_release_tag(include_prerelease: bool) -> Result<String, Box<dyn Error>> {
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=20");
+    let output = Command::new("curl")
+        .args([
+            "-fsSL",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: hunkweave-cli",
+            &url,
+        ])
+        .output()
+        .map_err(|err| format!("failed to run curl to check GitHub Releases: {err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "failed to query GitHub Releases ({}): {}",
+            output.status,
+            stderr.trim()
+        )
+        .into());
+    }
+
+    let releases: Vec<GitHubRelease> = serde_json::from_slice(&output.stdout)?;
+    select_release_tag(&releases, include_prerelease).ok_or_else(|| {
+        format!("no published release found at https://github.com/{REPO}/releases").into()
+    })
+}
+
+fn download_to_file(url: &str, dest: &Path) -> Result<(), Box<dyn Error>> {
+    let output = Command::new("curl")
+        .args([
+            "-fsSL",
+            "-H",
+            "User-Agent: hunkweave-cli",
+            "-o",
+            &dest.to_string_lossy(),
+            url,
+        ])
+        .output()
+        .map_err(|err| format!("failed to execute curl: {err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("failed to download {url}: {}", stderr.trim()).into());
+    }
+    Ok(())
+}
+
+fn compute_file_sha256(path: &Path) -> Result<String, Box<dyn Error>> {
+    if let Ok(output) = Command::new("sha256sum").arg(path).output()
+        && output.status.success()
+    {
+        return Ok(parse_sha256_digest(&String::from_utf8_lossy(
+            &output.stdout,
+        ))?);
+    }
+
+    if let Ok(output) = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(path)
+        .output()
+        && output.status.success()
+    {
+        return Ok(parse_sha256_digest(&String::from_utf8_lossy(
+            &output.stdout,
+        ))?);
+    }
+
+    Err("neither `sha256sum` nor `shasum` is available to verify the downloaded binary".into())
+}
+
+fn extract_tar_gz(archive: &Path, dest_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let output = Command::new("tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest_dir)
+        .output()
+        .map_err(|err| format!("failed to execute tar: {err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("failed to extract {}: {}", archive.display(), stderr.trim()).into());
+    }
+    Ok(())
+}
+
+fn replace_executable_atomically(new_bin: &Path, dest_exe: &Path) -> Result<(), Box<dyn Error>> {
+    let parent = dest_exe.parent().ok_or_else(|| {
+        format!(
+            "cannot determine parent directory of {}",
+            dest_exe.display()
+        )
+    })?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staging = parent.join(format!(".hunkweave.upgrade.{}.{nanos}", std::process::id()));
+
+    let write_res = (|| -> Result<(), std::io::Error> {
+        let bytes = fs::read(new_bin)?;
+        let mut file = File::create(&staging)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::rename(&staging, dest_exe)?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&staging);
+        if err.kind() == std::io::ErrorKind::PermissionDenied {
+            return Err(format!(
+                "permission denied updating {} — re-run with `sudo hunkweave upgrade`, or run `brew upgrade hunkweave` if installed via Homebrew",
+                dest_exe.display()
+            )
+            .into());
+        }
+        return Err(err.into());
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_tag_adds_prefix_and_rejects_unsafe_inputs() {
+        assert_eq!(
+            normalize_and_validate_tag("0.1.0-alpha.2").unwrap(),
+            "v0.1.0-alpha.2"
+        );
+        assert_eq!(normalize_and_validate_tag(" v1.2.3 ").unwrap(), "v1.2.3");
+
+        assert!(normalize_and_validate_tag("").is_err());
+        assert!(normalize_and_validate_tag("   ").is_err());
+        assert!(normalize_and_validate_tag("../v1.0.0").is_err());
+        assert!(normalize_and_validate_tag("v1.0/../../etc").is_err());
+        assert!(normalize_and_validate_tag("v1.0\\bad").is_err());
+        assert!(normalize_and_validate_tag("v1.0;rm -rf").is_err());
+    }
+
+    #[test]
+    fn select_release_prefers_stable_unless_prerelease_enabled_or_only_prereleases_exist() {
+        let releases = vec![
+            GitHubRelease {
+                tag_name: "v0.2.0-draft".to_string(),
+                draft: true,
+                prerelease: false,
+            },
+            GitHubRelease {
+                tag_name: "v0.2.0-alpha.1".to_string(),
+                draft: false,
+                prerelease: true,
+            },
+            GitHubRelease {
+                tag_name: "v0.1.0".to_string(),
+                draft: false,
+                prerelease: false,
+            },
+        ];
+
+        assert_eq!(
+            select_release_tag(&releases, false).as_deref(),
+            Some("v0.1.0")
+        );
+        assert_eq!(
+            select_release_tag(&releases, true).as_deref(),
+            Some("v0.2.0-alpha.1")
+        );
+
+        let only_alpha = vec![GitHubRelease {
+            tag_name: "v0.1.0-alpha.2".to_string(),
+            draft: false,
+            prerelease: true,
+        }];
+        assert_eq!(
+            select_release_tag(&only_alpha, false).as_deref(),
+            Some("v0.1.0-alpha.2")
+        );
+    }
+
+    #[test]
+    fn parse_sha256_validates_and_normalizes_hex_digest() {
+        let sample =
+            "A3F1B2C4D5E6F708192A3B4C5D6E7F8091A2B3C4D5E6F708192A3B4C5D6E7F80  hunkweave.tar.gz\n";
+        assert_eq!(
+            parse_sha256_digest(sample).unwrap(),
+            "a3f1b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80"
+        );
+        assert!(parse_sha256_digest("").is_err());
+        assert!(parse_sha256_digest("not-a-digest").is_err());
+        assert!(parse_sha256_digest(&"z".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn release_asset_urls_match_workflow_naming() {
+        let (asset, tar_url, sha_url) =
+            release_asset_urls("v0.1.0-alpha.2", "x86_64-unknown-linux-musl");
+        assert_eq!(
+            asset,
+            "hunkweave-v0.1.0-alpha.2-x86_64-unknown-linux-musl.tar.gz"
+        );
+        assert_eq!(
+            tar_url,
+            "https://github.com/hunkweave/hunkweave/releases/download/v0.1.0-alpha.2/hunkweave-v0.1.0-alpha.2-x86_64-unknown-linux-musl.tar.gz"
+        );
+        assert_eq!(
+            sha_url,
+            "https://github.com/hunkweave/hunkweave/releases/download/v0.1.0-alpha.2/hunkweave-v0.1.0-alpha.2-x86_64-unknown-linux-musl.tar.gz.sha256"
+        );
+    }
+}

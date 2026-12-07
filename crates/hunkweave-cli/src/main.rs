@@ -66,6 +66,27 @@ enum Commands {
     Serve(ServeArgs),
     /// Print the JSON Schema for IDE-client wire types (handshake, health, session, notes)
     Schema(SchemaArgs),
+    /// Upgrade hunkweave to the latest GitHub Release
+    Upgrade(UpgradeArgs),
+}
+
+#[derive(Debug, Args)]
+struct UpgradeArgs {
+    /// Install a specific release tag (e.g. v0.1.0-alpha.2)
+    #[arg(long, value_name = "TAG")]
+    version: Option<String>,
+
+    /// Include prerelease tags when checking for the latest release
+    #[arg(long)]
+    prerelease: bool,
+
+    /// Check for an available update without replacing the binary
+    #[arg(long)]
+    check: bool,
+
+    /// Reinstall even if the resolved release matches the current version
+    #[arg(long)]
+    force: bool,
 }
 
 #[derive(Debug, Args)]
@@ -339,6 +360,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 None => print!("{text}"),
             }
             Ok(())
+        }
+        Some(Commands::Upgrade(args)) => {
+            hunkweave_cli::upgrade::run_upgrade(&hunkweave_cli::upgrade::UpgradeOptions {
+                version: args.version,
+                prerelease: args.prerelease,
+                check_only: args.check,
+                force: args.force,
+            })
         }
         Some(Commands::Serve(args)) => run_serve_command(&args, &config).await,
         None if is_bare_launch(&cli) => launch_start_screen(&cli.review, &config, &cwd).await,

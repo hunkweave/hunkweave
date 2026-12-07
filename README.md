@@ -33,6 +33,12 @@ Prebuilt binaries (Linux x86_64/aarch64 glibc & static musl, macOS Intel/Apple S
 are attached to each [GitHub Release](https://github.com/hunkweave/hunkweave/releases) together with `.sha256` checksums.
 
 ```bash
+# Quick install or upgrade on Linux & macOS (downloads & verifies the latest GitHub Release)
+curl -fsSL https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.sh | sh
+
+# Or upgrade an existing installation in place
+hunkweave upgrade
+
 # Homebrew (macOS and Linux)
 brew install hunkweave/tap/hunkweave
 

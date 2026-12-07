@@ -3,6 +3,7 @@
 pub mod bench;
 pub mod pr;
 pub mod targets;
+pub mod upgrade;
 
 use std::io::{self, BufRead, ErrorKind, Write};
 
