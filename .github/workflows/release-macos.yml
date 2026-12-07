@@ -1,0 +1,59 @@
+name: macOS Release Binaries
+
+# Backfills macOS arm64 + x86_64 binaries onto an existing GitHub Release tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing GitHub Release tag (e.g. v0.1.0-alpha.4)
+        required: true
+        type: string
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build web cockpit bundle
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web build
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-universal
+      - name: Build and package macOS targets
+        run: |
+          tag="${{ inputs.tag }}"
+          mkdir -p dist-macos
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p hunkweave-cli --target "$target"
+            name="hunkweave-${tag}-${target}"
+            mkdir "$name"
+            cp "target/${target}/release/hunkweave" LICENSE-MIT LICENSE-APACHE README.md "$name/"
+            tar -czf "$name.tar.gz" "$name"
+            shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+            mv "$name.tar.gz" "$name.tar.gz.sha256" dist-macos/
+          done
+      - name: Attach macOS binaries to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.tag }}" dist-macos/* --clobber

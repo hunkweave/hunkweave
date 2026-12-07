@@ -1,10 +1,19 @@
 name: JetBrains Plugin
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0-alpha.4)
+        required: true
+        type: string
+    secrets:
+      JETBRAINS_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
-        description: Optional existing GitHub Release tag (e.g. v0.1.0-alpha.3) to attach the plugin .zip
+        description: Optional existing GitHub Release tag (e.g. v0.1.0-alpha.4) to attach the plugin .zip
         required: false
         default: ""
         type: string
@@ -23,6 +32,8 @@ jobs:
       JETBRAINS_TOKEN: ${{ secrets.JETBRAINS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -65,6 +76,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ inputs.tag }}" editors/jetbrains/build/distributions/*.zip --clobber
       - name: Publish to JetBrains Marketplace
-        if: inputs.publish && env.JETBRAINS_TOKEN != ''
+        if: (github.event_name == 'workflow_call' || inputs.publish) && env.JETBRAINS_TOKEN != ''
         working-directory: editors/jetbrains
         run: gradle -PpluginVersion="${{ steps.ver.outputs.version }}" publishPlugin

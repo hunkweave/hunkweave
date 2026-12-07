@@ -12,6 +12,7 @@ env:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   verify-version:
@@ -120,7 +121,7 @@ jobs:
     # Build both macOS architectures on one Apple Silicon runner to avoid queuing two macOS runners.
     # Allow release/vscode/jetbrains to proceed if GitHub's macOS runner pool is out of capacity.
     needs: web
-    runs-on: macos-latest
+    runs-on: macos-14
     continue-on-error: true
     timeout-minutes: 35
     steps:
@@ -297,145 +298,17 @@ jobs:
           git push -u origin master
 
   vscode:
-    # Packages platform-specific .vsix bundles (with bundled hunkweave binaries), attaches them
-    # to the GitHub Release, publishes to VS Code Marketplace via OIDC Trusted Publishing,
-    # and publishes to Open VSX when OVSX_PAT is set.
     if: always() && startsWith(github.ref, 'refs/tags/v') && needs.build.result == 'success' && needs.release.result == 'success'
     needs: [build, build-macos, release]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-    env:
-      OVSX_PAT: ${{ secrets.OVSX_PAT }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: web/dist
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: dist-*
-          path: dist
-          merge-multiple: true
-      - name: Build VS Code extension bundle
-        run: |
-          pnpm --dir editors/vscode install --frozen-lockfile || pnpm --dir editors/vscode install
-          pnpm --dir editors/vscode run check
-          pnpm --dir editors/vscode run test
-          pnpm --dir editors/vscode run build
-      - name: Package platform .vsix bundles
-        id: pkg
-        run: |
-          tag="${GITHUB_REF_NAME}"
-          pre_flag=""
-          if printf '%s' "$tag" | grep -q '-'; then
-            pre_flag="--pre-release"
-            vsix_ver=$(node -e '
-              const raw = process.argv[1].replace(/^v/, "");
-              const m = /^(\d+)\.(\d+)\.(\d+)-.*?(\d+)$/.exec(raw);
-              if (!m) { console.log("0.0.1"); }
-              else if (m[1] === "0" && m[2] === "1" && m[3] === "0") { console.log(`0.0.${m[4]}`); }
-              else { console.log(`${m[1]}.${m[2]}.${m[3]}`); }
-            ' "$tag")
-          else
-            pre_flag=""
-            vsix_ver="${tag#v}"
-          fi
-          echo "pre_flag=${pre_flag}" >> "$GITHUB_OUTPUT"
-
-          node -e '
-            const fs = require("fs");
-            const p = "editors/vscode/package.json";
-            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
-            pkg.version = process.argv[1];
-            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
-          ' "$vsix_ver"
-
-          mkdir -p vsix-out
-          rm -rf editors/vscode/bin
-          (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-universal.vsix")
-
-          package_target() {
-            vsce_target="$1"
-            rust_target="$2"
-            ext="$3"
-            archive="dist/hunkweave-${tag}-${rust_target}.${ext}"
-            if [ ! -f "$archive" ]; then
-              echo "::warning::Skipping ${vsce_target} VSIX because ${archive} was not produced."
-              return 0
-            fi
-            rm -rf editors/vscode/bin
-            mkdir -p editors/vscode/bin
-            if [ "$ext" = "zip" ]; then
-              unzip -jo "$archive" "*/hunkweave.exe" -d editors/vscode/bin
-            else
-              tar -xzf "$archive" -C editors/vscode/bin --strip-components=1 "hunkweave-${tag}-${rust_target}/hunkweave"
-            fi
-            (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies --target "$vsce_target" ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-${vsce_target}.vsix")
-          }
-
-          package_target linux-x64 x86_64-unknown-linux-musl tar.gz
-          package_target linux-arm64 aarch64-unknown-linux-musl tar.gz
-          package_target darwin-arm64 aarch64-apple-darwin tar.gz
-          package_target darwin-x64 x86_64-apple-darwin tar.gz
-          package_target win32-x64 x86_64-pc-windows-msvc zip
-      - name: Attach .vsix bundles to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: vsix-out/*.vsix
-      - name: Publish to VS Code Marketplace
-        run: |
-          npx --yes @vscode/vsce@latest publish --oidc --packagePath vsix-out/*.vsix ${{ steps.pkg.outputs.pre_flag }}
-      - name: Publish to Open VSX
-        if: env.OVSX_PAT != ''
-        run: |
-          for vsix in vsix-out/*.vsix; do
-            npx --yes ovsx publish "$vsix" -p "$OVSX_PAT"
-          done
+    uses: ./.github/workflows/vscode.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
 
   jetbrains:
-    # Builds the JetBrains IDE plugin .zip, attaches it to the GitHub Release,
-    # and publishes to JetBrains Marketplace when JETBRAINS_TOKEN is set.
     if: always() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success'
-    needs: [web, release]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      JETBRAINS_TOKEN: ${{ secrets.JETBRAINS_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: web/dist
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.13
-      - name: Build & test JetBrains plugin
-        working-directory: editors/jetbrains
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          gradle -PpluginVersion="$version" test buildPlugin
-      - name: Attach JetBrains plugin zip to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: editors/jetbrains/build/distributions/*.zip
-      - name: Publish to JetBrains Marketplace
-        if: env.JETBRAINS_TOKEN != ''
-        working-directory: editors/jetbrains
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          gradle -PpluginVersion="$version" publishPlugin
+    needs: [release]
+    uses: ./.github/workflows/jetbrains.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
