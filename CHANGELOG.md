@@ -5,6 +5,17 @@ All notable changes to `hunkweave` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0] - 2026-12-08
+
+First stable release of **hunkweave** — consolidating all alpha releases into a production-ready local code review cockpit across CLI, Web, VS Code / Cursor / Windsurf, and JetBrains IDEs.
+
+### Highlights
+
+- **Deterministic Local Diff Engine & 100% Hunk Coverage**: Rust-powered parsing, sensitive-file guards, bulk/generated folding, multi-repo & GitHub/GitLab PR review, and pluggable analysis strategies (`digest-ai`, `ast-hybrid`, `none`).
+- **Rich Local Cockpit**: Focused Review Mode, 5 diff modes (Unified, Split, Word-level, Connected Ribbon, 3-Way), IDE File Minimap, multi-view System Map, interactive Workflow DAG, Dark Mode + live IDE theme sync, Ignore Whitespace (`-w`), live working-tree watcher, Mermaid previews, and AI File Summary / Explain Selection / Ask chat.
+- **Official IDE Extensions**: Stable VS Code / Cursor / Windsurf extension (universal + platform-specific `.vsix` bundles with OIDC publishing and CLI drift warnings) and JetBrains IDE plugin (version-aware binary cache and drift warnings).
+- **Cross-Platform Installers**: Prebuilt Linux (`glibc` & static `musl`), macOS (Apple Silicon & Intel), and Windows binaries with SHA-256 verification via `scripts/install.sh`, `scripts/install.ps1`, and `hunkweave upgrade`.
+
 ## [0.1.0-alpha.6] - 2026-12-08
 
 ### Added

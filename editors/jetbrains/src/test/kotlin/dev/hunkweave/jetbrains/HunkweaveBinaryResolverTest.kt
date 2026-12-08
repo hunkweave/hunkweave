@@ -1,10 +1,12 @@
 package dev.hunkweave.jetbrains
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import java.util.Properties
 
 class HunkweaveBinaryResolverTest {
     @Test
@@ -130,5 +132,20 @@ class HunkweaveBinaryResolverTest {
         } finally {
             tmpDir.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun `exposes generated plugin version metadata on classpath`() {
+        val stream = HunkweaveServerService::class.java.classLoader
+            .getResourceAsStream("hunkweave-plugin.properties")
+        assertNotNull("Expected generated hunkweave-plugin.properties on classpath", stream)
+        val version = stream!!.use { s ->
+            Properties().apply { load(s) }.getProperty("version")?.trim()
+        }
+        assertNotNull("Expected non-null version in hunkweave-plugin.properties", version)
+        assertTrue(
+            "Expected semantic version, got '$version'",
+            Regex("^\\d+\\.\\d+\\.\\d+.*").matches(version!!)
+        )
     }
 }

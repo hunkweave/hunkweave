@@ -14,7 +14,7 @@ Usage:
   install.sh [--version <tag>] [--prerelease] [--dir <path>]
 
 Options:
-  --version <tag>   Install a specific release tag (e.g. v0.1.0-alpha.2)
+  --version <tag>   Install a specific release tag (e.g. v0.1.0)
   --prerelease      Include prerelease tags (such as alpha/beta) when resolving latest
   --dir <path>      Installation directory (default: ~/.local/bin)
   -h, --help        Show this help message

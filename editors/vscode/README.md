@@ -14,7 +14,7 @@ Story-driven local code review inside your IDE — across single or multi-reposi
   - **Status Bar Progress** shows `Hunkweave: X/Y hunks` for the active review.
 - **Remote-SSH Ready**: Runs directly on remote Linux hosts (including AlmaLinux via static `musl` binaries) without manual SSH port forwarding.
 
-## What's New in 0.0.6
+## What's New in 0.1.0
 
 - **Dark Mode + Live VS Code Theme Sync**: Follows VS Code theme switches live and adds a Start page header with **Settings**.
 - **Ignore Whitespace (`-w`) & Working-Tree Watcher**: Filter whitespace edits cleanly and refresh diffs in one click after saving files.

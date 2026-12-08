@@ -2,7 +2,6 @@ package dev.hunkweave.jetbrains
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
-import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notifications
@@ -10,7 +9,6 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import java.io.BufferedReader
@@ -20,6 +18,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.Properties
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -153,7 +152,11 @@ class HunkweaveServerService(private val project: Project) : Disposable {
 
     private fun installedPluginVersion(): String? =
         runCatching {
-            PluginManagerCore.getPlugin(PluginId.getId("dev.hunkweave.jetbrains"))?.version
+            HunkweaveServerService::class.java.classLoader
+                .getResourceAsStream("hunkweave-plugin.properties")
+                ?.use { stream ->
+                    Properties().apply { load(stream) }.getProperty("version")
+                }
         }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun resolveOrPromptDownload(pluginVersion: String?): ResolvedBinary {

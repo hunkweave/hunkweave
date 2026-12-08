@@ -191,7 +191,7 @@ Download, SHA-256 verify, and atomically replace the current `hunkweave` binary 
 hunkweave upgrade [--version <TAG>] [--prerelease] [--check] [--force]
 ```
 
-- `--version <TAG>`: Install a specific release tag (e.g. `v0.1.0-alpha.2`).
+- `--version <TAG>`: Install a specific release tag (e.g. `v0.1.0`).
 - `--prerelease`: Include prerelease tags when resolving the latest release (enabled automatically while running an alpha build).
 - `--check`: Check if a newer release exists without modifying the installed binary.
 - `--force`: Reinstall even if the resolved tag matches the running version.

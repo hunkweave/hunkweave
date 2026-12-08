@@ -75,6 +75,23 @@ tasks.processResources {
     dependsOn(syncWeb)
 }
 
+val generatePluginMetadata by tasks.registering {
+    val versionValue = pluginVersion
+    val outputDir = layout.buildDirectory.dir("generated/resources/hunkweave")
+    inputs.property("pluginVersion", versionValue)
+    outputs.dir(outputDir)
+
+    doLast {
+        val outFile = outputDir.get().file("hunkweave-plugin.properties").asFile
+        outFile.parentFile.mkdirs()
+        outFile.writeText("version=$versionValue\n")
+    }
+}
+
+sourceSets.named("main") {
+    resources.srcDir(generatePluginMetadata)
+}
+
 fun changelogSectionHtml(changelogFile: java.io.File, version: String): String {
     if (!changelogFile.isFile) return ""
     val cleanVer = version.removePrefix("v")
