@@ -19,9 +19,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Normalize and verify release tag
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAW_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$(printf '%s' "$RAW_TAG" | xargs)"
+          if [ -z "$tag" ]; then
+            echo "Release tag is empty." >&2
+            exit 1
+          fi
+          gh release view "$tag" >/dev/null
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ steps.meta.outputs.tag }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -42,7 +55,7 @@ jobs:
           key: macos-universal
       - name: Build and package macOS targets
         run: |
-          tag="${{ inputs.tag }}"
+          tag="${{ steps.meta.outputs.tag }}"
           mkdir -p dist-macos
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --release --locked -p hunkweave-cli --target "$target"
@@ -56,4 +69,4 @@ jobs:
       - name: Attach macOS binaries to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.tag }}" dist-macos/* --clobber
+        run: gh release upload "${{ steps.meta.outputs.tag }}" dist-macos/* --clobber

@@ -31,9 +31,16 @@ jobs:
     env:
       JETBRAINS_TOKEN: ${{ secrets.JETBRAINS_TOKEN }}
     steps:
+      - name: Normalize tag
+        id: meta
+        env:
+          RAW_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$(printf '%s' "$RAW_TAG" | xargs)"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && inputs.tag || github.ref }}
+          ref: ${{ github.event_name == 'workflow_call' && steps.meta.outputs.tag || (steps.meta.outputs.tag != '' && steps.meta.outputs.tag || github.ref) }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -56,7 +63,7 @@ jobs:
       - name: Resolve plugin version
         id: ver
         run: |
-          tag="${{ inputs.tag }}"
+          tag="${{ steps.meta.outputs.tag }}"
           if [ -n "$tag" ]; then
             version="${tag#v}"
           else
@@ -71,10 +78,10 @@ jobs:
           name: hunkweave-jetbrains-${{ steps.ver.outputs.version }}
           path: editors/jetbrains/build/distributions/*.zip
       - name: Attach JetBrains plugin zip to GitHub Release
-        if: inputs.tag != ''
+        if: steps.meta.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.tag }}" editors/jetbrains/build/distributions/*.zip --clobber
+        run: gh release upload "${{ steps.meta.outputs.tag }}" editors/jetbrains/build/distributions/*.zip --clobber
       - name: Publish to JetBrains Marketplace
         if: (github.event_name == 'workflow_call' || inputs.publish) && env.JETBRAINS_TOKEN != ''
         working-directory: editors/jetbrains

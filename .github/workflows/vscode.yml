@@ -36,9 +36,16 @@ jobs:
     env:
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
     steps:
+      - name: Normalize tag
+        id: meta
+        env:
+          RAW_TAG: ${{ inputs.tag }}
+        run: |
+          tag="$(printf '%s' "$RAW_TAG" | xargs)"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ steps.meta.outputs.tag }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -56,7 +63,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist
-          gh release download "${{ inputs.tag }}" --pattern "hunkweave-${{ inputs.tag }}-*" --dir dist || true
+          gh release download "${{ steps.meta.outputs.tag }}" --pattern "hunkweave-${{ steps.meta.outputs.tag }}-*" --dir dist || true
       - name: Build VS Code extension bundle
         run: |
           pnpm --dir editors/vscode install --frozen-lockfile || pnpm --dir editors/vscode install
@@ -66,7 +73,7 @@ jobs:
       - name: Package platform .vsix bundles
         id: pkg
         run: |
-          tag="${{ inputs.tag }}"
+          tag="${{ steps.meta.outputs.tag }}"
           pre_flag=""
           if printf '%s' "$tag" | grep -q '-'; then
             pre_flag="--pre-release"
@@ -122,7 +129,7 @@ jobs:
       - name: Attach .vsix bundles to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.tag }}" vsix-out/*.vsix --clobber
+        run: gh release upload "${{ steps.meta.outputs.tag }}" vsix-out/*.vsix --clobber
       - name: Publish to VS Code Marketplace
         if: github.event_name == 'workflow_call' || inputs.publish_marketplace
         run: npx --yes @vscode/vsce@latest publish --oidc --packagePath vsix-out/*.vsix ${{ steps.pkg.outputs.pre_flag }}
