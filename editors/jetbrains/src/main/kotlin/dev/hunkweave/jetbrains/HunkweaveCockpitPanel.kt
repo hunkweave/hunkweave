@@ -19,7 +19,6 @@ import com.intellij.ui.jcef.JBCefJSQuery
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
 import org.cef.callback.CefCallback
-import org.cef.handler.CefLoadHandlerAdapter
 import org.cef.handler.CefRequestHandlerAdapter
 import org.cef.handler.CefResourceHandler
 import org.cef.handler.CefResourceHandlerAdapter
@@ -80,7 +79,6 @@ class HunkweaveCockpitPanel(
 
     private fun createJcefView(): Pair<JComponent, (String) -> Unit> {
         val jcef = JBCefBrowser.createBuilder()
-            .setUrl("http://hunkweave.local/")
             .setOffScreenRendering(false)
             .build()
         Disposer.register(this, jcef)
@@ -91,6 +89,7 @@ class HunkweaveCockpitPanel(
             handleWebMessage(rawJson)
             null
         }
+        val bridgeCallJs = query.inject("msg")
 
         val client = jcef.jbCefClient
         client.addRequestHandler(
@@ -111,31 +110,14 @@ class HunkweaveCockpitPanel(
                             b: CefBrowser?,
                             f: CefFrame?,
                             req: CefRequest?
-                        ): CefResourceHandler = createStaticResourceHandler(req?.url ?: url)
+                        ): CefResourceHandler = createStaticResourceHandler(req?.url ?: url, bridgeCallJs)
                     }
                 }
             },
             jcef.cefBrowser
         )
 
-        client.addLoadHandler(
-            object : CefLoadHandlerAdapter() {
-                override fun onLoadEnd(
-                    cefBrowser: CefBrowser?,
-                    frame: CefFrame?,
-                    httpStatusCode: Int
-                ) {
-                    if (frame == null || !frame.isMain) return
-                    val bridgeScript = """
-                        window.__HUNKWEAVE_JETBRAINS_POST__ = function(msg) {
-                          ${query.inject("msg")}
-                        };
-                    """.trimIndent()
-                    cefBrowser?.executeJavaScript(bridgeScript, frame.url, 0)
-                }
-            },
-            jcef.cefBrowser
-        )
+        jcef.loadURL("http://hunkweave.local/")
 
         return jcef.component to { js ->
             jcef.cefBrowser.executeJavaScript(js, "http://hunkweave.local/", 0)
@@ -325,7 +307,7 @@ class HunkweaveCockpitPanel(
         }
     }
 
-    private fun createStaticResourceHandler(url: String): CefResourceHandler {
+    private fun createStaticResourceHandler(url: String, bridgeCallJs: String): CefResourceHandler {
         val rawPath = runCatching { java.net.URI.create(url).path }.getOrNull().orEmpty()
         val relPath = rawPath.trimStart('/').ifEmpty { "index.html" }
         val resourcePath = if (relPath.startsWith("r/")) "web/index.html" else "web/$relPath"
@@ -339,11 +321,18 @@ class HunkweaveCockpitPanel(
         } else if (effectiveResource == "web/index.html") {
             val html = String(rawBytes, Charsets.UTF_8)
             val safeLiteral = gson.toJson(currentInitialPath).replace("<", "\\u003c")
-            val inject = "<script>window.__HUNKWEAVE_INITIAL_PATH__ = $safeLiteral;</script>"
-            val patched = if (html.contains("</head>")) {
-                html.replace("</head>", "    $inject\n  </head>")
-            } else {
-                "$inject\n$html"
+            val inject = """
+                <script>
+                  window.__HUNKWEAVE_INITIAL_PATH__ = $safeLiteral;
+                  window.__HUNKWEAVE_JETBRAINS_POST__ = function(msg) {
+                    $bridgeCallJs
+                  };
+                </script>
+            """.trimIndent()
+            val patched = when {
+                html.contains("<head>") -> html.replaceFirst("<head>", "<head>\n    $inject")
+                html.contains("</head>") -> html.replaceFirst("</head>", "    $inject\n  </head>")
+                else -> "$inject\n$html"
             }
             patched.toByteArray(Charsets.UTF_8)
         } else {
@@ -395,13 +384,13 @@ class HunkweaveCockpitPanel(
     }
 
     private fun guessMimeType(path: String): String = when {
-        path.endsWith(".html") -> "text/html; charset=utf-8"
-        path.endsWith(".js") || path.endsWith(".mjs") -> "application/javascript; charset=utf-8"
-        path.endsWith(".css") -> "text/css; charset=utf-8"
+        path.endsWith(".html") -> "text/html"
+        path.endsWith(".js") || path.endsWith(".mjs") -> "application/javascript"
+        path.endsWith(".css") -> "text/css"
         path.endsWith(".wasm") -> "application/wasm"
         path.endsWith(".svg") -> "image/svg+xml"
         path.endsWith(".png") -> "image/png"
-        path.endsWith(".json") -> "application/json; charset=utf-8"
+        path.endsWith(".json") -> "application/json"
         path.endsWith(".woff2") -> "font/woff2"
         path.endsWith(".woff") -> "font/woff"
         else -> "application/octet-stream"
