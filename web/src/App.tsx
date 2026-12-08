@@ -40,12 +40,10 @@ import {
   createInitialWorkflowState,
   type AnalysisWorkflowState,
 } from "./components/analysis/AnalysisProgressTree";
-import { AnalysisPopover } from "./components/layout/AnalysisPopover";
 import { AppStatusBanners } from "./components/layout/AppStatusBanners";
 import { CockpitHeader } from "./components/layout/CockpitHeader";
-import { RuntimeModelPopover } from "./components/layout/RuntimeModelPopover";
+import { SettingsDrawer, type ViewSettings } from "./components/layout/SettingsDrawer";
 import { ShortcutsDialog } from "./components/layout/ShortcutsDialog";
-import { ViewSettingsPopover, type ViewSettings } from "./components/layout/ViewSettingsPopover";
 import { AgentPromptModal } from "./components/notes/AgentPromptModal";
 import { isIdeHost, notifyIdeReviewProgress } from "./lib/ideBridge";
 import { renderInline } from "./lib/markdown";
@@ -157,6 +155,10 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
     readPref("minimapStyle") === "code" ? "code" : "ruler"
   );
   const [ribbonFullFile, setRibbonFullFile] = useState(() => readPref("ribbonFullFile") === "on");
+  const [markdownPreview, setMarkdownPreview] = useState(
+    () => readPref("markdownPreview") === "on"
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => readPref("sidebar") !== "closed");
   const [focusMode, setFocusMode] = useState(false);
   const [focusComplete, setFocusComplete] = useState(false);
@@ -195,7 +197,6 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
 
   const streamCleanupRef = useRef<(() => void) | null>(null);
   const activityLogRef = useRef<HTMLDivElement | null>(null);
-  const analysisPopoverRef = useRef<HTMLDivElement | null>(null);
   const explainSeqRef = useRef(0);
   const explainAbortRef = useRef<AbortController | null>(null);
   const askChatSeqRef = useRef(0);
@@ -1373,11 +1374,8 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
     : "No analysis";
   const hasFeatureChapters = plan?.chapters.some((c) => c.kind === "feature") ?? false;
   const allDone = totalHunkCount > 0 && reviewedHunkCount === totalHunkCount;
-  const runtimeModelLabel =
-    explainModel.trim() ||
-    (explainProvider && explainProvider !== "auto"
-      ? explainProvider
-      : session.auto_provider || "auto");
+  const hasSystemMap = Boolean(!focusMode && plan && hasFeatureChapters);
+  const systemMapOpen = Boolean(hasSystemMap && (!mapCompact || mapFull));
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900">
@@ -1386,6 +1384,12 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
         repos={session.ledger.repos}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
+        hasSystemMap={hasSystemMap}
+        systemMapOpen={systemMapOpen}
+        onToggleSystemMap={() => {
+          if (mapFull) setMapFull(false);
+          else toggleMap();
+        }}
         reviewedHunkCount={reviewedHunkCount}
         totalHunkCount={totalHunkCount}
         foldedFiles={foldedFiles}
@@ -1396,17 +1400,16 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
           setViewMode(mode);
           writePref("view", mode);
         }}
-        hideReviewed={hideReviewed}
-        onToggleHideReviewed={toggleHideReviewed}
+        hasActiveFilterOrPreview={hideReviewed || markdownPreview}
         analysisRunning={analysisRunning}
         analysisError={analysisError}
         analysisChip={analysisChip}
-        runtimeModelLabel={runtimeModelLabel}
         refreshing={refreshing}
         onRefresh={() => void handleRefresh()}
         unresolvedCount={unresolvedCount}
         onOpenNotes={() => setNotesModalOpen(true)}
         onOpenHelp={() => setHelpOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         focusMode={focusMode}
         remainingUnreviewedFiles={remainingUnreviewedFiles}
         hasStartedReview={reviewedHunkCount > 0}
@@ -1415,8 +1418,41 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
         onNavigateHome={onNavigateHome}
       />
 
-      <AnalysisPopover
-        popoverRef={analysisPopoverRef}
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        minimapEnabled={minimapEnabled}
+        minimapStyle={minimapStyle}
+        ribbonFullFile={ribbonFullFile}
+        onChangeViewSettings={(next: ViewSettings) => {
+          setMinimapEnabled(next.minimapEnabled);
+          setMinimapStyle(next.minimapStyle);
+          setRibbonFullFile(next.ribbonFullFile);
+          writePref("minimap", next.minimapEnabled ? "on" : "off");
+          writePref("minimapStyle", next.minimapStyle);
+          writePref("ribbonFullFile", next.ribbonFullFile ? "on" : "off");
+        }}
+        hideReviewed={hideReviewed}
+        onToggleHideReviewed={toggleHideReviewed}
+        markdownPreview={markdownPreview}
+        onToggleMarkdownPreview={() => {
+          setMarkdownPreview((prev) => {
+            const next = !prev;
+            writePref("markdownPreview", next ? "on" : "off");
+            return next;
+          });
+        }}
+        runtimeProvider={explainProvider}
+        onRuntimeProviderChange={(next) => {
+          setExplainProvider(next);
+          if (provider !== "none") setProvider(next);
+        }}
+        runtimeModel={explainModel}
+        onRuntimeModelChange={(next) => {
+          setExplainModel(next);
+          setModel(next);
+        }}
+        fetchModels={api.getProviderModels}
         activityLogRef={activityLogRef}
         strategy={strategy}
         onStrategyChange={setStrategy}
@@ -1430,41 +1466,16 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
           setModel(next);
           setExplainModel(next);
         }}
-        fetchModels={api.getProviderModels}
         excludeGlobsInput={excludeGlobsInput}
         onExcludeGlobsInputChange={setExcludeGlobsInput}
         analysisRunning={analysisRunning}
+        analysisError={analysisError}
+        analysisChip={analysisChip}
         runDisabled={analysisRunning || runTarget === null}
         runButtonLabel={runVerb(Boolean(plan))}
         onRerun={handleRerun}
         workflow={workflow}
         activityLogs={activityLogs}
-      />
-
-      <RuntimeModelPopover
-        provider={explainProvider}
-        onProviderChange={(next) => {
-          setExplainProvider(next);
-          if (provider !== "none") setProvider(next);
-        }}
-        model={explainModel}
-        onModelChange={(next) => {
-          setExplainModel(next);
-          setModel(next);
-        }}
-        fetchModels={api.getProviderModels}
-      />
-
-      <ViewSettingsPopover
-        settings={{ minimapEnabled, minimapStyle, ribbonFullFile }}
-        onChange={(next: ViewSettings) => {
-          setMinimapEnabled(next.minimapEnabled);
-          setMinimapStyle(next.minimapStyle);
-          setRibbonFullFile(next.ribbonFullFile);
-          writePref("minimap", next.minimapEnabled ? "on" : "off");
-          writePref("minimapStyle", next.minimapStyle);
-          writePref("ribbonFullFile", next.ribbonFullFile ? "on" : "off");
-        }}
       />
 
       <AppStatusBanners
@@ -1488,7 +1499,7 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
         onOpenNotes={() => setNotesModalOpen(true)}
       />
 
-      {!focusMode && plan && hasFeatureChapters && (
+      {systemMapOpen && plan && (
         <SystemMap
           chapters={chapters}
           edges={plan.edges}
@@ -1496,7 +1507,7 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
           reviewedHashes={reviewedHashes}
           hunkContentHashes={hunkContentHashes}
           hunkFiles={hunkFiles}
-          compact={mapCompact}
+          compact={false}
           full={mapFull}
           onSelectChapter={selectChapter}
           onToggleCompact={toggleMap}
@@ -1572,6 +1583,7 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
               return next;
             });
           }}
+          markdownPreview={markdownPreview}
           drawerOpen={explainOpen || activeSummaryFile !== null}
           focusMode={focusMode}
           focusComplete={focusComplete}

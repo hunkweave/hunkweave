@@ -265,6 +265,22 @@ describe("ExplainDrawer security and resize invariants", () => {
     expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(iframe.getAttribute("srcdoc")).toContain("mock-diagram");
     expect(iframe.getAttribute("srcdoc")).toContain("default-src 'none'");
+
+    // Clicking Expand diagram opens zoomable/pannable lightbox with sandbox="" preserved.
+    fireEvent.click(screen.getByRole("button", { name: "Expand diagram" }));
+    const lightbox = screen.getByTestId("mermaid-lightbox");
+    expect(screen.getByTestId("mermaid-zoom-level")).toHaveTextContent("100%");
+    const zoomedIframe = screen.getByTitle("Zoomed Mermaid diagram") as HTMLIFrameElement;
+    expect(zoomedIframe.getAttribute("sandbox")).toBe("");
+    expect(zoomedIframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(zoomedIframe.getAttribute("srcdoc")).toContain("mock-diagram");
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByTestId("mermaid-zoom-level")).toHaveTextContent("125%");
+    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+    expect(screen.getByTestId("mermaid-zoom-level")).toHaveTextContent("100%");
+    fireEvent.click(screen.getByRole("button", { name: "Close diagram viewer" }));
+    expect(lightbox).not.toBeInTheDocument();
   });
 
   it("supports collapsible snippet, streaming Ask chat UI with total tokens & active session, and follow-up", () => {

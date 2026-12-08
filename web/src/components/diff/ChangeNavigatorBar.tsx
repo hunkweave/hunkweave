@@ -70,16 +70,13 @@ export function ChangeNavigatorBar({
       data-testid="change-navigator"
       role="region"
       aria-label="Change navigator"
-      className={`fixed ${bottomOffsetClass} right-5 z-30 flex items-center gap-1 rounded-full border border-slate-300/90 bg-white/95 px-2.5 py-1.5 text-xs shadow-lg backdrop-blur-xs`}
+      className={`fixed ${bottomOffsetClass} right-4 z-30 flex items-center gap-0.5 rounded-full border border-slate-300/90 bg-white/95 px-1.5 py-1 text-xs shadow-lg backdrop-blur-xs`}
     >
       <span
         title={fullLocationTitle}
-        className="flex max-w-[180px] items-center gap-1.5 truncate px-1.5 font-mono text-[11px] text-slate-700"
+        className="px-1.5 font-mono text-[11px] font-semibold text-slate-700"
       >
-        <span className="font-semibold text-slate-900">
-          Change {activeIndex + 1}/{hunks.length}
-        </span>
-        <span className="truncate text-slate-500">{locationRef}</span>
+        {activeIndex + 1}/{hunks.length}
       </span>
 
       <button
@@ -87,7 +84,7 @@ export function ChangeNavigatorBar({
         onClick={stepPrev}
         disabled={!canStep}
         aria-label="Previous change"
-        title="Previous change (k)"
+        title={`Previous change (k) · ${locationRef}`}
         className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
@@ -99,7 +96,7 @@ export function ChangeNavigatorBar({
         onClick={stepNext}
         disabled={!canStep}
         aria-label="Next change"
-        title="Next change (j)"
+        title={`Next change (j) · ${locationRef}`}
         className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
@@ -107,7 +104,7 @@ export function ChangeNavigatorBar({
         </svg>
       </button>
 
-      <span className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
+      <span className="mx-0.5 h-3.5 w-px bg-slate-200" aria-hidden="true" />
 
       <button
         type="button"
@@ -115,14 +112,13 @@ export function ChangeNavigatorBar({
         aria-label={isReviewed ? "Unapprove change" : "Approve change"}
         title={isReviewed ? "Approved — click to unmark (r)" : "Approve change and jump to next (r)"}
         onClick={handleToggleApprove}
-        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium transition ${
+        className={`inline-flex h-6 w-6 items-center justify-center rounded-full border transition ${
           isReviewed
-            ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+            ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
             : "border-slate-900 bg-slate-900 text-white hover:bg-slate-800"
         }`}
       >
-        <IconCheck className="h-3 w-3" />
-        <span>{isReviewed ? "Approved" : "Approve"}</span>
+        <IconCheck className="h-3.5 w-3.5" />
       </button>
 
       <button

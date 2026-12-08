@@ -159,6 +159,22 @@ export function IconChevronRight(props: IconProps) {
   );
 }
 
+export function IconSkipBack(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 5v14M19 6l-9 6 9 6V6Z" />
+    </IconBase>
+  );
+}
+
+export function IconSkipForward(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M19 5v14M5 6l9 6-9 6V6Z" />
+    </IconBase>
+  );
+}
+
 export function IconCollapseAll(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -358,6 +374,14 @@ export function IconChevronDown(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M6 9l6 6 6-6" />
+    </IconBase>
+  );
+}
+
+export function IconChevronUp(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M18 15l-6-6-6 6" />
     </IconBase>
   );
 }

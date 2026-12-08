@@ -394,11 +394,11 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
     );
     expect(article).toHaveAttribute("data-reviewed", "true");
     expect(article.className).toContain("border-l-emerald-500");
-    // When expand-up is visible, the gap hint shares that same slim bar instead of stacking.
+    // When expand-up is visible, the gap separator doesn't stack and no raw scope code label is shown.
     expect(screen.queryByTestId("hunk-gap-divider")).toBeNull();
-    expect(screen.getByText(/⋯ fn verify/)).toBeInTheDocument();
+    expect(screen.queryByTestId("hunk-scope-badge")).toBeNull();
 
-    // When no lines remain above, the standalone slim gap divider renders.
+    // When no lines remain above, the clean 1px separator renders without trailing code dumps.
     rerender(
       <HunkViewer
         {...makeProps({
@@ -410,7 +410,80 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
         })}
       />
     );
-    expect(screen.getByTestId("hunk-gap-divider")).toHaveTextContent("fn verify");
+    expect(screen.getByTestId("hunk-gap-divider")).toBeInTheDocument();
+    expect(screen.queryByTestId("hunk-scope-badge")).toBeNull();
+  });
+
+  it("shows only expand-all for small gaps (<=40 lines), directional +-20 for large gaps, and capped labels at EOF", async () => {
+    const base = makeProps();
+    const onLoadFileContext = vi.fn().mockResolvedValue({
+      repo_id: "backend",
+      path: "src/auth.rs",
+      side: "head",
+      start_line: 2,
+      end_line: 21,
+      is_binary: false,
+      full_diff: false,
+      total_lines: 1100,
+      lines: Array.from({ length: 20 }, (_, i) => `line ${i + 2}`),
+      diff_lines: [],
+    });
+
+    // 1. Small gap (32 lines: 2..33): ONLY 1 action ("Show 32 lines between"), no redundant +/- buttons
+    const { rerender } = render(
+      <HunkViewer
+        {...base}
+        isFirstInFile={false}
+        prevHunkEnd={1}
+        nextHunkStart={null}
+        hunk={{
+          ...base.hunk,
+          id: "h-small-gap",
+          old_start: 34,
+          new_start: 34,
+          context_hint: "export const HunkViewer = memo(function HunkViewer(",
+        }}
+        onLoadFileContext={onLoadFileContext}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Show 32 lines between" })).toBeInTheDocument();
+    expect(screen.getByText("32 hidden lines")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show 20 below" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show 20 above" })).toBeNull();
+    expect(screen.queryByText(/export const HunkViewer/)).toBeNull();
+
+    // 2. Large gap (55 lines: 2..56): ONLY 2 directional +/- buttons (never a 3rd "Show all" button)
+    rerender(
+      <HunkViewer
+        {...base}
+        file={{ ...base.file, head_line_count: 1100 }}
+        isFirstInFile={false}
+        prevHunkEnd={1}
+        nextHunkStart={null}
+        hunk={{
+          ...base.hunk,
+          id: "h-large-gap",
+          old_start: 57,
+          new_start: 57,
+        }}
+        onLoadFileContext={onLoadFileContext}
+      />
+    );
+    expect(screen.getByRole("button", { name: "Show 20 below" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show 20 above" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+    expect(screen.getByText("55 hidden lines")).toBeInTheDocument();
+
+    // Large EOF tail (> 40 lines) caps label at "Expand 20 lines below" instead of printing huge line count
+    expect(screen.getByRole("button", { name: "Show 20 lines below" })).toBeInTheDocument();
+    expect(screen.getByText("Expand 20 lines below")).toBeInTheDocument();
+    expect(screen.queryByText(/hidden lines below/)).toBeNull();
+
+    // Expanding 20 below shrinks remaining gap to 35 (<= 40), seamlessly collapsing into single "Show 35 lines between"
+    fireEvent.click(screen.getByRole("button", { name: "Show 20 below" }));
+    expect(onLoadFileContext).toHaveBeenCalledWith("backend", "src/auth.rs", 2, 21);
+    expect(await screen.findByText("line 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show 35 lines between" })).toBeInTheDocument();
   });
 
   it("hides below context expand button at EOF and deduplicates between-hunk controls", () => {
@@ -578,8 +651,11 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
     );
 
     const nav = screen.getByTestId("change-navigator");
-    expect(nav).toHaveTextContent("Change 1/2");
-    expect(nav).toHaveTextContent("auth.rs:10");
+    expect(nav).toHaveTextContent("1/2");
+    expect(within(nav).getByText("1/2")).toHaveAttribute(
+      "title",
+      expect.stringContaining("src/auth.rs")
+    );
 
     fireEvent.click(within(nav).getByRole("button", { name: "Next change" }));
     expect(onSelectHunk).toHaveBeenCalledWith("h2", true);

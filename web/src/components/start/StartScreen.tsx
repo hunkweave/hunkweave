@@ -341,15 +341,39 @@ export function StartScreen({
   const toggleFileExcluded = (item: PreviewFileItem) => {
     const scopedPattern = `${item.repo_id}:${item.rel_path}`;
     const candidate = multiRepoPreview ? scopedPattern : item.rel_path;
+    const negPlain = `!${item.rel_path}`;
+    const negScoped = `!${scopedPattern}`;
+    const negRepo = `!${item.repo_id}:${item.rel_path}`;
+    const negRepoAlt = `${item.repo_id}:!${item.rel_path}`;
+    const exactPositive = new Set([item.rel_path, scopedPattern]);
+    const negSet = new Set([negPlain, negScoped, negRepo, negRepoAlt]);
+
     if (item.excluded) {
-      // Remove matching exact/scoped entry so the file becomes included again.
-      const next = excludeGlobs.filter(
-        (pat) => pat !== item.rel_path && pat !== scopedPattern
+      const hadExact = excludeGlobs.some((pat) => exactPositive.has(pat));
+      const cleaned = excludeGlobs.filter(
+        (pat) => !exactPositive.has(pat) && !negSet.has(pat)
       );
+      const hasBroadPositive = cleaned.some(
+        (pat) => !pat.startsWith("!") && (/[*?[\]]/.test(pat) || pat.startsWith("@"))
+      );
+      const next =
+        !hadExact || hasBroadPositive ? [...cleaned, `!${candidate}`] : cleaned;
       setExcludeText(next.join(", "));
     } else {
-      const next = excludeGlobs.includes(candidate) ? excludeGlobs : [...excludeGlobs, candidate];
-      setExcludeText(next.join(", "));
+      const hadNegation = excludeGlobs.some((pat) => negSet.has(pat));
+      if (hadNegation) {
+        const cleaned = excludeGlobs.filter((pat) => !negSet.has(pat));
+        const hasBroadPositive = cleaned.some(
+          (pat) => !pat.startsWith("!") && (/[*?[\]]/.test(pat) || pat.startsWith("@"))
+        );
+        const next = hasBroadPositive ? cleaned : [...cleaned, candidate];
+        setExcludeText(next.join(", "));
+      } else {
+        const next = excludeGlobs.includes(candidate)
+          ? excludeGlobs
+          : [...excludeGlobs, candidate];
+        setExcludeText(next.join(", "));
+      }
     }
   };
 
@@ -359,19 +383,56 @@ export function StartScreen({
       : multiRepoPreview
       ? `${folder.repoId}:${folder.dirPath}/**`
       : `${folder.dirPath}/**`;
-    const childExact = new Set<string>();
+    const childPatterns = new Set<string>();
     for (const f of folder.files) {
-      childExact.add(f.rel_path);
-      childExact.add(`${f.repo_id}:${f.rel_path}`);
+      childPatterns.add(f.rel_path);
+      childPatterns.add(`${f.repo_id}:${f.rel_path}`);
+      childPatterns.add(`!${f.rel_path}`);
+      childPatterns.add(`!${f.repo_id}:${f.rel_path}`);
+      childPatterns.add(`${f.repo_id}:!${f.rel_path}`);
     }
-    const candidateGlobs = new Set<string>([
+    const ownGlobs = new Set<string>([
       folderGlob,
       folder.dirPath ? `${folder.dirPath}/**` : "**",
       folder.dirPath ? `${folder.repoId}:${folder.dirPath}/**` : `${folder.repoId}:**`,
+      `!${folderGlob}`,
+      folder.dirPath ? `!${folder.dirPath}/**` : "!**",
+      folder.dirPath ? `!${folder.repoId}:${folder.dirPath}/**` : `!${folder.repoId}:**`,
+      folder.dirPath ? `${folder.repoId}:!${folder.dirPath}/**` : `${folder.repoId}:!**`,
     ]);
-    const cleaned = excludeGlobs.filter((pat) => !childExact.has(pat) && !candidateGlobs.has(pat));
-    const next = exclude ? [...cleaned, folderGlob] : cleaned;
-    setExcludeText(next.join(", "));
+    const cleaned = excludeGlobs.filter(
+      (pat) => !childPatterns.has(pat) && !ownGlobs.has(pat)
+    );
+
+    const enclosingGlobs = new Set<string>(["**", `${folder.repoId}:**`]);
+    if (folder.dirPath) {
+      const parts = folder.dirPath.split("/");
+      for (let i = 1; i < parts.length; i += 1) {
+        const parent = parts.slice(0, i).join("/");
+        enclosingGlobs.add(`${parent}/**`);
+        enclosingGlobs.add(`${folder.repoId}:${parent}/**`);
+      }
+    }
+    const coveredByParent = cleaned.some(
+      (pat) => enclosingGlobs.has(pat) || pat.startsWith("@")
+    );
+
+    if (exclude) {
+      const next = coveredByParent ? cleaned : [...cleaned, folderGlob];
+      setExcludeText(next.join(", "));
+    } else {
+      const next = coveredByParent ? [...cleaned, `!${folderGlob}`] : cleaned;
+      setExcludeText(next.join(", "));
+    }
+  };
+
+  const onlyFileExcluded = (item: PreviewFileItem) => {
+    const candidate = multiRepoPreview ? `${item.repo_id}:${item.rel_path}` : item.rel_path;
+    setExcludeText(`**, !${candidate}`);
+  };
+
+  const setAllFilesExcluded = (excludeAll: boolean) => {
+    setExcludeText(excludeAll ? "**" : "");
   };
 
   const inspectFile = useCallback(
@@ -679,6 +740,8 @@ export function StartScreen({
           multiRepoPreview={multiRepoPreview}
           onToggleFileExcluded={toggleFileExcluded}
           onToggleFolderExcluded={toggleFolderExcluded}
+          onOnlyFile={onlyFileExcluded}
+          onSetAllExcluded={setAllFilesExcluded}
           onInspectFile={(file) => void inspectFile(file)}
           specText={specText}
           onSpecTextChange={setSpecText}

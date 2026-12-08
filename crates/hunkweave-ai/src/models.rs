@@ -1,10 +1,11 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use hunkweave_core::Config;
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::cli_adapter::{CliKind, ProcessGroupGuard};
@@ -25,7 +26,7 @@ pub fn is_valid_model_id(raw: &str) -> bool {
     }
     trimmed
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-' | '[' | ']'))
 }
 
 const MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -126,7 +127,7 @@ fn is_model_id_token(token: &str) -> bool {
     }
     token
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-'))
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-' | '[' | ']'))
 }
 
 fn is_header_or_status_line(line: &str) -> bool {
@@ -314,6 +315,360 @@ fn trim_error_detail(stderr: &str, stdout: &str) -> String {
     }
 }
 
+fn push_unique_model(out: &mut Vec<ModelInfo>, seen: &mut HashSet<String>, item: ModelInfo) {
+    if is_valid_model_id(&item.id) && seen.insert(item.id.clone()) {
+        out.push(item);
+    }
+}
+
+/// Parses Codex `model/list` JSON-RPC responses or `~/.codex/models_cache.json` payloads.
+pub fn parse_codex_models_json(val: &serde_json::Value) -> Vec<ModelInfo> {
+    let arr = val
+        .get("result")
+        .and_then(|r| r.get("data").or_else(|| r.get("models")))
+        .or_else(|| val.get("data"))
+        .or_else(|| val.get("models"))
+        .and_then(|v| v.as_array());
+    let Some(entries) = arr else {
+        return Vec::new();
+    };
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Some(id_str) = entry.as_str() {
+            let trimmed = id_str.trim();
+            push_unique_model(
+                &mut out,
+                &mut seen,
+                ModelInfo {
+                    id: trimmed.to_string(),
+                    label: trimmed.to_string(),
+                    detail: None,
+                },
+            );
+            continue;
+        }
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        if let Some(vis) = obj.get("visibility").and_then(|v| v.as_str())
+            && matches!(vis.to_ascii_lowercase().as_str(), "hide" | "none")
+        {
+            continue;
+        }
+        let Some(raw_id) = obj
+            .get("id")
+            .or_else(|| obj.get("slug"))
+            .or_else(|| obj.get("model"))
+            .and_then(|v| v.as_str())
+        else {
+            continue;
+        };
+        let id = raw_id.trim();
+        let label = obj
+            .get("displayName")
+            .or_else(|| obj.get("display_name"))
+            .or_else(|| obj.get("name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id)
+            .to_string();
+        let detail = obj
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        push_unique_model(
+            &mut out,
+            &mut seen,
+            ModelInfo {
+                id: id.to_string(),
+                label,
+                detail,
+            },
+        );
+    }
+
+    out
+}
+
+/// Extracts `model = "..."` settings from Codex `config.toml` (root and `[profiles.*]`).
+pub fn parse_codex_config_models(raw_toml: &str) -> Vec<ModelInfo> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut current_section: Option<String> = None;
+
+    for raw_line in raw_toml.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            current_section = Some(line[1..line.len() - 1].trim().to_string());
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "model" {
+            continue;
+        }
+        let val_trimmed = val.trim();
+        let unquoted = val_trimmed
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| {
+                val_trimmed
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+            })
+            .unwrap_or(val_trimmed)
+            .trim();
+        if !is_valid_model_id(unquoted) {
+            continue;
+        }
+        let detail = match current_section.as_deref() {
+            Some(sec) => format!("Configured in Codex [{sec}]"),
+            None => "Configured default in Codex config.toml".to_string(),
+        };
+        push_unique_model(
+            &mut out,
+            &mut seen,
+            ModelInfo {
+                id: unquoted.to_string(),
+                label: unquoted.to_string(),
+                detail: Some(detail),
+            },
+        );
+    }
+
+    out
+}
+
+/// Extracts `model` and `availableModels` entries from Claude Code `settings.json`.
+pub fn parse_claude_settings_models(raw_json: &str) -> Vec<ModelInfo> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_json) else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    if let Some(model) = val.get("model").and_then(|v| v.as_str()).map(str::trim) {
+        push_unique_model(
+            &mut out,
+            &mut seen,
+            ModelInfo {
+                id: model.to_string(),
+                label: format!("{model} (configured default)"),
+                detail: Some("Configured in Claude settings.json".to_string()),
+            },
+        );
+    }
+    if let Some(avail) = val.get("availableModels").and_then(|v| v.as_array()) {
+        for item in avail {
+            if let Some(m) = item.as_str().map(str::trim) {
+                push_unique_model(
+                    &mut out,
+                    &mut seen,
+                    ModelInfo {
+                        id: m.to_string(),
+                        label: m.to_string(),
+                        detail: Some("Configured in Claude settings.json".to_string()),
+                    },
+                );
+            }
+        }
+    }
+
+    out
+}
+
+fn home_subdir(env_override: Option<&str>, fallback_rel: &str) -> Option<PathBuf> {
+    if let Some(key) = env_override
+        && let Some(val) = std::env::var_os(key)
+        && !val.is_empty()
+    {
+        return Some(PathBuf::from(val));
+    }
+    std::env::var_os("HOME")
+        .filter(|val| !val.is_empty())
+        .map(|home| PathBuf::from(home).join(fallback_rel))
+}
+
+fn read_codex_models_cache() -> Vec<ModelInfo> {
+    let Some(dir) = home_subdir(Some("CODEX_HOME"), ".codex") else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(dir.join("models_cache.json")) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    parse_codex_models_json(&val)
+}
+
+fn read_codex_config_models() -> Vec<ModelInfo> {
+    let Some(dir) = home_subdir(Some("CODEX_HOME"), ".codex") else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(dir.join("config.toml")) else {
+        return Vec::new();
+    };
+    parse_codex_config_models(&raw)
+}
+
+fn read_claude_configured_models() -> Vec<ModelInfo> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    for (env_key, label_suffix) in [
+        ("ANTHROPIC_MODEL", "active env"),
+        ("ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet env override"),
+        ("ANTHROPIC_DEFAULT_OPUS_MODEL", "opus env override"),
+        ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku env override"),
+    ] {
+        if let Ok(raw) = std::env::var(env_key) {
+            let trimmed = raw.trim();
+            if is_valid_model_id(trimmed) {
+                push_unique_model(
+                    &mut out,
+                    &mut seen,
+                    ModelInfo {
+                        id: trimmed.to_string(),
+                        label: format!("{trimmed} ({label_suffix})"),
+                        detail: Some(format!("From {env_key}")),
+                    },
+                );
+            }
+        }
+    }
+
+    if let Some(dir) = home_subdir(Some("CLAUDE_CONFIG_DIR"), ".claude")
+        && let Ok(raw) = std::fs::read_to_string(dir.join("settings.json"))
+    {
+        for item in parse_claude_settings_models(&raw) {
+            push_unique_model(&mut out, &mut seen, item);
+        }
+    }
+
+    out
+}
+
+fn builtin_claude_aliases() -> Vec<ModelInfo> {
+    [
+        ("sonnet", "Claude Sonnet (latest)", "Claude Code alias"),
+        ("opus", "Claude Opus (latest)", "Claude Code alias"),
+        ("haiku", "Claude Haiku (latest)", "Claude Code alias"),
+        (
+            "sonnet[1m]",
+            "Claude Sonnet (1M context)",
+            "Claude Code extended-context alias",
+        ),
+        (
+            "opus[1m]",
+            "Claude Opus (1M context)",
+            "Claude Code extended-context alias",
+        ),
+        (
+            "opusplan",
+            "Opus (plan) + Sonnet (exec)",
+            "Claude Code hybrid alias",
+        ),
+    ]
+    .into_iter()
+    .map(|(id, label, detail)| ModelInfo {
+        id: id.to_string(),
+        label: label.to_string(),
+        detail: Some(detail.to_string()),
+    })
+    .collect()
+}
+
+/// Queries Codex's `app-server` JSON-RPC `model/list` endpoint over stdio.
+async fn query_codex_app_server_models(bin: &Path) -> Result<Vec<ModelInfo>, String> {
+    let sandbox_dir = tempfile::TempDir::new().map_err(|err| {
+        format!(
+            "failed to create sandbox dir for `{}`: {err}",
+            bin.display()
+        )
+    })?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("app-server")
+        .current_dir(sandbox_dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    for key in SESSION_MARKER_ENV {
+        cmd.env_remove(key);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("failed to launch `{}` app-server: {err}", bin.display()))?;
+    let mut group = ProcessGroupGuard::new(child.id());
+
+    let Some(mut stdin) = child.stdin.take() else {
+        return Err("codex app-server stdin unavailable".to_string());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return Err("codex app-server stdout unavailable".to_string());
+    };
+
+    let init_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"hunkweave\",\"version\":\"0.1.0\"}}}\n";
+    let list_req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"model/list\",\"params\":{}}\n";
+    stdin
+        .write_all(init_req.as_bytes())
+        .await
+        .map_err(|e| format!("failed writing initialize to codex app-server: {e}"))?;
+    stdin
+        .write_all(list_req.as_bytes())
+        .await
+        .map_err(|e| format!("failed writing model/list to codex app-server: {e}"))?;
+    let _ = stdin.flush().await;
+
+    let mut reader = BufReader::new(stdout).lines();
+    let result = tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, async {
+        while let Ok(Some(line)) = reader.next_line().await {
+            let trimmed = line.trim();
+            if !trimmed.starts_with('{') {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                continue;
+            };
+            if val.get("id").and_then(|v| v.as_i64()) != Some(2) {
+                continue;
+            }
+            if let Some(err) = val.get("error") {
+                return Err(format!("codex app-server model/list error: {err}"));
+            }
+            return Ok(parse_codex_models_json(&val));
+        }
+        Err("codex app-server closed before returning model/list".to_string())
+    })
+    .await;
+
+    drop(stdin);
+    let _ = child.kill().await;
+    group.disarm();
+
+    match result {
+        Ok(inner) => inner,
+        Err(_) => Err(format!(
+            "timed out after {}s waiting for `codex app-server` model/list",
+            MODEL_DISCOVERY_TIMEOUT.as_secs()
+        )),
+    }
+}
+
 /// Discovers selectable models and CLI flag hints dynamically from the installed provider CLI.
 pub async fn discover_provider_models(provider: CliKind, config: &Config) -> ProviderModels {
     let provider_name = provider.as_str().to_string();
@@ -377,18 +732,64 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
             },
         },
         CliKind::Codex => {
+            let mut merged = Vec::new();
+            let mut seen = HashSet::new();
+            let config_models = read_codex_config_models();
+
+            if let Ok(live) = query_codex_app_server_models(&bin_path).await
+                && !live.is_empty()
+            {
+                for item in live.into_iter().chain(config_models) {
+                    push_unique_model(&mut merged, &mut seen, item);
+                }
+                return ProviderModels {
+                    provider: provider_name,
+                    available: true,
+                    supports_live_list: true,
+                    hint: format!(
+                        "Loaded {} model(s) live from `codex app-server`. Leave blank for CLI default or type any model ID.",
+                        merged.len()
+                    ),
+                    models: merged,
+                    source: Some("codex app-server (model/list)".to_string()),
+                    error: None,
+                };
+            }
+
+            let cached = read_codex_models_cache();
+            if !cached.is_empty() {
+                for item in cached.into_iter().chain(config_models) {
+                    push_unique_model(&mut merged, &mut seen, item);
+                }
+                return ProviderModels {
+                    provider: provider_name,
+                    available: true,
+                    supports_live_list: true,
+                    hint: format!(
+                        "Loaded {} model(s) from `~/.codex/models_cache.json`. Leave blank for CLI default or type any model ID.",
+                        merged.len()
+                    ),
+                    models: merged,
+                    source: Some("~/.codex/models_cache.json".to_string()),
+                    error: None,
+                };
+            }
+
             if let Ok((0, stdout, _)) = run_cli_query(&bin_path, &["models"]).await {
-                let models = parse_agy_models_output(&stdout);
-                if !models.is_empty() {
+                let cli_models = parse_agy_models_output(&stdout);
+                if !cli_models.is_empty() {
+                    for item in cli_models.into_iter().chain(config_models) {
+                        push_unique_model(&mut merged, &mut seen, item);
+                    }
                     return ProviderModels {
                         provider: provider_name,
                         available: true,
                         supports_live_list: true,
                         hint: format!(
                             "Loaded {} model(s) live from `codex models`. Leave blank for CLI default or type any model ID.",
-                            models.len()
+                            merged.len()
                         ),
-                        models,
+                        models: merged,
                         source: Some("codex models".to_string()),
                         error: None,
                     };
@@ -403,23 +804,44 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 }
                 Err(_) => (Vec::new(), None),
             };
+            for item in config_models.into_iter().chain(help_models) {
+                push_unique_model(&mut merged, &mut seen, item);
+            }
             let hint = match help_line {
-                Some(line) => format!(
-                    "`codex` does not expose a live model list subcommand. Leave blank for CLI default or type a model ID. CLI help: {line}"
+                Some(line) if !merged.is_empty() => format!(
+                    "Loaded {} configured model(s). Leave blank for CLI default or type any model ID. CLI help: {line}",
+                    merged.len()
                 ),
-                None => "`codex` does not expose a live model list subcommand. Leave blank for your CLI/profile default or type a Codex/OpenAI model ID.".to_string(),
+                Some(line) => format!(
+                    "Could not query live Codex models; leave blank for CLI default or type a model ID. CLI help: {line}"
+                ),
+                None if !merged.is_empty() => format!(
+                    "Loaded {} configured model(s) from `~/.codex/config.toml`. Leave blank for CLI default or type any model ID.",
+                    merged.len()
+                ),
+                None => "Could not query live Codex models; leave blank for your CLI/profile default or type a Codex/OpenAI model ID.".to_string(),
             };
             ProviderModels {
                 provider: provider_name,
                 available: true,
                 supports_live_list: false,
-                models: help_models,
+                models: merged,
                 hint,
                 source: Some("codex exec --help".to_string()),
                 error: None,
             }
         }
         CliKind::Claude => {
+            let mut merged = Vec::new();
+            let mut seen = HashSet::new();
+
+            for item in read_claude_configured_models() {
+                push_unique_model(&mut merged, &mut seen, item);
+            }
+            for item in builtin_claude_aliases() {
+                push_unique_model(&mut merged, &mut seen, item);
+            }
+
             let help_probe = run_cli_query(&bin_path, &["--help"]).await;
             let (help_models, help_line) = match help_probe {
                 Ok((_, stdout, stderr)) => {
@@ -428,19 +850,23 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 }
                 Err(_) => (Vec::new(), None),
             };
+            for item in help_models {
+                push_unique_model(&mut merged, &mut seen, item);
+            }
+
             let hint = match help_line {
                 Some(line) => format!(
-                    "`claude` does not expose a live model list subcommand. Leave blank for CLI default or type an alias/model ID. CLI help: {line}"
+                    "`claude` exposes model aliases (`sonnet`, `opus`, `haiku`, `sonnet[1m]`, `opus[1m]`) rather than a live API list; pick an alias or type any full model ID. CLI help: {line}"
                 ),
-                None => "`claude` does not expose a live model list subcommand. Leave blank for CLI default or type an alias (e.g. `sonnet`, `opus`, `haiku`) or full model ID.".to_string(),
+                None => "`claude` uses model aliases (`sonnet`, `opus`, `haiku`, `sonnet[1m]`, `opus[1m]`) or full model IDs. Leave blank for CLI default.".to_string(),
             };
             ProviderModels {
                 provider: provider_name,
                 available: true,
                 supports_live_list: false,
-                models: help_models,
+                models: merged,
                 hint,
-                source: Some("claude --help".to_string()),
+                source: Some("claude settings + aliases".to_string()),
                 error: None,
             }
         }
@@ -544,14 +970,44 @@ Options:
         let claude = discover_provider_models(CliKind::Claude, &cfg).await;
         assert!(claude.available);
         assert!(!claude.supports_live_list);
+        let claude_ids: Vec<&str> = claude.models.iter().map(|m| m.id.as_str()).collect();
+        for expected in [
+            "sonnet",
+            "opus",
+            "haiku",
+            "sonnet[1m]",
+            "opus[1m]",
+            "opusplan",
+        ] {
+            assert!(
+                claude_ids.contains(&expected),
+                "missing expected claude alias {expected} in {claude_ids:?}"
+            );
+        }
+
+        let codex_bin = dir.path().join("fake-codex");
+        std::fs::write(
+            &codex_bin,
+            "#!/bin/sh\nif [ \"$1\" = \"app-server\" ]; then\n  while IFS= read -r line; do\n    case \"$line\" in\n      *'\"id\":1'*) printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n' ;;\n      *'\"id\":2'*) printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"data\":[{\"id\":\"gpt-5.3-codex\",\"displayName\":\"GPT-5.3 Codex\",\"visibility\":\"list\"},{\"id\":\"hidden-exp\",\"visibility\":\"hide\"}]}}\\n'; exit 0 ;;\n    esac\n  done\nfi\n",
+        )
+        .unwrap();
+        let mut codex_perms = std::fs::metadata(&codex_bin).unwrap().permissions();
+        codex_perms.set_mode(0o755);
+        std::fs::set_permissions(&codex_bin, codex_perms).unwrap();
+
+        let codex_cfg = Config {
+            codex_bin: codex_bin.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+        let codex = discover_provider_models(CliKind::Codex, &codex_cfg).await;
+        assert!(codex.available);
+        assert!(codex.supports_live_list);
         assert_eq!(
-            claude
-                .models
-                .iter()
-                .map(|m| m.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["sonnet", "haiku"]
+            codex.source.as_deref(),
+            Some("codex app-server (model/list)")
         );
+        assert!(codex.models.iter().any(|m| m.id == "gpt-5.3-codex"));
+        assert!(!codex.models.iter().any(|m| m.id == "hidden-exp"));
 
         let missing = discover_provider_models(CliKind::Codex, &cfg).await;
         assert!(!missing.available);
@@ -559,14 +1015,73 @@ Options:
     }
 
     #[test]
+    fn parses_codex_json_config_and_claude_settings() {
+        let app_resp = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "data": [
+                    { "id": "gpt-5.3-codex", "displayName": "GPT-5.3 Codex", "description": "Default coding model", "visibility": "list" },
+                    { "id": "hidden-model", "visibility": "hide" }
+                ]
+            }
+        });
+        let parsed = parse_codex_models_json(&app_resp);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "gpt-5.3-codex");
+        assert_eq!(parsed[0].label, "GPT-5.3 Codex");
+
+        let cache_resp = serde_json::json!({
+            "models": [
+                { "slug": "o4-mini", "display_name": "o4-mini", "visibility": "list" },
+                { "slug": "internal", "visibility": "none" }
+            ]
+        });
+        assert_eq!(
+            parse_codex_models_json(&cache_resp)
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>(),
+            vec!["o4-mini"]
+        );
+
+        let toml_cfg = r#"
+# comment
+model = "gpt-5.3-codex"
+[profiles.fast]
+model = 'o4-mini'
+"#;
+        assert_eq!(
+            parse_codex_config_models(toml_cfg)
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>(),
+            vec!["gpt-5.3-codex", "o4-mini"]
+        );
+
+        let claude_json =
+            r#"{"model":"claude-sonnet-4-5","availableModels":["claude-opus-4-5","sonnet"]}"#;
+        assert_eq!(
+            parse_claude_settings_models(claude_json)
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>(),
+            vec!["claude-sonnet-4-5", "claude-opus-4-5", "sonnet"]
+        );
+    }
+
+    #[test]
     fn is_valid_model_id_rejects_flags_whitespace_and_control_chars() {
         assert!(is_valid_model_id("sonnet"));
+        assert!(is_valid_model_id("sonnet[1m]"));
+        assert!(is_valid_model_id("opus[1m]"));
         assert!(is_valid_model_id("gpt-5.3-codex"));
         assert!(is_valid_model_id("anthropic/claude-3.7:latest"));
 
         assert!(!is_valid_model_id(""));
         assert!(!is_valid_model_id("--dangerously-skip-permissions"));
         assert!(!is_valid_model_id("-m"));
+        assert!(!is_valid_model_id("[1m]"));
         assert!(!is_valid_model_id("sonnet --verbose"));
         assert!(!is_valid_model_id("sonnet\necho"));
         assert!(!is_valid_model_id(&"a".repeat(129)));

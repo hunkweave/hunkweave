@@ -32,6 +32,7 @@ import { ChangeNavigatorBar } from "../diff/ChangeNavigatorBar";
 import { FileMinimap } from "../diff/FileMinimap";
 import { FileRibbonDiffView } from "../diff/FileRibbonDiffView";
 import { HunkViewer, type DiffViewMode } from "../diff/HunkViewer";
+import { MarkdownFilePreview, isMarkdownPath } from "../diff/MarkdownFilePreview";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
 import { FocusCompleteCard, FocusHeaderBar, FocusNavFooter } from "./FocusReviewBar";
 import {
@@ -70,6 +71,7 @@ export interface ChapterViewProps {
   minimapStyle?: MinimapStyle;
   ribbonFullFile?: boolean;
   onToggleRibbonFullFile?: () => void;
+  markdownPreview?: boolean;
   drawerOpen?: boolean;
   focusMode?: boolean;
   focusComplete?: boolean;
@@ -255,6 +257,7 @@ export function ChapterView(props: ChapterViewProps) {
     minimapStyle = "ruler",
     ribbonFullFile = false,
     onToggleRibbonFullFile,
+    markdownPreview = false,
     drawerOpen = false,
     focusMode = false,
     focusComplete = false,
@@ -279,6 +282,7 @@ export function ChapterView(props: ChapterViewProps) {
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [markdownModeOverrides, setMarkdownModeOverrides] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [localFileSort, setLocalFileSort] = useState<"review" | "alpha">("review");
   const [pendingScrollFile, setPendingScrollFile] = useState<{ key: string; nonce: number } | null>(null);
@@ -590,6 +594,34 @@ export function ChapterView(props: ChapterViewProps) {
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5 text-xs">
+                  {isMarkdownPath(file.rel_path) && !file.is_binary && (() => {
+                    const showMarkdownPreview = markdownModeOverrides[key] ?? markdownPreview;
+                    return (
+                      <button
+                        type="button"
+                        aria-pressed={showMarkdownPreview}
+                        aria-label={
+                          showMarkdownPreview ? "Show Markdown source diff" : "Preview rendered Markdown"
+                        }
+                        title={
+                          showMarkdownPreview ? "Switch to source diff" : "Preview rendered Markdown"
+                        }
+                        onClick={() =>
+                          setMarkdownModeOverrides((prev) => ({
+                            ...prev,
+                            [key]: !showMarkdownPreview,
+                          }))
+                        }
+                        className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+                          showMarkdownPreview
+                            ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
+                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        Preview
+                      </button>
+                    );
+                  })()}
                   {onSummarizeFile && !file.is_sensitive && (
                     <button
                       type="button"
@@ -726,7 +758,15 @@ export function ChapterView(props: ChapterViewProps) {
 
               {!isCollapsed ? (
                 <div className="overflow-hidden rounded-b-lg border border-t-0 border-slate-200 bg-white">
-                  {viewMode === "ribbon" &&
+                  {isMarkdownPath(file.rel_path) &&
+                  !file.is_binary &&
+                  (markdownModeOverrides[key] ?? markdownPreview) ? (
+                    <MarkdownFilePreview
+                      file={file}
+                      hunks={hunks}
+                      onLoadFileContext={props.onLoadFileContext}
+                    />
+                  ) : viewMode === "ribbon" &&
                   !file.is_binary &&
                   file.noise !== "bulk_data" &&
                   file.bulk_summary === null &&
@@ -905,7 +945,6 @@ export function ChapterView(props: ChapterViewProps) {
           hunksById={hunksById}
           onToggleSidebar={() => onToggleSidebar?.()}
           onSelectHunk={onSelectHunk}
-          onPause={() => onPauseFocus?.()}
         />
         <div ref={scrollerRef} data-testid="chapter-scroller" className="min-h-0 flex-1 overflow-y-auto">
           {focusComplete || !currentFocusItem ? (

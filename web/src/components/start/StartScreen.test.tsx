@@ -1156,10 +1156,19 @@ describe("StartScreen", () => {
     ];
     vi.mocked(api.previewStart).mockImplementation(async (req) => ({
       ...PREVIEW,
-      files: files.map((f) => ({
-        ...f,
-        excluded: Boolean(req.exclude_globs?.includes("tests/**") && f.rel_path.startsWith("tests/")),
-      })),
+      files: files.map((f) => {
+        let excluded = false;
+        for (const pat of req.exclude_globs ?? []) {
+          const negated = pat.startsWith("!");
+          const rule = negated ? pat.slice(1) : pat;
+          const matches =
+            rule === "**" ||
+            rule === f.rel_path ||
+            (rule.endsWith("/**") && f.rel_path.startsWith(rule.slice(0, -2)));
+          if (matches) excluded = !negated;
+        }
+        return { ...f, excluded };
+      }),
     }));
     api.previewFileDiff = vi.fn(async () => ({
       file: {
@@ -1212,5 +1221,42 @@ describe("StartScreen", () => {
       expect.objectContaining({ repo_id: "app", rel_path: "src/main.rs" })
     );
     expect(screen.getByText("let x = 42;")).toBeInTheDocument();
+
+    // Re-include a single child file inside an excluded parent folder -> appends `!tests/unit_a.rs`.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include tests/unit_a.rs" }));
+    await flush();
+    expect(api.previewStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ exclude_globs: ["tests/**", "!tests/unit_a.rs"] })
+    );
+    expect(screen.getByRole("checkbox", { name: "Include tests/unit_a.rs" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Include tests/unit_b.rs" })).not.toBeChecked();
+
+    // Clicking that re-included child again removes `!tests/unit_a.rs` cleanly.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include tests/unit_a.rs" }));
+    await flush();
+    expect(api.previewStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ exclude_globs: ["tests/**"] })
+    );
+
+    // One-click "Only" sets `**, !<file>` to isolate a single file.
+    fireEvent.click(screen.getByRole("button", { name: "Only src/main.rs" }));
+    await flush();
+    expect(api.previewStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ exclude_globs: ["**", "!src/main.rs"] })
+    );
+    expect(screen.getByRole("checkbox", { name: "Include src/main.rs" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Include tests/unit_a.rs" })).not.toBeChecked();
+
+    // Exclude all & Include all tree controls.
+    fireEvent.click(screen.getByRole("button", { name: "Exclude all" }));
+    await flush();
+    expect(api.previewStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ exclude_globs: ["**"] })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Include all" }));
+    await flush();
+    expect(api.previewStart).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ exclude_globs: expect.anything() })
+    );
   });
 });

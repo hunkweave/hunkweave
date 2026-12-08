@@ -8,6 +8,8 @@ interface ExcludeFileTreeProps {
   multiRepo: boolean;
   onToggleFile: (file: PreviewFileItem) => void;
   onToggleFolder: (folder: FolderNode<PreviewFileItem>, exclude: boolean) => void;
+  onOnlyFile?: (file: PreviewFileItem) => void;
+  onSetAllExcluded?: (excludeAll: boolean) => void;
   onInspectFile: (file: PreviewFileItem) => void;
 }
 
@@ -44,6 +46,8 @@ export function ExcludeFileTree({
   multiRepo,
   onToggleFile,
   onToggleFolder,
+  onOnlyFile,
+  onSetAllExcluded,
   onInspectFile,
 }: ExcludeFileTreeProps) {
   const tree = useMemo(
@@ -162,6 +166,17 @@ export function ExcludeFileTree({
           >
             {node.name}
           </button>
+          {onOnlyFile && (
+            <button
+              type="button"
+              onClick={() => onOnlyFile(file)}
+              aria-label={`Only ${file.rel_path}`}
+              title={`Review only ${file.rel_path} (exclude all other files)`}
+              className="shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
+            >
+              Only
+            </button>
+          )}
           {file.is_sensitive && (
             <span className="shrink-0 rounded border border-rose-200 bg-rose-50 px-1 text-[10px] text-rose-700">
               sensitive
@@ -181,5 +196,38 @@ export function ExcludeFileTree({
     );
   };
 
-  return <ul className="max-h-64 space-y-0.5 overflow-y-auto pr-1">{tree.map((n) => renderNode(n, 0))}</ul>;
+  const includedTotal = files.filter((f) => !f.excluded).length;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-1 text-[11px] text-slate-600">
+        <span className="font-mono">
+          {includedTotal}/{files.length} included
+        </span>
+        {onSetAllExcluded && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onSetAllExcluded(false)}
+              disabled={includedTotal === files.length}
+              title="Include all files (clear exclude patterns)"
+              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+            >
+              Include all
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetAllExcluded(true)}
+              disabled={includedTotal === 0}
+              title="Exclude all files (**)"
+              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+            >
+              Exclude all
+            </button>
+          </div>
+        )}
+      </div>
+      <ul className="max-h-64 space-y-0.5 overflow-y-auto pr-1">{tree.map((n) => renderNode(n, 0))}</ul>
+    </div>
+  );
 }

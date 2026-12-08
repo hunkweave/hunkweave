@@ -30,6 +30,8 @@ export interface AnalysisOptionsPanelProps {
   multiRepoPreview: boolean;
   onToggleFileExcluded: (file: PreviewFileItem) => void;
   onToggleFolderExcluded: (folder: FolderNode<PreviewFileItem>, exclude: boolean) => void;
+  onOnlyFile?: (file: PreviewFileItem) => void;
+  onSetAllExcluded?: (excludeAll: boolean) => void;
   onInspectFile: (file: PreviewFileItem) => void;
   specText: string;
   onSpecTextChange: (text: string) => void;
@@ -60,6 +62,8 @@ export function AnalysisOptionsPanel({
   multiRepoPreview,
   onToggleFileExcluded,
   onToggleFolderExcluded,
+  onOnlyFile,
+  onSetAllExcluded,
   onInspectFile,
   specText,
   onSpecTextChange,
@@ -125,7 +129,7 @@ export function AnalysisOptionsPanel({
                 aria-label="Exclude globs"
                 value={excludeText}
                 onChange={(e) => onExcludeTextChange(e.target.value)}
-                placeholder="*.snap, docs/**, tests/**"
+                placeholder="*.snap, docs/**, !docs/README.md"
                 className="min-w-[14rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
               />
               <ExcludePresets
@@ -180,6 +184,8 @@ export function AnalysisOptionsPanel({
                 multiRepo={multiRepoPreview}
                 onToggleFile={onToggleFileExcluded}
                 onToggleFolder={onToggleFolderExcluded}
+                onOnlyFile={onOnlyFile}
+                onSetAllExcluded={onSetAllExcluded}
                 onInspectFile={onInspectFile}
               />
             )}

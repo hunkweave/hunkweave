@@ -32,6 +32,7 @@ import { HunkFoldedBody, RAW_DIFF_PAGE } from "./HunkFoldedBody";
 import { HunkNotesSection } from "./HunkNotesSection";
 import { RibbonDiffView } from "./RibbonDiffView";
 import { ThreeWayDiffView } from "./ThreeWayDiffView";
+import { IconChevronDown, IconChevronUp, IconExpandAll } from "../ui/Icons";
 
 export type { DiffViewMode };
 
@@ -73,7 +74,10 @@ interface LineSelection {
 }
 
 const CONTEXT_STEP = 20;
+const SMALL_GAP_MAX = 40;
 const ROW_PX = 20;
+
+type ContextExpandAction = "up" | "down" | "between" | "gap_down" | "below_all";
 
 export const HunkViewer = memo(function HunkViewer({
   hunk,
@@ -106,18 +110,28 @@ export const HunkViewer = memo(function HunkViewer({
   const [noteRange, setNoteRange] = useState<{ start: number; end: number } | null>(null);
 
   const [above, setAbove] = useState<string[]>([]);
+  const [aboveTop, setAboveTop] = useState<string[]>([]);
   const [below, setBelow] = useState<string[]>([]);
   const [aboveDone, setAboveDone] = useState(false);
   const [belowDone, setBelowDone] = useState(false);
   const [knownTotalLines, setKnownTotalLines] = useState<number | null>(
     () => file.head_line_count ?? null
   );
-  const [contextLoading, setContextLoading] = useState<"up" | "down" | "between" | null>(null);
+  const [contextLoading, setContextLoading] = useState<ContextExpandAction | null>(null);
 
   const [fullDiff, setFullDiff] = useState<string[] | null>(null);
   const [fullDiffShown, setFullDiffShown] = useState(RAW_DIFF_PAGE);
   const [fullDiffLoading, setFullDiffLoading] = useState(false);
   const [viewerError, setViewerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAbove([]);
+    setAboveTop([]);
+    setBelow([]);
+    setAboveDone(false);
+    setBelowDone(false);
+    setContextLoading(null);
+  }, [hunk.id]);
 
   useEffect(() => {
     setKnownTotalLines((prev) => file.head_line_count ?? prev);
@@ -171,6 +185,10 @@ export const HunkViewer = memo(function HunkViewer({
     () => (mounted ? highlightLinesSync(highlighter, above, lang) : null),
     [mounted, highlighter, shikiLangTick, above, lang]
   );
+  const highlightedAboveTop = useMemo(
+    () => (mounted ? highlightLinesSync(highlighter, aboveTop, lang) : null),
+    [mounted, highlighter, shikiLangTick, aboveTop, lang]
+  );
   const highlightedBelow = useMemo(
     () => (mounted ? highlightLinesSync(highlighter, below, lang) : null),
     [mounted, highlighter, shikiLangTick, below, lang]
@@ -185,8 +203,10 @@ export const HunkViewer = memo(function HunkViewer({
   const oldLast = hunk.old_count === 0 ? hunk.old_start : hunk.old_start + hunk.old_count - 1;
 
   const minAboveLine = prevHunkEnd !== null && prevHunkEnd < newFirst ? prevHunkEnd + 1 : 1;
+  const gapStart = minAboveLine + aboveTop.length;
   const aboveStart = newFirst - above.length;
-  const remainingAbove = Math.max(0, aboveStart - minAboveLine);
+  const gapEnd = aboveStart - 1;
+  const remainingAbove = Math.max(0, gapEnd - gapStart + 1);
 
   const maxBelowLine =
     nextHunkStart !== null && nextHunkStart > newLast ? nextHunkStart - 1 : knownTotalLines;
@@ -264,14 +284,29 @@ export const HunkViewer = memo(function HunkViewer({
     onToggleNoteComposer(true);
   };
 
-  const expandContext = async (direction: "up" | "down" | "between") => {
-    setContextLoading(direction);
+  const expandContext = async (action: ContextExpandAction) => {
+    setContextLoading(action);
     setViewerError(null);
     try {
-      if (direction === "up" || direction === "between") {
-        const end = aboveStart - 1;
+      if (action === "gap_down") {
+        const start = gapStart;
+        const end = Math.min(gapEnd, start + CONTEXT_STEP - 1);
+        if (end < start) {
+          setAboveDone(true);
+          return;
+        }
+        const resp = await onLoadFileContext(file.repo_id, file.rel_path, start, end);
+        if (typeof resp.total_lines === "number") {
+          setKnownTotalLines(resp.total_lines);
+        }
+        setAboveTop((prev) => [...prev, ...resp.lines]);
+        if (end >= gapEnd || resp.lines.length < end - start + 1) {
+          setAboveDone(true);
+        }
+      } else if (action === "up" || action === "between") {
+        const end = gapEnd;
         const start =
-          direction === "between" ? minAboveLine : Math.max(minAboveLine, end - CONTEXT_STEP + 1);
+          action === "between" ? gapStart : Math.max(gapStart, end - CONTEXT_STEP + 1);
         if (end < start) {
           setAboveDone(true);
           return;
@@ -281,13 +316,15 @@ export const HunkViewer = memo(function HunkViewer({
           setKnownTotalLines(resp.total_lines);
         }
         setAbove((prev) => [...resp.lines, ...prev]);
-        if (start <= minAboveLine || resp.lines.length < end - start + 1) {
+        if (start <= gapStart || resp.lines.length < end - start + 1) {
           setAboveDone(true);
         }
       } else {
         const start = currentBelowEnd + 1;
         const requestedEnd =
-          maxBelowLine !== null
+          action === "below_all" && maxBelowLine !== null
+            ? maxBelowLine
+            : maxBelowLine !== null
             ? Math.min(maxBelowLine, start + CONTEXT_STEP - 1)
             : start + CONTEXT_STEP - 1;
         if (requestedEnd < start) {
@@ -328,8 +365,15 @@ export const HunkViewer = memo(function HunkViewer({
     }
   };
 
-  const contextRow = (text: string, newLine: number, oldLine: number, tokens: HighlightedToken[] | undefined, key: string) =>
-    viewMode === "unified" ? (
+  const contextRow = (
+    text: string,
+    newLine: number,
+    oldLine: number,
+    tokens: HighlightedToken[] | undefined,
+    key: string,
+    splitLayout = viewMode !== "unified"
+  ) =>
+    !splitLayout ? (
       <tr key={key} data-line={newLine} className="bg-slate-50/40 text-slate-600 hover:bg-slate-100/70">
         <td className="w-12 select-none border-r border-slate-200 px-2 text-right text-slate-400">{oldLine}</td>
         <td className="w-12 select-none border-r border-slate-200 px-2 text-right text-slate-400">{newLine}</td>
@@ -351,68 +395,123 @@ export const HunkViewer = memo(function HunkViewer({
       </tr>
     );
 
-  const stepUp = Math.min(CONTEXT_STEP, remainingAbove);
-  const stepDown = remainingBelow !== null ? Math.min(CONTEXT_STEP, remainingBelow) : CONTEXT_STEP;
-
-  const gapLabel = hunk.context_hint?.trim() || `L${hunk.new_start}`;
+  const gutterIconBtnCls =
+    "inline-flex flex-1 items-center justify-center text-sky-700 transition hover:bg-sky-100/80 hover:text-sky-900 disabled:cursor-not-allowed disabled:opacity-45";
 
   const expandButton = (direction: "up" | "down") => {
-    const count = direction === "up" ? stepUp : stepDown;
-    const noun = count === 1 ? "line" : "lines";
     const isBetweenGap = direction === "up" && prevHunkEnd !== null;
     const betweenAllNoun = remainingAbove === 1 ? "line" : "lines";
+    const belowAllNoun = remainingBelow === 1 ? "line" : "lines";
+    const isSmallGapAbove = remainingAbove <= SMALL_GAP_MAX;
+    const isSmallGapBelow = remainingBelow !== null && remainingBelow <= SMALL_GAP_MAX;
+
     return (
       <div
-        className={`flex items-center justify-between gap-2 bg-slate-50/75 px-3 py-0.5 font-sans text-[11px] ${
-          direction === "up" ? "border-b border-slate-100" : "border-t border-slate-100"
+        className={`flex h-7 items-stretch bg-sky-50/45 font-sans text-[11px] ${
+          direction === "up" ? "border-b border-slate-200/70" : "border-t border-slate-200/70"
         }`}
       >
-        <div className="flex flex-wrap items-center gap-3">
-          {isBetweenGap && remainingAbove <= CONTEXT_STEP ? (
-            <button
-              type="button"
-              onClick={() => void expandContext("between")}
-              disabled={contextLoading !== null}
-              className="font-medium text-sky-700 hover:text-sky-900 disabled:opacity-50"
-            >
-              {contextLoading !== null
-                ? "Loading…"
-                : `↕ Show ${remainingAbove} ${betweenAllNoun} between`}
-            </button>
-          ) : (
-            <>
+        <div className="flex w-24 shrink-0 items-stretch border-r border-slate-200/80 bg-sky-50/70">
+          {direction === "up" && isBetweenGap ? (
+            isSmallGapAbove ? (
               <button
                 type="button"
-                onClick={() => void expandContext(direction)}
+                onClick={() => void expandContext("between")}
                 disabled={contextLoading !== null}
-                className="font-medium text-sky-700 hover:text-sky-900 disabled:opacity-50"
+                aria-label={`Show ${remainingAbove} ${betweenAllNoun} between`}
+                title={`Expand all ${remainingAbove} hidden ${betweenAllNoun}`}
+                className={gutterIconBtnCls}
               >
-                {contextLoading === direction
-                  ? "Loading…"
-                  : direction === "up"
-                  ? `↑ Show ${count} ${noun} above`
-                  : `↓ Show ${count} ${noun} below`}
+                <IconExpandAll className="h-3.5 w-3.5" />
               </button>
-              {isBetweenGap && remainingAbove <= 100 && (
+            ) : (
+              <div className="grid w-full grid-cols-2 divide-x divide-slate-200/70">
                 <button
                   type="button"
-                  onClick={() => void expandContext("between")}
+                  onClick={() => void expandContext("gap_down")}
                   disabled={contextLoading !== null}
-                  className="font-medium text-sky-700 hover:text-sky-900 disabled:opacity-50"
+                  aria-label={`Show ${CONTEXT_STEP} below`}
+                  title={`Expand ${CONTEXT_STEP} lines below previous hunk`}
+                  className={gutterIconBtnCls}
                 >
-                  {contextLoading === "between"
-                    ? "Loading…"
-                    : `↕ Show all ${remainingAbove} between`}
+                  <IconChevronDown className="h-3.5 w-3.5" />
                 </button>
-              )}
-            </>
+                <button
+                  type="button"
+                  onClick={() => void expandContext("up")}
+                  disabled={contextLoading !== null}
+                  aria-label={`Show ${CONTEXT_STEP} above`}
+                  title={`Expand ${CONTEXT_STEP} lines above this hunk`}
+                  className={gutterIconBtnCls}
+                >
+                  <IconChevronUp className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )
+          ) : direction === "up" ? (
+            <button
+              type="button"
+              onClick={() => void expandContext(isSmallGapAbove ? "between" : "up")}
+              disabled={contextLoading !== null}
+              aria-label={
+                isSmallGapAbove
+                  ? `Show ${remainingAbove} ${betweenAllNoun} above`
+                  : `Show ${CONTEXT_STEP} lines above`
+              }
+              title={
+                isSmallGapAbove
+                  ? `Expand ${remainingAbove} ${betweenAllNoun} above`
+                  : `Expand ${CONTEXT_STEP} lines above`
+              }
+              className={gutterIconBtnCls}
+            >
+              <IconChevronUp className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void expandContext(isSmallGapBelow ? "below_all" : "down")}
+              disabled={contextLoading !== null}
+              aria-label={
+                isSmallGapBelow
+                  ? `Show ${remainingBelow} ${belowAllNoun} below`
+                  : `Show ${CONTEXT_STEP} lines below`
+              }
+              title={
+                isSmallGapBelow
+                  ? `Expand ${remainingBelow} ${belowAllNoun} below`
+                  : `Expand ${CONTEXT_STEP} lines below`
+              }
+              className={gutterIconBtnCls}
+            >
+              <IconChevronDown className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
-        {direction === "up" && !isFirstInFile && (
-          <span className="truncate font-mono text-[11px] text-slate-400" title={hunk.header}>
-            ⋯ {gapLabel}
-          </span>
-        )}
+
+        <div className="flex min-w-0 flex-1 items-center px-3 text-slate-500">
+          {contextLoading !== null ? (
+            <span>Loading…</span>
+          ) : direction === "up" ? (
+            isBetweenGap ? (
+              <span>
+                {remainingAbove} hidden {betweenAllNoun}
+              </span>
+            ) : isSmallGapAbove ? (
+              <span>
+                {remainingAbove} hidden {betweenAllNoun} above
+              </span>
+            ) : (
+              <span>Expand {CONTEXT_STEP} lines above</span>
+            )
+          ) : isSmallGapBelow ? (
+            <span>
+              {remainingBelow} hidden {belowAllNoun} below
+            </span>
+          ) : (
+            <span>Expand {CONTEXT_STEP} lines below</span>
+          )}
+        </div>
       </div>
     );
   };
@@ -446,10 +545,8 @@ export const HunkViewer = memo(function HunkViewer({
         <div
           data-testid="hunk-gap-divider"
           title={hunk.header}
-          className="border-y border-slate-100 bg-slate-50/50 px-3 py-0.5 font-mono text-[11px] text-slate-400"
-        >
-          ⋯ {gapLabel}
-        </div>
+          className="h-px bg-slate-200/80"
+        />
       )}
 
       {viewerError && (
@@ -477,6 +574,24 @@ export const HunkViewer = memo(function HunkViewer({
           onKeyUp={captureSelection}
           className="relative font-mono text-xs leading-5"
         >
+          {aboveTop.length > 0 && (
+            <div className={viewMode === "split" ? undefined : "overflow-x-auto"}>
+              <table className={viewMode === "split" ? "w-full table-fixed border-collapse" : "w-full border-collapse"}>
+                <tbody>
+                  {aboveTop.map((text, i) =>
+                    contextRow(
+                      text,
+                      minAboveLine + i,
+                      minAboveLine + i - (newFirst - oldFirst),
+                      highlightedAboveTop?.[i],
+                      `at${minAboveLine + i}`,
+                      viewMode === "split"
+                    )
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
           {canExpandUp && expandButton("up")}
           <div className={viewMode === "unified" || viewMode === "clean" ? "overflow-x-auto" : undefined}>
             {viewMode === "unified" ? (

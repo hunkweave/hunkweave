@@ -10,6 +10,8 @@ import {
 } from "../../lib/shiki";
 import type { AiUsage, ExplainMode, ExplainPayload } from "../../types/api";
 import { ElapsedTimer, TokenUsageBadge } from "../analysis/AnalysisProgressTree";
+import { IconMaximize } from "../ui/Icons";
+import { MermaidLightbox, buildMermaidSrcDoc } from "./MermaidLightbox";
 
 export interface ExplainSelectionContext {
   repoId: string;
@@ -92,10 +94,6 @@ const DEFAULT_IFRAME_HEIGHT = 360;
 
 let mermaidInitialized = false;
 
-function buildMermaidSrcDoc(svg: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><style>html,body{margin:0;padding:8px;background:#f8fafc;display:flex;justify-content:center;align-items:flex-start;}svg{max-width:100%;height:auto;}</style></head><body>${svg}</body></html>`;
-}
-
 export function ExplainDrawer({
   open,
   selection,
@@ -122,6 +120,7 @@ export function ExplainDrawer({
   const [iframeHeight, setIframeHeight] = useState<number>(DEFAULT_IFRAME_HEIGHT);
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [mermaidError, setMermaidError] = useState<string | null>(null);
+  const [mermaidZoomOpen, setMermaidZoomOpen] = useState(false);
   const [snippetExpanded, setSnippetExpanded] = useState(true);
   const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
   const [shikiLangTick, setShikiLangTick] = useState(0);
@@ -141,6 +140,12 @@ export function ExplainDrawer({
   useEffect(() => {
     setIframeHeight(DEFAULT_IFRAME_HEIGHT);
   }, [payload?.widget_url, payload?.sanitized_html]);
+
+  useEffect(() => {
+    if (!open || !mermaidSvg) {
+      setMermaidZoomOpen(false);
+    }
+  }, [open, mermaidSvg]);
 
   useEffect(() => {
     if (!open || !selection || !snippetExpanded) return;
@@ -662,8 +667,22 @@ export function ExplainDrawer({
 
               {payload.mermaid && (
                 <section className="rounded-md border border-slate-200 bg-white p-4">
-                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    Mermaid Diagram
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      Mermaid Diagram
+                    </span>
+                    {mermaidSvg && (
+                      <button
+                        type="button"
+                        onClick={() => setMermaidZoomOpen(true)}
+                        aria-label="Expand diagram"
+                        title="Open diagram in zoomable view"
+                        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        <IconMaximize className="h-3 w-3" />
+                        <span>Zoom</span>
+                      </button>
+                    )}
                   </div>
                   {mermaidSvg ? (
                     <iframe
@@ -743,6 +762,12 @@ export function ExplainDrawer({
           )}
         </div>
       )}
+      <MermaidLightbox
+        open={mermaidZoomOpen && Boolean(mermaidSvg)}
+        svg={mermaidSvg}
+        title={selection ? `${selection.filePath} (Mermaid)` : "Mermaid Diagram"}
+        onClose={() => setMermaidZoomOpen(false)}
+      />
     </aside>
   );
 }

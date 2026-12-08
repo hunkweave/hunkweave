@@ -135,21 +135,62 @@ fn matches_category(cat: ExcludeCategory, noise: NoiseClass, role: FileRole) -> 
     }
 }
 
-/// Builds path/glob matchers and category exclusions for `repo_id`.
+enum ExcludeRuleKind {
+    Category(ExcludeCategory),
+    Path {
+        exact: String,
+        matcher: IgnoreMatcher,
+    },
+}
+
+struct ExcludeRule {
+    negated: bool,
+    kind: ExcludeRuleKind,
+}
+
+impl ExcludeRule {
+    fn matches_path(&self, rel_path: &str) -> bool {
+        match &self.kind {
+            ExcludeRuleKind::Path { exact, matcher } => {
+                exact == rel_path || matcher.is_ignored(Path::new(rel_path))
+            }
+            ExcludeRuleKind::Category(_) => false,
+        }
+    }
+
+    fn matches_file(&self, rel_path: &str, noise: NoiseClass, role: FileRole) -> bool {
+        match &self.kind {
+            ExcludeRuleKind::Category(cat) => matches_category(*cat, noise, role),
+            ExcludeRuleKind::Path { exact, matcher } => {
+                exact == rel_path || matcher.is_ignored(Path::new(rel_path))
+            }
+        }
+    }
+}
+
+/// Builds ordered path/glob and category exclusion rules (with `.gitignore`-style `!` negations) for `repo_id`.
 fn build_repo_exclusions(
     repo_id: &str,
     known_repo_ids: &HashSet<&str>,
     root: &Path,
     patterns: &[String],
-) -> Result<(IgnoreMatcher, Vec<String>, Vec<ExcludeCategory>), CoreError> {
-    let mut scoped = Vec::new();
-    let mut categories = Vec::new();
+) -> Result<Vec<ExcludeRule>, CoreError> {
+    let mut rules = Vec::new();
     for raw in patterns {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let target = if let Some((prefix, rest)) = trimmed.split_once(':')
+        let (leading_negated, without_leading_bang) = if let Some(rest) = trimmed.strip_prefix('!')
+        {
+            (true, rest.trim())
+        } else {
+            (false, trimmed)
+        };
+        if without_leading_bang.is_empty() {
+            continue;
+        }
+        let repo_target = if let Some((prefix, rest)) = without_leading_bang.split_once(':')
             && known_repo_ids.contains(prefix)
         {
             if prefix != repo_id || rest.trim().is_empty() {
@@ -157,25 +198,63 @@ fn build_repo_exclusions(
             }
             rest.trim()
         } else {
-            trimmed
+            without_leading_bang
         };
-        if let Some(cat) = parse_exclude_category(target) {
-            if !categories.contains(&cat) {
-                categories.push(cat);
-            }
+        let (negated, target) = if !leading_negated
+            && let Some(rest) = repo_target.strip_prefix('!')
+        {
+            (true, rest.trim())
         } else {
-            scoped.push(target.to_string());
+            (leading_negated, repo_target)
+        };
+        if target.is_empty() {
+            continue;
+        }
+        if let Some(cat) = parse_exclude_category(target) {
+            rules.push(ExcludeRule {
+                negated,
+                kind: ExcludeRuleKind::Category(cat),
+            });
+        } else {
+            let matcher = IgnoreMatcher::from_patterns(root, &[target.to_string()])?;
+            rules.push(ExcludeRule {
+                negated,
+                kind: ExcludeRuleKind::Path {
+                    exact: target.to_string(),
+                    matcher,
+                },
+            });
         }
     }
-    let matcher = IgnoreMatcher::from_patterns(root, &scoped)?;
-    Ok((matcher, scoped, categories))
+    Ok(rules)
 }
 
-fn is_path_excluded(matcher: &IgnoreMatcher, exact: &[String], rel_path: &str) -> bool {
-    exact.iter().any(|p| p == rel_path) || matcher.is_ignored(Path::new(rel_path))
+fn is_path_excluded_by_rules(rules: &[ExcludeRule], rel_path: &str) -> bool {
+    let mut excluded = false;
+    for rule in rules {
+        if rule.matches_path(rel_path) {
+            excluded = !rule.negated;
+        }
+    }
+    excluded
 }
 
-/// Filters `diffs` in place using `exclude_globs` (supporting `<repo_id>:<glob>` or `<glob>`).
+fn is_file_excluded_by_rules(
+    rules: &[ExcludeRule],
+    rel_path: &str,
+    noise: NoiseClass,
+    role: FileRole,
+) -> bool {
+    let mut excluded = false;
+    for rule in rules {
+        if rule.matches_file(rel_path, noise, role) {
+            excluded = !rule.negated;
+        }
+    }
+    excluded
+}
+
+/// Filters `diffs` in place using `exclude_globs` (supporting `<repo_id>:<glob>`, `<glob>`, and `!` negations).
 pub fn filter_excluded_diffs(
     diffs: &mut [RawRepoDiff],
     exclude_globs: &[String],
@@ -185,14 +264,14 @@ pub fn filter_excluded_diffs(
         return Ok(());
     }
     let known_repo_ids: HashSet<&str> = diffs.iter().map(|d| d.repo_id.as_str()).collect();
-    let matchers: Vec<(IgnoreMatcher, Vec<String>, Vec<ExcludeCategory>)> = diffs
+    let matchers: Vec<Vec<ExcludeRule>> = diffs
         .iter()
         .map(|diff| build_repo_exclusions(&diff.repo_id, &known_repo_ids, &diff.root, &globs))
         .collect::<Result<Vec<_>, _>>()?;
 
-    for (diff, (matcher, exact, _)) in diffs.iter_mut().zip(matchers.iter()) {
+    for (diff, rules) in diffs.iter_mut().zip(matchers.iter()) {
         diff.files
-            .retain(|file| !is_path_excluded(matcher, exact, &file.rel_path));
+            .retain(|file| !is_path_excluded_by_rules(rules, &file.rel_path));
     }
     Ok(())
 }
@@ -326,14 +405,10 @@ pub fn apply_exclude_filters(
             );
         }
         for file in &base.ledger.files {
-            if let Some((matcher, exact, categories)) = per_repo.get(file.repo_id.0.as_str()) {
-                let by_path = is_path_excluded(matcher, exact, &file.rel_path);
-                let by_category = categories
-                    .iter()
-                    .any(|cat| matches_category(*cat, file.noise, file.role));
-                if by_path || by_category {
-                    excluded_keys.insert((file.repo_id.0.clone(), file.rel_path.clone()));
-                }
+            if let Some(rules) = per_repo.get(file.repo_id.0.as_str())
+                && is_file_excluded_by_rules(rules, &file.rel_path, file.noise, file.role)
+            {
+                excluded_keys.insert((file.repo_id.0.clone(), file.rel_path.clone()));
             }
         }
     }
@@ -477,5 +552,87 @@ pub fn log_range_for(range: &str) -> String {
         range.to_string()
     } else {
         format!("{range}..HEAD")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_exclude_rules_support_child_and_category_negations_and_multi_repo_prefixes() {
+        let root = Path::new("/tmp/hunkweave-exclude-test");
+        let known_repos: HashSet<&str> = ["web", "api"].into_iter().collect();
+
+        let web_rules = build_repo_exclusions(
+            "web",
+            &known_repos,
+            root,
+            &[
+                "web/src/**".to_string(),
+                "!web/src/components/diff/HunkViewer.tsx".to_string(),
+                "@tests".to_string(),
+                "!web/src/App.test.tsx".to_string(),
+                "api:src/lib.rs".to_string(),
+                "!api:src/secret.rs".to_string(),
+            ],
+        )
+        .unwrap();
+
+        assert!(is_file_excluded_by_rules(
+            &web_rules,
+            "web/src/App.tsx",
+            NoiseClass::HandWritten,
+            FileRole::Source
+        ));
+        assert!(!is_file_excluded_by_rules(
+            &web_rules,
+            "web/src/components/diff/HunkViewer.tsx",
+            NoiseClass::HandWritten,
+            FileRole::Source
+        ));
+        assert!(is_file_excluded_by_rules(
+            &web_rules,
+            "web/src/Other.test.tsx",
+            NoiseClass::HandWritten,
+            FileRole::Test
+        ));
+        assert!(!is_file_excluded_by_rules(
+            &web_rules,
+            "web/src/App.test.tsx",
+            NoiseClass::HandWritten,
+            FileRole::Test
+        ));
+
+        let api_rules = build_repo_exclusions(
+            "api",
+            &known_repos,
+            root,
+            &[
+                "**".to_string(),
+                "!api:src/main.rs".to_string(),
+                "api:!src/lib.rs".to_string(),
+            ],
+        )
+        .unwrap();
+
+        assert!(!is_file_excluded_by_rules(
+            &api_rules,
+            "src/main.rs",
+            NoiseClass::HandWritten,
+            FileRole::Source
+        ));
+        assert!(!is_file_excluded_by_rules(
+            &api_rules,
+            "src/lib.rs",
+            NoiseClass::HandWritten,
+            FileRole::Source
+        ));
+        assert!(is_file_excluded_by_rules(
+            &api_rules,
+            "src/other.rs",
+            NoiseClass::HandWritten,
+            FileRole::Source
+        ));
     }
 }

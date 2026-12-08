@@ -359,11 +359,20 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     fireEvent.keyDown(window, { key: "k" });
     expect(activeHunk()).toBe("h1");
 
-    // m toggles System Map compact mode
-    const mapContainer = screen.getByTestId("system-map-panel");
-    expect(mapContainer).toHaveAttribute("data-compact", "false");
+    // m toggles System Map visibility (taking zero space when closed, and toggled from header)
+    expect(screen.getByTestId("system-map-panel")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Toggle system map" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
     fireEvent.keyDown(window, { key: "m" });
-    expect(mapContainer).toHaveAttribute("data-compact", "true");
+    expect(screen.queryByTestId("system-map-panel")).toBeNull();
+    expect(screen.getByRole("button", { name: "Toggle system map" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Toggle system map" }));
+    expect(screen.getByTestId("system-map-panel")).toBeInTheDocument();
 
     // e opens ExplainDrawer without immediately sending an AI request; user chooses mode first
     fireEvent.keyDown(window, { key: "e" });
@@ -537,7 +546,9 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     await screen.findByTestId("coverage-counter");
 
     // Provider selector restricts to auto, claude, codex, agy, none, plus active unlisted provider ('mock')
-    const providerSelect = screen.getByLabelText("Provider") as HTMLSelectElement;
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByTestId("settings-drawer");
+    const providerSelect = within(drawer).getByLabelText("Provider") as HTMLSelectElement;
     const optionValues = Array.from(providerSelect.options).map((o) => o.value);
     expect(optionValues).toContain("auto");
     expect(optionValues).toContain("claude");
@@ -551,6 +562,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(optionValues).not.toContain("gemini-api");
     expect(optionValues).not.toContain("ollama");
     expect(providerSelect.value).toBe("mock");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
 
     // Unresolved count includes changed_notes (1)
     expect(screen.getByRole("button", { name: /Notes & Export \(1\)/i })).toBeInTheDocument();
@@ -600,6 +612,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
       emitProgress!({ Log: "agy streaming response (420 chars)…" });
     });
 
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const logPanel = await screen.findByTestId("analysis-activity-log");
     expect(logPanel).toHaveTextContent("Extracting AST symbol and import graph");
     expect(logPanel).toHaveTextContent("agy session initialized");
@@ -639,6 +652,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(screen.getByTestId("analysis-activity-log")).toHaveTextContent(
       /Analysis complete \(agy, ast-hybrid, 1\.4s\)/
     );
+    fireEvent.click(within(screen.getByTestId("settings-drawer")).getByRole("button", { name: "Close settings" }));
   });
 
   it("shows every change as one readable list before a plan exists and keeps the reader's place when it arrives", async () => {
@@ -705,7 +719,10 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     await waitFor(() => expect(activeHunk()).toBe("h2"));
     expect(document.querySelector('[data-hunk-id="h1"]')).not.toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide reviewed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByTestId("settings-drawer");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Hide reviewed" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
     expect(document.querySelector('[data-hunk-id="h1"]')).toBeNull();
     expect(document.querySelector('[data-hunk-id="h2"]')).not.toBeNull();
     expect(screen.getByText(/1 reviewed hunk\(s\) hidden/)).toBeInTheDocument();
@@ -749,7 +766,10 @@ describe("App per-review session", () => {
     await screen.findByTestId("coverage-counter");
 
     expect(api.streamAnalysis).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /^No analysis/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute(
+      "title",
+      expect.stringContaining("No analysis")
+    );
     const status = screen.getByText(/No story yet/).closest('[role="status"]') as HTMLElement;
     expect(status).not.toBeNull();
 
@@ -1138,10 +1158,12 @@ describe("App per-review session", () => {
     render(<App api={api} />);
     await screen.findByTestId("coverage-counter");
 
-    fireEvent.change(screen.getByLabelText("Exclude files or globs"), {
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByTestId("settings-drawer");
+    fireEvent.change(within(drawer).getByLabelText("Exclude files or globs"), {
       target: { value: "*.snap, docs/**" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /Re-run/i }));
+    fireEvent.click(within(drawer).getByRole("button", { name: /Re-run/i }));
 
     await waitFor(() =>
       expect(api.rerunAnalysis).toHaveBeenCalledWith(
@@ -1177,10 +1199,12 @@ describe("App per-review session", () => {
     render(<App api={api} />);
     await screen.findByTestId("coverage-counter");
 
-    const modelSelect = await screen.findByRole("combobox", { name: "Pick discovered model" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByTestId("settings-drawer");
+    const modelSelect = await within(drawer).findByRole("combobox", { name: "Pick discovered model" });
     fireEvent.change(modelSelect, { target: { value: "cockpit-model" } });
-    fireEvent.click(screen.getByRole("button", { name: "Exclude generated code (@generated)" }));
-    fireEvent.click(screen.getByRole("button", { name: /Re-run/i }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Exclude generated code (@generated)" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: /Re-run/i }));
 
     await waitFor(() =>
       expect(api.rerunAnalysis).toHaveBeenCalledWith(
@@ -1272,8 +1296,10 @@ describe("App per-review session", () => {
     });
 
     await waitFor(() => expect(screen.getByTestId("chapter-nav-ch-1")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.getByTestId("analysis-token-usage")).toHaveTextContent("2.4k in");
     expect(screen.getByTestId("analysis-token-usage")).toHaveTextContent("610 out");
+    fireEvent.click(within(screen.getByTestId("settings-drawer")).getByRole("button", { name: "Close settings" }));
   });
 
   it("switches System Map between Story flow, Architecture graph (+focus), Swimlanes, and Dependency table", async () => {
@@ -1331,13 +1357,13 @@ describe("App per-review session", () => {
 
       // Approve h1 from the floating bottom-right ChangeNavigatorBar (and auto-advance to h2).
       const nav = screen.getByTestId("change-navigator");
-      expect(nav).toHaveTextContent("Change 1/3");
+      expect(nav).toHaveTextContent("1/3");
       fireEvent.click(within(nav).getByRole("button", { name: "Approve change" }));
       await waitFor(() => expect(api2.setHunkStatus).toHaveBeenCalledWith("ch-hash-1", true));
       await waitFor(() =>
         expect(document.querySelector('[data-hunk-id="h1"]')).toHaveAttribute("data-reviewed", "true")
       );
-      expect(nav).toHaveTextContent("Change 2/3");
+      expect(nav).toHaveTextContent("2/3");
 
       // Click Reviewed on the first file header (routes.rs is second): collapses auth.rs and scrolls routes.rs to start.
       const fileReviewBtns = screen.getAllByTitle("Mark file reviewed (r)");
@@ -1350,7 +1376,10 @@ describe("App per-review session", () => {
       });
 
       // 2. Enabling Hide reviewed hides that reviewed file even though it was just reviewed.
-      fireEvent.click(screen.getByRole("button", { name: "Hide reviewed" }));
+      fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+      const drawer = screen.getByTestId("settings-drawer");
+      fireEvent.click(within(drawer).getByRole("button", { name: "Hide reviewed" }));
+      fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
       await waitFor(() => {
         expect(document.querySelector('[data-hunk-id="h1"]')).toBeNull();
       });
@@ -1413,12 +1442,13 @@ describe("App per-review session", () => {
     fireEvent.click(screen.getByRole("button", { name: "A–Z" }));
     expect(screen.getByRole("button", { name: "A–Z" })).toHaveAttribute("aria-pressed", "true");
 
-    // Change global runtime model in top header BEFORE summarizing -> summarizeFileStream receives it!
-    expect(screen.getByRole("button", { name: "Runtime AI model" })).toBeInTheDocument();
-    const globalModelInput = document.getElementById("global-runtime-model") as HTMLInputElement;
-    expect(globalModelInput).not.toBeNull();
+    // Change global runtime model in Settings drawer BEFORE summarizing -> summarizeFileStream receives it!
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const settingsDrawer = screen.getByTestId("settings-drawer");
+    const globalModelInput = within(settingsDrawer).getByLabelText("AI model") as HTMLInputElement;
+    expect(globalModelInput).toBeInTheDocument();
     fireEvent.change(globalModelInput, { target: { value: "haiku-fast" } });
-    expect(screen.getByRole("button", { name: "Runtime AI model" })).toHaveTextContent("haiku-fast");
+    fireEvent.click(within(settingsDrawer).getByRole("button", { name: "Close settings" }));
 
     // Icon-only Summarize button opens FileSummaryDrawer (zero inline banner in diff list), streams Markdown & shows tokens.
     const sumBtn = screen.getByRole("button", { name: "Summarize auth.rs" });
@@ -1506,7 +1536,7 @@ describe("App per-review session", () => {
     await screen.findAllByText("Working edits on top");
   });
 
-  it("supports ViewSettingsPopover minimap style switching, global minimap toggle, and Ribbon full-file toggle across modes", async () => {
+  it("supports SettingsDrawer minimap style switching, global minimap toggle, and Ribbon full-file toggle across modes", async () => {
     const api = makeMockApi(makeFixtureSession());
     render(<App api={api} />);
     await screen.findByTestId("coverage-counter");
@@ -1516,11 +1546,12 @@ describe("App per-review session", () => {
     expect(minimaps.length).toBeGreaterThanOrEqual(1);
     expect(minimaps[0]).toHaveAttribute("data-minimap-style", "ruler");
 
-    const popover = screen.getByTestId("view-settings-popover");
-    expect(within(popover).getByLabelText("Show file minimap")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByTestId("settings-drawer");
+    expect(within(drawer).getByLabelText("Show file minimap")).toBeChecked();
 
     // Switch minimap style to Code minimap -> applies immediately across rendered files.
-    fireEvent.click(within(popover).getByRole("button", { name: "Code minimap" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Code minimap" }));
     expect(screen.getAllByTestId("file-minimap")[0]).toHaveAttribute("data-minimap-style", "code");
 
     // Switch to Ribbon diff mode -> minimap appears there too and Ribbon context toggle works.
@@ -1528,20 +1559,70 @@ describe("App per-review session", () => {
     expect(screen.getAllByTestId("ribbon-diff").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByTestId("file-minimap")[0]).toHaveAttribute("data-minimap-style", "code");
 
-    fireEvent.click(within(popover).getByLabelText("Show full file in Ribbon"));
+    fireEvent.click(within(drawer).getByLabelText("Show full file in Ribbon"));
     expect(screen.getAllByRole("button", { name: "Toggle full file in Ribbon" })[0]).toHaveAttribute(
       "aria-pressed",
       "true"
     );
 
     // Disable minimap globally -> disappears across all modes.
-    fireEvent.click(within(popover).getByLabelText("Show file minimap"));
+    fireEvent.click(within(drawer).getByLabelText("Show file minimap"));
     expect(screen.queryByTestId("file-minimap")).toBeNull();
 
     // Re-enable ruler defaults for clean preference hygiene.
-    fireEvent.click(within(popover).getByLabelText("Show file minimap"));
-    fireEvent.click(within(popover).getByRole("button", { name: "Overview ruler" }));
-    fireEvent.click(within(popover).getByLabelText("Show full file in Ribbon"));
+    fireEvent.click(within(drawer).getByLabelText("Show file minimap"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Overview ruler" }));
+    fireEvent.click(within(drawer).getByLabelText("Show full file in Ribbon"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
+  });
+
+  it("renders Markdown preview for .md files via SettingsDrawer and per-file Preview toggle", async () => {
+    const fixture = makeFixtureSession();
+    fixture.ledger.files[0].rel_path = "docs/README.md";
+    fixture.ledger.files[0].hunks[0].file_path = "docs/README.md";
+    fixture.ledger.files[0].hunks[0].lines = ["+ # Design Overview", "+ Added **preview** toggle."];
+    fixture.ledger.files[0].hunks[1].file_path = "docs/README.md";
+
+    const baseApi = makeMockApi(fixture);
+    const getFileContext = vi.fn().mockResolvedValue({
+      repo_id: "backend",
+      path: "docs/README.md",
+      side: "head",
+      start_line: 1,
+      end_line: 2,
+      is_binary: false,
+      full_diff: false,
+      total_lines: 2,
+      lines: ["# Design Overview", "Added **preview** toggle."],
+      diff_lines: [],
+    });
+
+    render(<App api={{ ...baseApi, getFileContext }} />);
+    await screen.findByTestId("coverage-counter");
+
+    // Initially shows source diff, with a per-file Preview toggle on README.md.
+    expect(screen.queryByTestId("markdown-file-preview")).toBeNull();
+
+    // Enable global Markdown preview in Settings Drawer.
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByTestId("settings-drawer");
+    fireEvent.click(within(drawer).getByLabelText("Preview rendered Markdown"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
+
+    const preview = await screen.findByTestId("markdown-file-preview");
+    expect(await within(preview).findByRole("heading", { name: "Design Overview" })).toBeInTheDocument();
+    expect(getFileContext).toHaveBeenCalledWith(
+      expect.objectContaining({ repo_id: "backend", path: "docs/README.md", side: "head" })
+    );
+
+    // Per-file toggle switches back to source diff without changing global setting.
+    fireEvent.click(screen.getByRole("button", { name: "Show Markdown source diff" }));
+    expect(screen.queryByTestId("markdown-file-preview")).toBeNull();
+    expect(document.querySelector('[data-hunk-id="h1"]')).not.toBeNull();
+
+    // Restore global setting off for clean localStorage state across tests.
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(within(screen.getByTestId("settings-drawer")).getByLabelText("Preview rendered Markdown"));
   });
 
   it("supports Focused Review Mode with Start/Continue/Pause, tree jump, separated all/unreviewed nav, and auto-advance", async () => {
@@ -1598,9 +1679,12 @@ describe("App per-review session", () => {
 
     // All-files Prev goes to reviewed init.rs; Unreviewed Prev is disabled since init.rs is reviewed!
     expect(screen.getByTestId("focus-prev-unreviewed")).toBeDisabled();
-    expect(screen.getByTestId("focus-prev-any")).toHaveTextContent("← Prev file");
-    expect(screen.getByTestId("focus-next-any")).toHaveTextContent("Next chapter →");
-    expect(screen.getByTestId("focus-next-unreviewed")).toHaveTextContent("Next unreviewed ch. ⏭");
+    expect(screen.getByTestId("focus-prev-any")).toHaveAttribute("aria-label", "Previous file");
+    expect(screen.getByTestId("focus-next-any")).toHaveAttribute("aria-label", "Next chapter");
+    expect(screen.getByTestId("focus-next-unreviewed")).toHaveAttribute(
+      "aria-label",
+      "Next unreviewed chapter"
+    );
 
     fireEvent.click(screen.getByTestId("focus-prev-any"));
     expect(document.querySelector('[data-file-key="backend:src/init.rs"]')).not.toBeNull();
@@ -1619,7 +1703,10 @@ describe("App per-review session", () => {
     fireEvent.click(screen.getByTestId("focus-prev-unreviewed"));
     expect(document.querySelector('[data-file-key="backend:src/auth.rs"]')).not.toBeNull();
     const changeNav = screen.getByTestId("change-navigator");
-    expect(changeNav).toHaveTextContent("auth.rs:33");
+    expect(within(changeNav).getByText("2/2")).toHaveAttribute(
+      "title",
+      expect.stringContaining("src/auth.rs")
+    );
     fireEvent.click(within(changeNav).getByRole("button", { name: "Approve change" }));
     await waitFor(() => expect(api.setHunkStatus).toHaveBeenCalledWith("ch-hash-2", true));
     await waitFor(() =>

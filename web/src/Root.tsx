@@ -3,6 +3,7 @@ import { App } from "./App";
 import { createHunkweaveApi, reviewIdFromPath } from "./lib/api";
 import { getInitialIdePath, isIdeHost, subscribeIdeNavigate } from "./lib/ideBridge";
 import { StartScreen } from "./components/start/StartScreen";
+import { GlobalTooltip } from "./components/ui/GlobalTooltip";
 
 export function Root({ pathname = window.location.pathname }: { pathname?: string }) {
   const ideHost = isIdeHost();
@@ -17,13 +18,18 @@ export function Root({ pathname = window.location.pathname }: { pathname?: strin
 
   const activePathname = ideHost ? idePath : pathname;
   const reviewId = reviewIdFromPath(activePathname);
-  return reviewId ? (
-    <App
-      key={reviewId}
-      api={createHunkweaveApi(reviewId)}
-      onNavigateHome={ideHost ? () => setIdePath("/") : undefined}
-    />
-  ) : (
-    <StartScreen navigate={ideHost ? (url) => setIdePath(url) : undefined} />
+  return (
+    <>
+      <GlobalTooltip />
+      {reviewId ? (
+        <App
+          key={reviewId}
+          api={createHunkweaveApi(reviewId)}
+          onNavigateHome={ideHost ? () => setIdePath("/") : undefined}
+        />
+      ) : (
+        <StartScreen navigate={ideHost ? (url) => setIdePath(url) : undefined} />
+      )}
+    </>
   );
 }

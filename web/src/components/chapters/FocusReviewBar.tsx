@@ -2,7 +2,14 @@ import { useState } from "react";
 import { hunkRefLabel, type FocusFileItem } from "../../lib/diff";
 import { renderInline } from "../../lib/markdown";
 import type { Chapter, FileEntry, HunkEntry, SpecTraceItem } from "../../types/api";
-import { IconCheck, IconSidebar } from "../ui/Icons";
+import {
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconSidebar,
+  IconSkipBack,
+  IconSkipForward,
+} from "../ui/Icons";
 
 export interface FocusHeaderBarProps {
   chapter: Chapter;
@@ -16,10 +23,9 @@ export interface FocusHeaderBarProps {
   hunksById: Map<string, { hunk: HunkEntry; file: FileEntry }>;
   onToggleSidebar: () => void;
   onSelectHunk: (hunkId: string, scroll?: boolean) => void;
-  onPause: () => void;
 }
 
-/** Slim top bar shown during Focused Review Mode with file-tree toggle, collapsible chapter info, and Pause. */
+/** Slim top bar shown during Focused Review Mode with file-tree toggle and collapsible chapter info. */
 export function FocusHeaderBar({
   chapter,
   chapterCount,
@@ -32,7 +38,6 @@ export function FocusHeaderBar({
   hunksById,
   onToggleSidebar,
   onSelectHunk,
-  onPause,
 }: FocusHeaderBarProps) {
   const [infoOpen, setInfoOpen] = useState(false);
   const hasContextInfo =
@@ -41,7 +46,7 @@ export function FocusHeaderBar({
   return (
     <div
       data-testid="focus-header-bar"
-      className="shrink-0 border-b border-slate-200 bg-white px-4 py-2 text-xs shadow-2xs"
+      className="shrink-0 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shadow-2xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -51,7 +56,7 @@ export function FocusHeaderBar({
             aria-pressed={sidebarOpen}
             aria-label="Toggle file tree"
             title="Show or hide the chapter & file tree to jump directly to any file"
-            className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium transition ${
+            className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium transition ${
               sidebarOpen
                 ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
                 : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
@@ -93,14 +98,6 @@ export function FocusHeaderBar({
               </span>
             </span>
           )}
-          <button
-            type="button"
-            onClick={onPause}
-            aria-label="Pause focused review"
-            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
-          >
-            Pause review
-          </button>
         </div>
       </div>
 
@@ -198,32 +195,42 @@ export function FocusNavFooter({
   return (
     <div
       data-testid="focus-nav-bar"
-      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2 text-xs shadow-xs"
+      className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-1.5 text-xs shadow-xs"
     >
       {/* All files navigation */}
-      <div className="flex items-center gap-1.5" role="group" aria-label="All files navigation">
-        <span className="hidden text-[10px] font-semibold uppercase tracking-wide text-slate-400 sm:inline">
-          All:
+      <div className="flex items-center gap-1" role="group" aria-label="All files navigation">
+        <span className="mr-0.5 hidden text-[10px] font-semibold uppercase tracking-wide text-slate-400 sm:inline">
+          All
         </span>
         <button
           type="button"
           data-testid="focus-prev-any"
           disabled={!prevAny}
           onClick={() => prevAny && onNavigate(prevAny)}
-          title={prevAny ? `Go to ${prevAny.file.rel_path} (${prevAny.chapterTitle})` : "First file"}
-          className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label={prevAnyCrossChapter ? "Previous chapter" : "Previous file"}
+          title={
+            prevAny
+              ? `${prevAnyCrossChapter ? "Previous chapter" : "Previous file"}: ${prevAny.file.rel_path} (${prevAny.chapterTitle})`
+              : "First file"
+          }
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {prevAnyCrossChapter ? "← Prev chapter" : "← Prev file"}
+          <IconChevronLeft className="h-4 w-4" />
         </button>
         <button
           type="button"
           data-testid="focus-next-any"
           disabled={!nextAny}
           onClick={() => nextAny && onNavigate(nextAny)}
-          title={nextAny ? `Go to ${nextAny.file.rel_path} (${nextAny.chapterTitle})` : "Last file"}
-          className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label={nextAnyCrossChapter ? "Next chapter" : "Next file"}
+          title={
+            nextAny
+              ? `${nextAnyCrossChapter ? "Next chapter" : "Next file"}: ${nextAny.file.rel_path} (${nextAny.chapterTitle})`
+              : "Last file"
+          }
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {nextAnyCrossChapter ? "Next chapter →" : "Next file →"}
+          <IconChevronRight className="h-4 w-4" />
         </button>
       </div>
 
@@ -233,48 +240,57 @@ export function FocusNavFooter({
         data-testid="focus-approve-file"
         aria-pressed={isCurrentReviewed}
         onClick={onApproveCurrent}
-        className={`inline-flex items-center gap-1.5 rounded border px-3.5 py-1 font-semibold transition ${
+        title={
+          isCurrentReviewed
+            ? "File approved — click to unmark"
+            : "Mark file reviewed and advance to next unreviewed file"
+        }
+        className={`inline-flex h-7 items-center gap-1.5 rounded border px-3 text-xs font-semibold transition ${
           isCurrentReviewed
             ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
             : "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
         }`}
       >
         <IconCheck className="h-3.5 w-3.5" />
-        <span>{isCurrentReviewed ? "Approved (click to unmark)" : "Approve file & Next"}</span>
+        <span>{isCurrentReviewed ? "Approved" : "Approve & Next"}</span>
       </button>
 
       {/* Unreviewed-only navigation */}
-      <div className="flex items-center gap-1.5" role="group" aria-label="Unreviewed files navigation">
-        <span className="hidden text-[10px] font-semibold uppercase tracking-wide text-sky-600 sm:inline">
-          Unreviewed:
+      <div className="flex items-center gap-1" role="group" aria-label="Unreviewed files navigation">
+        <span className="mr-0.5 hidden text-[10px] font-semibold uppercase tracking-wide text-sky-600 sm:inline">
+          Unreviewed
         </span>
         <button
           type="button"
           data-testid="focus-prev-unreviewed"
           disabled={!prevUnreviewed}
           onClick={() => prevUnreviewed && onNavigate(prevUnreviewed)}
+          aria-label={
+            prevUnrevCrossChapter ? "Previous unreviewed chapter" : "Previous unreviewed file"
+          }
           title={
             prevUnreviewed
-              ? `Jump to unreviewed file ${prevUnreviewed.file.rel_path}`
+              ? `${prevUnrevCrossChapter ? "Previous unreviewed chapter" : "Previous unreviewed file"}: ${prevUnreviewed.file.rel_path} (${prevUnreviewed.chapterTitle})`
               : "No earlier unreviewed files"
           }
-          className="rounded border border-sky-200 bg-sky-50/70 px-2.5 py-1 font-medium text-sky-900 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-sky-200 bg-sky-50/70 text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {prevUnrevCrossChapter ? "⏮ Prev unreviewed ch." : "⏮ Prev unreviewed"}
+          <IconSkipBack className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
           data-testid="focus-next-unreviewed"
           disabled={!nextUnreviewed}
           onClick={() => nextUnreviewed && onNavigate(nextUnreviewed)}
+          aria-label={nextUnrevCrossChapter ? "Next unreviewed chapter" : "Next unreviewed file"}
           title={
             nextUnreviewed
-              ? `Jump to unreviewed file ${nextUnreviewed.file.rel_path}`
+              ? `${nextUnrevCrossChapter ? "Next unreviewed chapter" : "Next unreviewed file"}: ${nextUnreviewed.file.rel_path} (${nextUnreviewed.chapterTitle})`
               : "No further unreviewed files"
           }
-          className="rounded border border-sky-200 bg-sky-50/70 px-2.5 py-1 font-medium text-sky-900 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-sky-200 bg-sky-50/70 text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {nextUnrevCrossChapter ? "Next unreviewed ch. ⏭" : "Next unreviewed ⏭"}
+          <IconSkipForward className="h-3.5 w-3.5" />
         </button>
       </div>
     </div>
