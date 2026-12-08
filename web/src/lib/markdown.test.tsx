@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Markdown, renderInline } from "./markdown";
 
 describe("Markdown renderer", () => {
@@ -84,5 +84,22 @@ describe("Markdown renderer", () => {
     const link = screen.getByRole("link", { name: "Docs" });
     expect(link).toHaveAttribute("href", "https://example.com/a_(b)");
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
+  });
+
+  it("delegates mermaid fenced code blocks to renderMermaid when provided and falls back to code block otherwise", () => {
+    const md = ["```mermaid", "flowchart LR", "  A --> B", "```"].join("\n");
+
+    const { rerender } = render(<Markdown text={md} />);
+    expect(screen.getByText("mermaid")).toBeInTheDocument();
+    expect(screen.getByText(/flowchart LR/)).toBeInTheDocument();
+
+    const renderMermaid = vi.fn((code: string, key: string) => (
+      <div key={key} data-testid="custom-mermaid">
+        rendered:{code}
+      </div>
+    ));
+    rerender(<Markdown text={md} renderMermaid={renderMermaid} />);
+    expect(renderMermaid).toHaveBeenCalledWith("flowchart LR\n  A --> B", expect.any(String));
+    expect(screen.getByTestId("custom-mermaid")).toHaveTextContent("rendered:flowchart LR A --> B");
   });
 });

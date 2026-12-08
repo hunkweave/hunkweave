@@ -469,7 +469,11 @@ function renderParagraphLines(paraLines: string[], keyPrefix: string): ReactNode
   return out;
 }
 
-function renderBlocks(lines: string[], keyPrefix: string): ReactNode[] {
+function renderBlocks(
+  lines: string[],
+  keyPrefix: string,
+  renderMermaid?: (code: string, key: string) => ReactNode
+): ReactNode[] {
   const blocks: ReactNode[] = [];
   let i = 0;
   let seq = 0;
@@ -503,6 +507,11 @@ function renderBlocks(lines: string[], keyPrefix: string): ReactNode[] {
         i += 1;
       }
       const k = `${keyPrefix}-code-${seq++}`;
+      const bodyText = body.join("\n");
+      if (renderMermaid && lang.toLowerCase() === "mermaid") {
+        blocks.push(renderMermaid(bodyText, k));
+        continue;
+      }
       blocks.push(
         <div key={k} className="my-2 overflow-hidden rounded-md border border-slate-200 bg-slate-50">
           {lang && (
@@ -511,7 +520,7 @@ function renderBlocks(lines: string[], keyPrefix: string): ReactNode[] {
             </div>
           )}
           <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-slate-800">
-            <code>{body.join("\n")}</code>
+            <code>{bodyText}</code>
           </pre>
         </div>
       );
@@ -554,7 +563,7 @@ function renderBlocks(lines: string[], keyPrefix: string): ReactNode[] {
           key={k}
           className="my-2 space-y-1.5 rounded-r border-l-2 border-slate-300 bg-slate-50 py-1.5 pl-3 pr-2 text-slate-700"
         >
-          {renderBlocks(quoted, k)}
+          {renderBlocks(quoted, k, renderMermaid)}
         </blockquote>
       );
       continue;
@@ -648,7 +657,17 @@ function renderBlocks(lines: string[], keyPrefix: string): ReactNode[] {
   return blocks;
 }
 
-export function Markdown({ text }: { text: string }) {
+export function Markdown({
+  text,
+  renderMermaid,
+}: {
+  text: string;
+  renderMermaid?: (code: string, key: string) => ReactNode;
+}) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
-  return <div className="space-y-2 text-sm leading-relaxed text-slate-800">{renderBlocks(lines, "md")}</div>;
+  return (
+    <div className="space-y-2 text-sm leading-relaxed text-slate-800">
+      {renderBlocks(lines, "md", renderMermaid)}
+    </div>
+  );
 }

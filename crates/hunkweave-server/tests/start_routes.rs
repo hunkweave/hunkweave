@@ -1960,3 +1960,63 @@ async fn git_probe_routes_are_bounded_by_probe_jobs_semaphore() {
     // `prs/open` proceeds once permitted (502 when `gh` fails/unavailable in test repo, or 200).
     assert_ne!(prs_status, 504);
 }
+
+#[tokio::test]
+async fn watch_detects_working_tree_changes_and_refresh_toggles_ignore_whitespace() {
+    let env = Env::new().await;
+    let raw_repo = env.path("watch-repo");
+    init_repo(&raw_repo);
+    fs::create_dir_all(raw_repo.join("src")).unwrap();
+    commit_file(
+        &raw_repo,
+        "src/lib.rs",
+        "pub fn f() {\n    let a = 1;\n}\n",
+        "initial",
+    );
+    let repo = fs::canonicalize(&raw_repo).expect("canonicalize");
+
+    // Modify whitespace only
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn f() {\n        let a = 1;\n}\n",
+    )
+    .unwrap();
+
+    let (status, started) = env
+        .post(
+            "/api/start",
+            json!({
+                "repos": [uncommitted(&repo)],
+                "strategy": "none"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let id = started["review_id"].as_str().unwrap();
+
+    let (w_status, w_body) = env.get(&format!("/api/r/{id}/watch")).await;
+    assert_eq!(w_status, 200);
+    assert_eq!(w_body["changed"], json!(false));
+
+    // Toggle ignore_whitespace via refresh -> whitespace-only edit disappears
+    let (r_status, _) = env
+        .post(
+            &format!("/api/r/{id}/refresh"),
+            json!({ "ignore_whitespace": true }),
+        )
+        .await;
+    assert_eq!(r_status, 200);
+    let (_, sess) = env.get(&format!("/api/r/{id}/session")).await;
+    assert_eq!(sess["ignore_whitespace"], json!(true));
+    assert!(sess["ledger"]["files"].as_array().unwrap().is_empty());
+
+    // Edit working tree on disk -> watch reports changed: true until next refresh
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn f() {\n        let a = 2;\n}\n",
+    )
+    .unwrap();
+    let (w2_status, w2_body) = env.get(&format!("/api/r/{id}/watch")).await;
+    assert_eq!(w2_status, 200);
+    assert_eq!(w2_body["changed"], json!(true));
+}

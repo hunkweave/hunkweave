@@ -32,8 +32,8 @@ pub use notes_and_export::{
 pub(crate) use review::record_progress;
 pub use review::{
     CloseReviewResponse, RerunResponse, ReviewListItem, RevisionResponse, SessionResponse,
-    close_review, get_revision, get_session, list_reviews, refresh_review, rerun_analysis,
-    stream_analysis,
+    WatchResponse, close_review, get_revision, get_session, list_reviews, refresh_review,
+    rerun_analysis, stream_analysis, watch_review,
 };
 
 pub use hunkweave_core::types::HealthResponse;

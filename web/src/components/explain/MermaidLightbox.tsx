@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTheme } from "../../lib/theme";
 import { IconMinimize } from "../ui/Icons";
 
-export function buildMermaidSrcDoc(svg: string, fitBox = false): string {
+export function buildMermaidSrcDoc(svg: string, fitBox = false, dark = false): string {
   const svgRule = fitBox
     ? "svg{width:100%;height:100%;max-width:none;}"
     : "svg{max-width:100%;height:auto;}";
   const bodyLayout = fitBox ? "align-items:center;height:100vh;box-sizing:border-box;" : "align-items:flex-start;";
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><style>html,body{margin:0;padding:8px;background:#f8fafc;display:flex;justify-content:center;${bodyLayout}}${svgRule}</style></head><body>${svg}</body></html>`;
+  const bg = dark ? "#0f172a" : "#f8fafc";
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><style>html,body{margin:0;padding:8px;background:${bg};display:flex;justify-content:center;${bodyLayout}}${svgRule}</style></head><body>${svg}</body></html>`;
 }
 
 function parseSvgSize(svg: string): { width: number; height: number } {
@@ -42,6 +44,7 @@ function clampZoom(value: number): number {
 
 /** Full-screen zoomable and pannable lightbox viewer for Mermaid SVG diagrams inside a zero-capability iframe. */
 export function MermaidLightbox({ open, svg, title, onClose }: MermaidLightboxProps) {
+  const { resolved: theme } = useTheme();
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -193,7 +196,7 @@ export function MermaidLightbox({ open, svg, title, onClose }: MermaidLightboxPr
             title="Zoomed Mermaid diagram"
             sandbox=""
             referrerPolicy="no-referrer"
-            srcDoc={buildMermaidSrcDoc(svg, true)}
+            srcDoc={buildMermaidSrcDoc(svg, true, theme === "dark")}
             className="pointer-events-none h-full w-full rounded bg-slate-50"
           />
         </div>

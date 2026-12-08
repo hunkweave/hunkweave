@@ -16,6 +16,7 @@ import {
   getShikiHighlighter,
   highlightLinesSync,
 } from "../../lib/shiki";
+import { useTheme } from "../../lib/theme";
 import type {
   FileContextResponse,
   FileEntry,
@@ -105,6 +106,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
     setExpandedFoldIds(new Set());
   }, [file.repo_id, file.rel_path, ribbonFullFile]);
 
+  const { resolved: theme } = useTheme();
   const lang = useMemo(() => detectLanguageFromPath(file.rel_path), [file.rel_path]);
 
   useEffect(() => {
@@ -194,11 +196,12 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
         ? highlightLinesSync(
             highlighter,
             rows.map((r) => r.text),
-            lang
+            lang,
+            theme
           )
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mounted, highlighter, shikiLangTick, rows, lang]
+    [mounted, highlighter, shikiLangTick, rows, lang, theme]
   );
 
   const { rowToHunkId, hunkMarkersByRow } = useMemo(() => {

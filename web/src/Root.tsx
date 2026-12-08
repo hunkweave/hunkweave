@@ -2,12 +2,17 @@ import { useEffect, useState } from "react";
 import { App } from "./App";
 import { createHunkweaveApi, reviewIdFromPath } from "./lib/api";
 import { getInitialIdePath, isIdeHost, subscribeIdeNavigate } from "./lib/ideBridge";
+import { initThemeSync } from "./lib/theme";
 import { StartScreen } from "./components/start/StartScreen";
 import { GlobalTooltip } from "./components/ui/GlobalTooltip";
 
 export function Root({ pathname = window.location.pathname }: { pathname?: string }) {
   const ideHost = isIdeHost();
   const [idePath, setIdePath] = useState<string>(() => getInitialIdePath() ?? pathname);
+
+  useEffect(() => {
+    return initThemeSync();
+  }, []);
 
   useEffect(() => {
     if (!ideHost) return;

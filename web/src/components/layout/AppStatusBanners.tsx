@@ -27,9 +27,12 @@ export interface AppStatusBannersProps {
   onRerun: () => void;
   unresolvedChangedNotesCount: number;
   onOpenNotes: () => void;
+  workingTreeChanged?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }
 
-/** Status/error banners for live analysis progress, errors, missing plans, and changed notes. */
+/** Status/error banners for live analysis progress, errors, missing plans, changed notes, and file watcher updates. */
 export function AppStatusBanners({
   closedByServer,
   onReopen,
@@ -49,8 +52,12 @@ export function AppStatusBanners({
   onRerun,
   unresolvedChangedNotesCount,
   onOpenNotes,
+  workingTreeChanged = false,
+  refreshing = false,
+  onRefresh,
 }: AppStatusBannersProps) {
-  const showBannerStrip = closedByServer || analysisRunning || analysisError || actionError || !plan;
+  const showBannerStrip =
+    closedByServer || workingTreeChanged || analysisRunning || analysisError || actionError || !plan;
 
   return (
     <>
@@ -65,6 +72,25 @@ export function AppStatusBanners({
                 className="rounded border border-amber-300 bg-white px-2 py-0.5 hover:bg-amber-100"
               >
                 Reopen
+              </button>
+            </div>
+          )}
+          {workingTreeChanged && onRefresh && (
+            <div
+              role="status"
+              data-testid="working-tree-changed-banner"
+              className="flex items-center gap-3 bg-amber-50/90 px-4 py-1.5 text-amber-900"
+            >
+              <span className="min-w-0 flex-1">
+                Working tree changed on disk since this diff was collected.
+              </span>
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                className="rounded border border-amber-300 bg-white px-2.5 py-0.5 font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+              >
+                {refreshing ? "Refreshing…" : "Refresh diff"}
               </button>
             </div>
           )}

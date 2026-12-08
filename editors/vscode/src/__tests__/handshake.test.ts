@@ -34,12 +34,14 @@ describe("rewriteWebviewHtml", () => {
       raw,
       (rel) => `vscode-webview://host/${rel}`,
       "vscode-webview://host",
-      "/r/rev-1</script>"
+      "/r/rev-1</script>",
+      "dark"
     );
 
     expect(out).toContain('src="vscode-webview://host/assets/index.js"');
     expect(out).toContain('href="vscode-webview://host/assets/index.css"');
     expect(out).toContain("Content-Security-Policy");
     expect(out).toContain("\\u003c/script>");
+    expect(out).toContain('window.__HUNKWEAVE_INITIAL_THEME__ = "dark"');
   });
 });

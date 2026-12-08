@@ -1,4 +1,5 @@
 import type { HighlighterCore } from "shiki/core";
+import { getResolvedTheme, type ResolvedTheme } from "./theme";
 
 let highlighterPromise: Promise<HighlighterCore | null> | null = null;
 const pendingLangLoads = new Map<string, Promise<boolean>>();
@@ -30,15 +31,20 @@ export async function getShikiHighlighter(): Promise<HighlighterCore | null> {
   if (!highlighterPromise) {
     highlighterPromise = (async () => {
       try {
-        const [{ createHighlighterCore }, { createJavaScriptRegexEngine }, githubLight] =
-          await Promise.all([
-            import("shiki/core"),
-            import("shiki/engine/javascript"),
-            import("shiki/themes/github-light.mjs"),
-          ]);
+        const [
+          { createHighlighterCore },
+          { createJavaScriptRegexEngine },
+          githubLight,
+          githubDark,
+        ] = await Promise.all([
+          import("shiki/core"),
+          import("shiki/engine/javascript"),
+          import("shiki/themes/github-light.mjs"),
+          import("shiki/themes/github-dark.mjs"),
+        ]);
 
         return await createHighlighterCore({
-          themes: [githubLight.default],
+          themes: [githubLight.default, githubDark.default],
           langs: [],
           engine: createJavaScriptRegexEngine({ forgiving: true }),
         });
@@ -91,11 +97,13 @@ export interface HighlightedToken {
 export function highlightLinesSync(
   highlighter: HighlighterCore | null,
   lines: string[],
-  lang: string
+  lang: string,
+  theme?: ResolvedTheme
 ): HighlightedToken[][] | null {
   if (!highlighter || lines.length === 0 || lang === "text") {
     return null;
   }
+  const shikiTheme = (theme ?? getResolvedTheme()) === "dark" ? "github-dark" : "github-light";
   try {
     const loadedLangs = highlighter.getLoadedLanguages();
     if (!loadedLangs.includes(lang)) {
@@ -103,7 +111,7 @@ export function highlightLinesSync(
     }
     const result = highlighter.codeToTokens(lines.join("\n"), {
       lang,
-      theme: "github-light",
+      theme: shikiTheme,
     });
     return result.tokens.map((lineTokens) =>
       lineTokens.map((t) => ({

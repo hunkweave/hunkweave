@@ -145,8 +145,8 @@ async function renderScreen(api: StartApi, navigate = vi.fn()) {
 }
 
 const startButton = () => screen.getByRole("button", { name: /^(Start review|No AI provider)/ });
-const offline = () => screen.getByRole("radio", { name: "Offline grouping" });
-const aiRadio = () => screen.getByRole("radio", { name: /^AI story via/ });
+const strategySelect = () => screen.getByLabelText("Strategy") as HTMLSelectElement;
+const selectedStrategyOptionText = () => strategySelect().selectedOptions[0]?.textContent ?? "";
 const prField = () => screen.getByRole("textbox", { name: "Pull request" });
 const lookUpButton = () => screen.getByRole("button", { name: "Look up" });
 const prCards = () => screen.queryAllByTestId("pr-card");
@@ -248,8 +248,9 @@ describe("StartScreen", () => {
   it("AI choice shows what leaves the machine and the Start button names the provider", async () => {
     await renderScreen(makeApi());
 
-    expect(aiRadio()).toBeChecked();
-    expect(aiRadio().closest("label")).toHaveTextContent("AI story via claude");
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(strategySelect()).toHaveValue("digest-ai");
+    expect(selectedStrategyOptionText()).toContain("AI story (claude)");
     await flush();
     const text = screen.getByTestId("send-summary").textContent ?? "";
     expect(text).toContain("1 hand-written file");
@@ -360,7 +361,7 @@ describe("StartScreen", () => {
     await renderScreen(api);
     await flush();
 
-    expect(offline()).toBeChecked();
+    expect(strategySelect()).toHaveValue("none");
     expect(startButton()).toHaveTextContent("Start review (offline)");
     expect(startButton()).toBeEnabled();
     expect(api.previewStart).not.toHaveBeenCalled();
@@ -372,7 +373,7 @@ describe("StartScreen", () => {
       <StartScreen api={makeApi({ context: makeContext({ last_analysis: last }) })} navigate={vi.fn()} />
     );
     await flush();
-    expect(offline()).toBeChecked();
+    expect(strategySelect()).toHaveValue("none");
     unmount();
 
     const flagged = makeContext({
@@ -381,18 +382,18 @@ describe("StartScreen", () => {
     });
     render(<StartScreen api={makeApi({ context: flagged })} navigate={vi.fn()} />);
     await flush();
-    expect(aiRadio()).toBeChecked();
+    expect(strategySelect()).toHaveValue("digest-ai");
   });
 
-  it("the AI radio after an offline last choice sends the provider it shows", async () => {
+  it("switching to an AI strategy after an offline last choice sends the provider it shows", async () => {
     const context = makeContext({ last_analysis: { strategy: "none", provider: null, model: null } });
     const api = makeApi({ context });
     await renderScreen(api);
-    expect(offline()).toBeChecked();
+    expect(strategySelect()).toHaveValue("none");
 
-    fireEvent.click(aiRadio());
+    fireEvent.change(strategySelect(), { target: { value: "digest-ai" } });
     await flush();
-    expect(aiRadio().closest("label")).toHaveTextContent("AI story via claude");
+    expect(selectedStrategyOptionText()).toContain("AI story (claude)");
     expect(startButton()).toHaveTextContent("Start review and send to claude");
     fireEvent.click(startButton());
     await flush();
@@ -405,7 +406,7 @@ describe("StartScreen", () => {
     const api = makeApi({ context: configured("codex") });
     const { unmount } = render(<StartScreen api={api} navigate={vi.fn()} />);
     await flush();
-    expect(aiRadio().closest("label")).toHaveTextContent("AI story via codex");
+    expect(selectedStrategyOptionText()).toContain("AI story (codex)");
     expect(screen.getByLabelText("Provider")).toHaveValue("codex");
     fireEvent.click(startButton());
     await flush();
@@ -414,7 +415,7 @@ describe("StartScreen", () => {
 
     render(<StartScreen api={makeApi({ context: configured("agy") })} navigate={vi.fn()} />);
     await flush();
-    expect(aiRadio().closest("label")).toHaveTextContent("AI story via claude");
+    expect(selectedStrategyOptionText()).toContain("AI story (claude)");
     expect(screen.getByLabelText("Provider")).toHaveValue("auto");
   });
 
@@ -426,7 +427,7 @@ describe("StartScreen", () => {
     });
     await renderScreen(makeApi({ context }));
 
-    expect(aiRadio()).toBeChecked();
+    expect(strategySelect()).toHaveValue("digest-ai");
     expect(screen.getByLabelText("Provider")).toHaveValue("codex");
     expect(screen.getByLabelText("Model")).toHaveValue("m-cli");
   });
@@ -488,7 +489,7 @@ describe("StartScreen", () => {
     expect(screen.getByRole("checkbox", { name: "Review app" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Review web" })).toBeChecked();
     expect(api.inspectRepo).toHaveBeenCalledWith("/r/web");
-    expect(offline()).toBeChecked();
+    expect(strategySelect()).toHaveValue("none");
 
     fireEvent.click(startButton());
     await flush();
@@ -599,7 +600,7 @@ describe("StartScreen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Web only" }));
     await flush();
-    expect(offline()).toBeChecked();
+    expect(strategySelect()).toHaveValue("none");
     expect(screen.getByLabelText("Intent")).toHaveValue("fix login");
     expect(screen.getByLabelText("Model")).toHaveValue("m-cli");
     expect(screen.getByLabelText("Provider")).toHaveValue("auto");
@@ -716,7 +717,7 @@ describe("StartScreen", () => {
       last_analysis: { strategy: "digest-ai", provider: "auto", model: null },
     });
     await renderScreen(makeApi({ context }));
-    expect(offline()).toBeChecked();
+    expect(strategySelect()).toHaveValue("none");
   });
 
   it("a group's remembered AI choice falls back to offline when its provider is not installed", async () => {
@@ -738,11 +739,11 @@ describe("StartScreen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Codex group" }));
     await flush();
-    expect(offline()).toBeChecked();
+    expect(strategySelect()).toHaveValue("none");
 
     fireEvent.click(screen.getByRole("button", { name: "Claude group" }));
     await flush();
-    expect(aiRadio()).toBeChecked();
+    expect(strategySelect()).toHaveValue("digest-ai");
   });
 
   it("pasting_a_pr_url_shows_title_author_and_size", async () => {
@@ -1258,5 +1259,25 @@ describe("StartScreen", () => {
     expect(api.previewStart).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ exclude_globs: expect.anything() })
     );
+  });
+
+  it("exposes Settings drawer on Start page header with working theme switcher", async () => {
+    await renderScreen(makeApi());
+    const settingsBtn = screen.getByRole("button", { name: "Settings" });
+    fireEvent.click(settingsBtn);
+
+    const drawer = screen.getByTestId("start-settings-drawer");
+    expect(drawer).toBeInTheDocument();
+
+    const darkBtn = within(drawer).getByRole("button", { name: "Dark" });
+    fireEvent.click(darkBtn);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    const lightBtn = within(drawer).getByRole("button", { name: "Light" });
+    fireEvent.click(lightBtn);
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("start-settings-drawer")).toBeNull();
   });
 });

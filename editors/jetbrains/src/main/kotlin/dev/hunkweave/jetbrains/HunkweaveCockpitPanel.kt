@@ -3,6 +3,7 @@ package dev.hunkweave.jetbrains
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
@@ -12,6 +13,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.actions.diff.ShowDiffAction
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.ui.JBColor
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
@@ -119,10 +121,19 @@ class HunkweaveCockpitPanel(
 
         jcef.loadURL("http://hunkweave.local/")
 
+        ApplicationManager.getApplication().messageBus.connect(this).subscribe(
+            LafManagerListener.TOPIC,
+            LafManagerListener {
+                postToWeb(gson.toJson(mapOf("type" to "theme", "theme" to currentIdeTheme())))
+            }
+        )
+
         return jcef.component to { js ->
             jcef.cefBrowser.executeJavaScript(js, "http://hunkweave.local/", 0)
         }
     }
+
+    private fun currentIdeTheme(): String = if (JBColor.isBright()) "light" else "dark"
 
     fun navigate(path: String) {
         currentInitialPath = path
@@ -321,9 +332,11 @@ class HunkweaveCockpitPanel(
         } else if (effectiveResource == "web/index.html") {
             val html = String(rawBytes, Charsets.UTF_8)
             val safeLiteral = gson.toJson(currentInitialPath).replace("<", "\\u003c")
+            val themeLiteral = gson.toJson(currentIdeTheme()).replace("<", "\\u003c")
             val inject = """
                 <script>
                   window.__HUNKWEAVE_INITIAL_PATH__ = $safeLiteral;
+                  window.__HUNKWEAVE_INITIAL_THEME__ = $themeLiteral;
                   window.__HUNKWEAVE_JETBRAINS_POST__ = function(msg) {
                     $bridgeCallJs
                   };

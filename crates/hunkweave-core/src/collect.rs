@@ -7,7 +7,10 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::config::{Config, IgnoreMatcher};
-use crate::git::{DiffScope, RawRepoDiff, RepoInput, collect_repo_diff};
+use crate::git::{
+    DiffScope, RawRepoDiff, RepoInput, collect_repo_diff_with_options,
+    compute_working_tree_fingerprint,
+};
 use crate::ledger::build_hunk_ledger;
 use crate::noise::is_sensitive_path;
 use crate::types::{CoreError, FileRole, HunkLedger, NoiseClass};
@@ -24,6 +27,7 @@ pub struct ReviewData {
     pub repos: Vec<RepoInput>,
     pub spec_texts: Vec<(String, String)>,
     pub commit_subjects: Vec<String>,
+    pub wt_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,13 +204,12 @@ fn build_repo_exclusions(
         } else {
             without_leading_bang
         };
-        let (negated, target) = if !leading_negated
-            && let Some(rest) = repo_target.strip_prefix('!')
-        {
-            (true, rest.trim())
-        } else {
-            (leading_negated, repo_target)
-        };
+        let (negated, target) =
+            if !leading_negated && let Some(rest) = repo_target.strip_prefix('!') {
+                (true, rest.trim())
+            } else {
+                (leading_negated, repo_target)
+            };
         if target.is_empty() {
             continue;
         }
@@ -307,7 +310,10 @@ pub fn collect_unfiltered_review_data(
     let mut diffs = Vec::with_capacity(selection.repos.len());
     let mut ignores = HashMap::new();
     for repo in &selection.repos {
-        diffs.push(collect_repo_diff(repo)?);
+        diffs.push(collect_repo_diff_with_options(
+            repo,
+            selection.ignore_whitespace,
+        )?);
         ignores.insert(
             repo.repo_id.clone(),
             IgnoreMatcher::from_repo_root(&repo.root)?,
@@ -382,6 +388,7 @@ pub fn collect_unfiltered_review_data(
         commit_subjects: collect_commit_subjects(&selection.repos),
         repos: selection.repos.clone(),
         spec_texts,
+        wt_fingerprint: compute_working_tree_fingerprint(&selection.repos),
     })
 }
 

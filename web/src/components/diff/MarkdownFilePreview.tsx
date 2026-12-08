@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../../lib/markdown";
 import type { FileContextResponse, FileEntry, HunkEntry } from "../../types/api";
+import { MermaidDiagramBlock } from "../explain/MermaidDiagramBlock";
 
 export function isMarkdownPath(relPath: string): boolean {
   return /\.(md|markdown|mdx)$/i.test(relPath);
@@ -98,7 +99,12 @@ export function MarkdownFilePreview({ file, hunks, onLoadFileContext }: Markdown
       )}
       <article className="max-w-4xl px-6 py-5">
         {markdownSource.trim() ? (
-          <Markdown text={markdownSource} />
+          <Markdown
+            text={markdownSource}
+            renderMermaid={(code, key) => (
+              <MermaidDiagramBlock key={key} code={code} title={`${file.rel_path} (Mermaid)`} />
+            )}
+          />
         ) : (
           <p className="text-xs italic text-slate-500">
             {loading ? "Loading Markdown preview…" : "No Markdown content available to preview."}

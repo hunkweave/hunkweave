@@ -22,6 +22,7 @@ use hunkweave_core::collect::{ReviewData, collect_review_data};
 use hunkweave_core::config::Config;
 use hunkweave_core::discover::repo_toplevel;
 use hunkweave_core::git::RepoInput;
+use hunkweave_core::git::compute_working_tree_fingerprint;
 use hunkweave_core::ledger::build_ai_input_digests;
 use hunkweave_core::selection::{ReviewSelection, normalize_exclude_globs};
 use hunkweave_core::store::StateStore;
@@ -645,6 +646,7 @@ async fn launch_review_server(
         provider: provider.as_ref().map(|p| p.name().to_string()),
         model: effective_model.clone(),
         exclude_globs: normalize_exclude_globs(&review.exclude),
+        ignore_whitespace: false,
     };
     let review_id = selection.review_id();
     let store = Arc::new(StateStore::open_default()?);
@@ -669,9 +671,10 @@ async fn launch_review_server(
             selection,
             ReviewData {
                 ledger,
-                repos,
+                repos: repos.clone(),
                 spec_texts,
                 commit_subjects,
+                wt_fingerprint: compute_working_tree_fingerprint(&repos),
             },
             store,
             provider.map(|p| state.pooled(p)),

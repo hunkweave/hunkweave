@@ -5,7 +5,9 @@
     <description><![CDATA[
     Story-driven local code review cockpit inside JetBrains IDEs — across single or multi-repository diffs, pull requests, and design specs. Created by Mohamed Samir (<a href="https://github.com/MohamedSamir245">@MohamedSamir245</a>).
     <ul>
-      <li><b>Cockpit-in-a-Tab</b>: Focused Review Mode, Connected Ribbon, 3-Way Diff, IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, and Ask chat.</li>
+      <li><b>Cockpit-in-a-Tab</b>: Focused Review Mode, Connected Ribbon, 3-Way Diff, IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, Ask chat, and Mermaid rendering in Markdown previews.</li>
+      <li><b>Dark Mode &amp; Live IDE Theme Sync</b>: Automatically tracks your JetBrains Light/Dark Look &amp; Feel (with manual override in Settings) and <code>github-dark</code> syntax highlighting.</li>
+      <li><b>Ignore Whitespace &amp; Live Change Detection</b>: Filter whitespace-only edits (<code>-w</code>) anytime and get prompted to refresh when files change on disk.</li>
       <li><b>Quick Start Sidebar</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests directly for the active project.</li>
       <li><b>Native IDE Integration</b>: Jump straight to files/lines in the editor, open native diffs, and track progress in the status bar.</li>
     </ul>

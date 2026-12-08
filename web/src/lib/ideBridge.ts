@@ -7,11 +7,14 @@ export interface VsCodeApi {
   setState?: (state: unknown) => void;
 }
 
+export type IdeThemeKind = "light" | "dark";
+
 declare global {
   interface Window {
     acquireVsCodeApi?: () => VsCodeApi;
     __HUNKWEAVE_JETBRAINS_POST__?: (json: string) => void;
     __HUNKWEAVE_INITIAL_PATH__?: string;
+    __HUNKWEAVE_INITIAL_THEME__?: IdeThemeKind;
   }
 }
 
@@ -59,6 +62,11 @@ type HostNavigateMessage = {
   path: string;
 };
 
+type HostThemeMessage = {
+  type: "theme";
+  theme: IdeThemeKind;
+};
+
 type HostMessage =
   | ApiResponseMessage
   | SsePostEventMessage
@@ -66,7 +74,8 @@ type HostMessage =
   | SsePostErrorMessage
   | SseGetMessage
   | SseGetErrorMessage
-  | HostNavigateMessage;
+  | HostNavigateMessage
+  | HostThemeMessage;
 
 let cachedVsCodeApi: VsCodeApi | null | undefined;
 let nextRequestSeq = 1;
@@ -96,6 +105,7 @@ const pendingApiCalls = new Map<string, PendingApiCall>();
 const pendingPostSse = new Map<string, PendingPostSse<unknown>>();
 const pendingGetSse = new Map<string, PendingGetSse>();
 const navigateListeners = new Set<(path: string) => void>();
+const themeListeners = new Set<(theme: IdeThemeKind) => void>();
 
 function nextId(prefix: string): string {
   const id = `${prefix}-${nextRequestSeq}`;
@@ -123,6 +133,13 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
   if (msg.type === "navigate" && typeof msg.path === "string") {
     for (const listener of navigateListeners) {
       listener(msg.path);
+    }
+    return;
+  }
+
+  if (msg.type === "theme" && (msg.theme === "light" || msg.theme === "dark")) {
+    for (const listener of themeListeners) {
+      listener(msg.theme);
     }
     return;
   }
@@ -263,6 +280,7 @@ export function resetIdeBridgeForTests(): void {
   pendingPostSse.clear();
   pendingGetSse.clear();
   navigateListeners.clear();
+  themeListeners.clear();
   if (listenerInstalled && typeof window !== "undefined") {
     window.removeEventListener("message", handleHostMessage);
     listenerInstalled = false;
@@ -287,6 +305,22 @@ export function subscribeIdeNavigate(handler: (path: string) => void): () => voi
   navigateListeners.add(handler);
   return () => {
     navigateListeners.delete(handler);
+  };
+}
+
+/** Initial color theme injected by the IDE host webview wrapper, if any. */
+export function getInitialIdeTheme(): IdeThemeKind | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.__HUNKWEAVE_INITIAL_THEME__;
+  return raw === "light" || raw === "dark" ? raw : null;
+}
+
+/** Subscribes to live IDE host color-theme changes (`"light" | "dark"`). */
+export function subscribeIdeTheme(handler: (theme: IdeThemeKind) => void): () => void {
+  getVsCodeApi();
+  themeListeners.add(handler);
+  return () => {
+    themeListeners.delete(handler);
   };
 }
 

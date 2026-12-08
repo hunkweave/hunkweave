@@ -8,6 +8,7 @@ import {
   getShikiHighlighter,
   highlightLinesSync,
 } from "../../lib/shiki";
+import { useTheme } from "../../lib/theme";
 import type { AiUsage, ExplainMode, ExplainPayload } from "../../types/api";
 import { ElapsedTimer, TokenUsageBadge } from "../analysis/AnalysisProgressTree";
 import { IconMaximize } from "../ui/Icons";
@@ -92,7 +93,7 @@ const MIN_IFRAME_HEIGHT = 120;
 const MAX_IFRAME_HEIGHT = 1200;
 const DEFAULT_IFRAME_HEIGHT = 360;
 
-let mermaidInitialized = false;
+let lastExplainMermaidTheme: string | null = null;
 
 export function ExplainDrawer({
   open,
@@ -126,6 +127,7 @@ export function ExplainDrawer({
   const [shikiLangTick, setShikiLangTick] = useState(0);
   const [chatInput, setChatInput] = useState("");
   const [followUpInput, setFollowUpInput] = useState("");
+  const { resolved: theme } = useTheme();
   const mermaidId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
   const snippetLang = useMemo(
@@ -163,9 +165,10 @@ export function ExplainDrawer({
   }, [open, selection, snippetExpanded, snippetLang]);
 
   const highlightedSnippet = useMemo(
-    () => (snippetExpanded ? highlightLinesSync(highlighter, snippetLines, snippetLang) : null),
+    () =>
+      snippetExpanded ? highlightLinesSync(highlighter, snippetLines, snippetLang, theme) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [snippetExpanded, highlighter, snippetLines, snippetLang, shikiLangTick]
+    [snippetExpanded, highlighter, snippetLines, snippetLang, shikiLangTick, theme]
   );
 
   useEffect(() => {
@@ -221,13 +224,14 @@ export function ExplainDrawer({
       try {
         const mermaidModule = await import("mermaid");
         const mermaid = mermaidModule.default;
-        if (!mermaidInitialized) {
+        const targetMermaidTheme = theme === "dark" ? "dark" : "default";
+        if (lastExplainMermaidTheme !== targetMermaidTheme) {
           mermaid.initialize({
             startOnLoad: false,
             securityLevel: "strict",
-            theme: "default",
+            theme: targetMermaidTheme,
           });
-          mermaidInitialized = true;
+          lastExplainMermaidTheme = targetMermaidTheme;
         }
         const rendered = await mermaid.render(`hunkweave-mermaid-${mermaidId}`, diagramText);
         if (!cancelled) {
@@ -245,7 +249,7 @@ export function ExplainDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, payload?.mermaid, mermaidId]);
+  }, [open, payload?.mermaid, mermaidId, theme]);
 
   const askTotals = useMemo(() => {
     let inputTokens = 0;
@@ -689,7 +693,7 @@ export function ExplainDrawer({
                       title="Explain Selection Mermaid Diagram"
                       sandbox=""
                       referrerPolicy="no-referrer"
-                      srcDoc={buildMermaidSrcDoc(mermaidSvg)}
+                      srcDoc={buildMermaidSrcDoc(mermaidSvg, false, theme === "dark")}
                       className="h-72 w-full resize-y rounded border border-slate-200 bg-slate-50"
                     />
                   ) : (

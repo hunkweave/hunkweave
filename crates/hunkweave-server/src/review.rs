@@ -32,8 +32,9 @@ fn next_revision() -> u64 {
 pub struct Review {
     pub id: String,
     pub title: String,
-    selection: std::sync::RwLock<ReviewSelection>,
+    pub selection: std::sync::RwLock<ReviewSelection>,
     data: std::sync::RwLock<Arc<ReviewData>>,
+    collected_wt_fingerprint: std::sync::RwLock<Option<String>>,
     /// Bumped whenever the diff is re-collected; clients reload when it changes.
     pub revision: AtomicU64,
     pub(crate) last_used: AtomicU64,
@@ -76,11 +77,13 @@ impl Review {
             .as_ref()
             .map(|p| p.name().to_string())
             .unwrap_or_else(|| "none".to_string());
+        let wt_fingerprint = data.wt_fingerprint.clone();
         Self {
             id: id.into(),
             title: title.into(),
             selection: std::sync::RwLock::new(selection),
             data: std::sync::RwLock::new(Arc::new(data)),
+            collected_wt_fingerprint: std::sync::RwLock::new(wt_fingerprint),
             revision: AtomicU64::new(next_revision()),
             last_used: AtomicU64::new(0),
             current_plan: RwLock::new(None),
@@ -117,6 +120,13 @@ impl Review {
 
     pub fn selection(&self) -> ReviewSelection {
         self.selection
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn collected_wt_fingerprint(&self) -> Option<String> {
+        self.collected_wt_fingerprint
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -177,8 +187,13 @@ impl Review {
 
     /// Swaps in a freshly collected diff. Any running analysis is cancelled and can no longer publish.
     pub async fn replace_data(&self, data: ReviewData) -> u64 {
+        let next_fp = data.wt_fingerprint.clone();
         // Swap before bumping: whoever sees the new generation also sees the new diff.
         *self.data.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(data);
+        *self
+            .collected_wt_fingerprint
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = next_fp;
         self.analysis_generation.fetch_add(1, Ordering::SeqCst);
         self.abort_running_analysis();
         self.analysis_running.store(false, Ordering::SeqCst);

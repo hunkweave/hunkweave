@@ -11,6 +11,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { useTheme } from "../../lib/theme";
 import type { Chapter, ChapterEdge, RiskLevel } from "../../types/api";
 
 const FIT_OPTIONS = { padding: 0.06, minZoom: 0.6, maxZoom: 1 };
@@ -249,6 +250,9 @@ export default function DagreGraphView({
     }
   }, [fitNonce]);
 
+  const { resolved: theme } = useTheme();
+  const isDark = theme === "dark";
+
   return (
     <div
       data-testid="system-map-graph"
@@ -267,8 +271,8 @@ export default function DagreGraphView({
         nodes={nodes}
         edges={flowEdges}
         nodeTypes={NODE_TYPES}
-        colorMode="light"
-        style={{ background: "#f8fafc" }}
+        colorMode={theme}
+        style={{ background: isDark ? "#0f172a" : "#f8fafc" }}
         fitView
         fitViewOptions={FIT_OPTIONS}
         onInit={(instance) => {
@@ -284,7 +288,7 @@ export default function DagreGraphView({
         proOptions={{ hideAttribution: true }}
         onNodeClick={(_event, node) => onSelectChapter(node.id)}
       >
-        <Background color="#cbd5e1" gap={18} />
+        <Background color={isDark ? "#334155" : "#cbd5e1"} gap={18} />
       </ReactFlow>
     </div>
   );

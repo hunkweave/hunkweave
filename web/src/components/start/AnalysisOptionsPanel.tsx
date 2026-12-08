@@ -71,32 +71,42 @@ export function AnalysisOptionsPanel({
 }: AnalysisOptionsPanelProps) {
   return (
     <section aria-label="Analysis" className="space-y-3 rounded-md border border-slate-200 bg-white p-3.5 shadow-2xs">
-      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-800">
-        <label className="inline-flex items-center gap-1.5">
-          <input
-            type="radio"
-            name="analysis"
-            checked={isAi}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-800">
+        <label
+          htmlFor="start-strategy"
+          className="text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+        >
+          Strategy
+        </label>
+        <select
+          id="start-strategy"
+          value={options.strategy}
+          onChange={(e) => {
+            const next = e.target.value;
+            onUpdateOptions((o) => ({
+              ...o,
+              strategy: next,
+              ...(next !== "none" && !resolveProvider(context, o.provider)
+                ? { provider: "auto" }
+                : {}),
+            }));
+          }}
+          className="min-w-[16rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 sm:flex-none"
+        >
+          <option
+            value="digest-ai"
             disabled={!providerName && !context?.auto_provider}
-            onChange={() =>
-              onUpdateOptions((o) => ({
-                ...o,
-                strategy: "digest-ai",
-                provider: resolveProvider(context, o.provider) ? o.provider : "auto",
-              }))
-            }
-          />
-          AI story via {providerName ?? "— no provider installed"}
-        </label>
-        <label className="inline-flex items-center gap-1.5">
-          <input
-            type="radio"
-            name="analysis"
-            checked={!isAi}
-            onChange={() => onUpdateOptions((o) => ({ ...o, strategy: "none" }))}
-          />
-          Offline grouping
-        </label>
+          >
+            digest-ai — AI story ({providerName ?? "no provider installed"})
+          </option>
+          <option
+            value="ast-hybrid"
+            disabled={!providerName && !context?.auto_provider}
+          >
+            ast-hybrid — AST + AI story ({providerName ?? "no provider installed"})
+          </option>
+          <option value="none">none — Offline grouping</option>
+        </select>
       </div>
       {isAi && (
         <p className="text-[11px] leading-relaxed text-slate-600" data-testid="send-summary">
@@ -217,17 +227,6 @@ export function AnalysisOptionsPanel({
             onChange={(e) => onUpdateOptions((o) => ({ ...o, intent: e.target.value || null }))}
             className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
           />
-          <label htmlFor="start-strategy" className="text-slate-600">Strategy</label>
-          <select
-            id="start-strategy"
-            value={options.strategy}
-            onChange={(e) => onUpdateOptions((o) => ({ ...o, strategy: e.target.value }))}
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
-          >
-            <option value="digest-ai">digest-ai</option>
-            <option value="ast-hybrid">ast-hybrid</option>
-            <option value="none">none</option>
-          </select>
           <label htmlFor="start-provider" className="text-slate-600">Provider</label>
           <select
             id="start-provider"

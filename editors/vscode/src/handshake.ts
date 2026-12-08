@@ -47,13 +47,14 @@ function safeJsonScriptLiteral(value: string): string {
 /**
  * Rewrites built Vite `index.html` asset URLs to `vscode-webview://` URIs, sets a strict
  * Webview CSP matching Hunkweave's requirements (Shiki WASM, Mermaid, sandboxed Explain widgets),
- * and injects `window.__HUNKWEAVE_INITIAL_PATH__`.
+ * and injects `window.__HUNKWEAVE_INITIAL_PATH__` and optional `window.__HUNKWEAVE_INITIAL_THEME__`.
  */
 export function rewriteWebviewHtml(
   rawHtml: string,
   resolveWebviewAssetUri: (relAssetPath: string) => string,
   cspSource: string,
-  initialPath: string
+  initialPath: string,
+  initialTheme?: "light" | "dark"
 ): string {
   const csp = [
     `default-src 'none'`,
@@ -73,9 +74,12 @@ export function rewriteWebviewHtml(
     (_full, attr: string, relPath: string) => `${attr}="${resolveWebviewAssetUri(relPath)}"`
   );
 
+  const themeScript = initialTheme
+    ? `\n    <script>window.__HUNKWEAVE_INITIAL_THEME__ = ${safeJsonScriptLiteral(initialTheme)};</script>`
+    : "";
   const injection = [
     `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
-    `<script>window.__HUNKWEAVE_INITIAL_PATH__ = ${safeJsonScriptLiteral(initialPath)};</script>`,
+    `<script>window.__HUNKWEAVE_INITIAL_PATH__ = ${safeJsonScriptLiteral(initialPath)};</script>${themeScript}`,
   ].join("\n    ");
 
   if (rewritten.includes("</head>")) {

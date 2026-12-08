@@ -636,7 +636,7 @@ export function AnalysisProgressTree({
         <div
           data-testid="analysis-workflow-graph"
           style={{
-            backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)",
+            backgroundImage: "radial-gradient(var(--wf-dot-color, #cbd5e1) 1px, transparent 1px)",
             backgroundSize: "14px 14px",
           }}
           className="min-h-0 flex-1 overflow-auto rounded border border-slate-200/80 bg-slate-50/70 p-3"

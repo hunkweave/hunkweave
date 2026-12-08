@@ -4,13 +4,22 @@ Story-driven local code review inside your IDE — across single or multi-reposi
 
 ## Features
 
-- **Cockpit-in-a-Tab**: Opens the full Hunkweave cockpit inside an editor tab, with Focused Review Mode, 5 diff modes (including Connected Ribbon and 3-Way Diff), IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, and Ask chat.
+- **Cockpit-in-a-Tab**: Opens the full Hunkweave cockpit inside an editor tab, with Focused Review Mode, 5 diff modes (including Connected Ribbon and 3-Way Diff), IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, Ask chat, and Mermaid rendering inside Markdown previews.
+- **Dark Mode & Live VS Code Theme Sync**: Automatically matches your active VS Code color theme (plus manual `Auto / Light / Dark` override in Settings), with Shiki `github-dark` syntax highlighting.
+- **Ignore Whitespace & Live Change Detection**: Toggle whitespace-only diff filtering (`-w`) anytime and get notified immediately when working-tree files change on disk.
 - **Quick Start Sidebar**: Launch reviews directly for your open workspace folder(s) (`Working Tree`, `Staged Changes`, `Branch Range`, `Pull Request`, or the `Start Screen`) and resume recent reviews.
 - **Native Editor Integration**:
   - **Open in Editor** jumps directly to the exact file and line inside VS Code.
   - **Open Native Diff** opens VS Code's native diff editor side-by-side for live editing and LSP diagnostics.
   - **Status Bar Progress** shows `Hunkweave: X/Y hunks` for the active review.
 - **Remote-SSH Ready**: Runs directly on remote Linux hosts (including AlmaLinux via static `musl` binaries) without manual SSH port forwarding.
+
+## What's New in 0.0.5
+
+- **Dark Mode + VS Code Theme Sync**: Follows VS Code theme switches live and adds a Start page header with **Settings**.
+- **Ignore Whitespace (`-w`) & Working-Tree Watcher**: Filter whitespace edits cleanly and refresh diffs in one click after saving files.
+- **Mermaid in Markdown Previews** & **Redesigned Start Screen**: Render Mermaid diagrams in `.md` previews and browse recent reviews in a compact sidebar.
+- See the [Changelog](./CHANGELOG.md) for full details.
 
 ## Settings
 

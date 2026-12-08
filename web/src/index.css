@@ -1,8 +1,16 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;
   scrollbar-color: #cbd5e1 transparent;
+  --wf-dot-color: #cbd5e1;
+}
+
+:root.dark {
+  color-scheme: dark;
+  scrollbar-color: #475569 transparent;
+  --wf-dot-color: #1e293b;
 }
 
 @layer base {
@@ -67,4 +75,329 @@ dialog.ds-dialog::backdrop {
 
 #root .react-flow.light {
   --xy-background-color-default: #f8fafc;
+}
+
+#root .react-flow.dark {
+  --xy-background-color-default: #0f172a;
+}
+
+html.dark body,
+html.dark #root {
+  background-color: #020617;
+  color: #e2e8f0;
+}
+
+html.dark dialog.ds-dialog {
+  border-color: #334155;
+  background: #0f172a;
+  color: #f1f5f9;
+  box-shadow: 0 24px 48px rgb(0 0 0 / 0.55);
+}
+
+html.dark dialog.ds-dialog::backdrop {
+  background: rgb(2 6 23 / 0.72);
+}
+
+html.dark .ds-popover {
+  border-color: #334155;
+  background: #0f172a;
+  color: #f1f5f9;
+  box-shadow: 0 18px 36px rgb(0 0 0 / 0.5);
+}
+
+/* Dark theme overrides for neutral slate surfaces, borders, text, and diff highlights. */
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/80 {
+  background-color: #0f172a;
+}
+
+html.dark .bg-white\/95 {
+  background-color: rgb(15 23 42 / 0.96);
+}
+
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/95,
+html.dark .bg-slate-50\/90,
+html.dark .bg-slate-50\/80,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/60,
+html.dark .bg-slate-50\/50,
+html.dark .bg-slate-50\/40,
+html.dark .bg-slate-50\/30 {
+  background-color: #0b1220;
+}
+
+html.dark .bg-slate-50\/95 {
+  background-color: rgb(11 18 32 / 0.95);
+}
+
+html.dark .bg-slate-100,
+html.dark .bg-slate-100\/80 {
+  background-color: #1e293b;
+}
+
+html.dark .bg-slate-100\/95 {
+  background-color: rgb(30 41 59 / 0.96);
+}
+
+html.dark .bg-slate-200,
+html.dark .bg-slate-200\/80,
+html.dark .bg-slate-200\/70 {
+  background-color: #334155;
+}
+
+html.dark .hover\:bg-slate-50:hover,
+html.dark .hover\:bg-slate-50\/40:hover,
+html.dark .hover\:bg-slate-100:hover,
+html.dark .hover\:bg-slate-100\/70:hover {
+  background-color: #1e293b;
+}
+
+html.dark .hover\:bg-slate-200:hover,
+html.dark .hover\:bg-slate-200\/70:hover {
+  background-color: #334155;
+}
+
+html.dark .text-slate-900 {
+  color: #f8fafc;
+}
+
+html.dark .text-slate-800 {
+  color: #e2e8f0;
+}
+
+html.dark .text-slate-700 {
+  color: #cbd5e1;
+}
+
+html.dark .text-slate-600 {
+  color: #94a3b8;
+}
+
+html.dark .text-slate-500,
+html.dark .text-slate-400 {
+  color: #94a3b8;
+}
+
+html.dark .hover\:text-slate-900:hover,
+html.dark .hover\:text-slate-800:hover {
+  color: #f8fafc;
+}
+
+html.dark .border-slate-100,
+html.dark .border-slate-200,
+html.dark .border-slate-200\/70,
+html.dark .border-slate-200\/80,
+html.dark .divide-slate-200 > :not(:last-child) {
+  border-color: #1e293b;
+}
+
+html.dark .border-slate-300,
+html.dark .border-slate-300\/90,
+html.dark .border-slate-400,
+html.dark .border-slate-400\/50,
+html.dark .divide-slate-300 > :not(:last-child) {
+  border-color: #334155;
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/90,
+html.dark .bg-emerald-50\/80,
+html.dark .bg-emerald-50\/70,
+html.dark .bg-emerald-50\/60,
+html.dark .bg-emerald-50\/35 {
+  background-color: rgb(6 78 59 / 0.28);
+}
+
+html.dark .bg-emerald-50\/95 {
+  background-color: #082f27;
+}
+
+html.dark .bg-emerald-100,
+html.dark .bg-emerald-100\/60,
+html.dark .bg-emerald-100\/50,
+html.dark .hover\:bg-emerald-50:hover,
+html.dark .hover\:bg-emerald-50\/70:hover,
+html.dark .hover\:bg-emerald-100:hover {
+  background-color: rgb(6 95 70 / 0.42);
+}
+
+html.dark .bg-emerald-200\/80 {
+  background-color: rgb(16 185 129 / 0.35);
+}
+
+html.dark .text-emerald-950,
+html.dark .text-emerald-900,
+html.dark .text-emerald-800,
+html.dark .text-emerald-700,
+html.dark .text-emerald-600 {
+  color: #6ee7b7;
+}
+
+html.dark .border-emerald-200,
+html.dark .border-emerald-200\/80,
+html.dark .border-emerald-300,
+html.dark .border-emerald-400 {
+  border-color: rgb(16 185 129 / 0.38);
+}
+
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/90,
+html.dark .bg-rose-50\/80,
+html.dark .bg-rose-50\/70,
+html.dark .hover\:bg-rose-50:hover,
+html.dark .hover\:bg-rose-50\/60:hover,
+html.dark .hover\:bg-red-50:hover {
+  background-color: rgb(136 19 55 / 0.28);
+}
+
+html.dark .bg-rose-100,
+html.dark .bg-rose-100\/60,
+html.dark .bg-rose-100\/50,
+html.dark .hover\:bg-rose-100:hover {
+  background-color: rgb(159 18 57 / 0.42);
+}
+
+html.dark .bg-rose-200\/80 {
+  background-color: rgb(244 63 94 / 0.35);
+}
+
+html.dark .text-rose-950,
+html.dark .text-rose-900,
+html.dark .text-rose-800,
+html.dark .text-rose-700,
+html.dark .text-rose-600,
+html.dark .text-red-700 {
+  color: #fda4af;
+}
+
+html.dark .border-rose-200,
+html.dark .border-rose-200\/80,
+html.dark .border-rose-300,
+html.dark .border-rose-400,
+html.dark .border-red-300 {
+  border-color: rgb(244 63 94 / 0.38);
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/90,
+html.dark .bg-amber-50\/80,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/35,
+html.dark .hover\:bg-amber-50\/70:hover {
+  background-color: rgb(120 53 15 / 0.3);
+}
+
+html.dark .bg-amber-100,
+html.dark .bg-amber-100\/70,
+html.dark .hover\:bg-amber-100:hover,
+html.dark .hover\:bg-amber-100\/70:hover {
+  background-color: rgb(146 64 14 / 0.45);
+}
+
+html.dark .bg-amber-200\/70 {
+  background-color: rgb(245 158 11 / 0.32);
+}
+
+html.dark .text-amber-950,
+html.dark .text-amber-900,
+html.dark .text-amber-800,
+html.dark .text-amber-700,
+html.dark .text-amber-600 {
+  color: #fcd34d;
+}
+
+html.dark .border-amber-200,
+html.dark .border-amber-300,
+html.dark .border-amber-400 {
+  border-color: rgb(245 158 11 / 0.38);
+}
+
+html.dark .bg-sky-50,
+html.dark .bg-sky-50\/80,
+html.dark .bg-sky-50\/70,
+html.dark .bg-sky-50\/60,
+html.dark .bg-sky-50\/45 {
+  background-color: rgb(12 74 110 / 0.32);
+}
+
+html.dark .bg-sky-100,
+html.dark .bg-sky-100\/80,
+html.dark .hover\:bg-sky-50:hover,
+html.dark .hover\:bg-sky-50\/60:hover,
+html.dark .hover\:bg-sky-50\/50:hover,
+html.dark .hover\:bg-sky-50\/40:hover,
+html.dark .hover\:bg-sky-100:hover,
+html.dark .hover\:bg-sky-100\/80:hover {
+  background-color: rgb(7 89 133 / 0.45);
+}
+
+html.dark .text-sky-900,
+html.dark .text-sky-800,
+html.dark .text-sky-700,
+html.dark .text-sky-600 {
+  color: #7dd3fc;
+}
+
+html.dark .border-sky-200,
+html.dark .border-sky-200\/80,
+html.dark .border-sky-300,
+html.dark .border-sky-400 {
+  border-color: rgb(14 165 233 / 0.42);
+}
+
+html.dark .bg-indigo-50,
+html.dark .bg-indigo-100,
+html.dark .hover\:bg-indigo-100:hover {
+  background-color: rgb(49 46 129 / 0.38);
+}
+
+html.dark .text-indigo-900,
+html.dark .text-indigo-800,
+html.dark .text-indigo-700 {
+  color: #c7d2fe;
+}
+
+html.dark .border-indigo-200,
+html.dark .border-indigo-300 {
+  border-color: rgb(99 102 241 / 0.38);
+}
+
+html.dark .bg-violet-50,
+html.dark .bg-violet-50\/90 {
+  background-color: rgb(76 29 149 / 0.32);
+}
+
+html.dark .bg-violet-100\/70,
+html.dark .hover\:bg-violet-100:hover {
+  background-color: rgb(91 33 182 / 0.45);
+}
+
+html.dark .bg-violet-200\/80 {
+  background-color: rgb(139 92 246 / 0.35);
+}
+
+html.dark .text-violet-800,
+html.dark .text-violet-700,
+html.dark .text-violet-600 {
+  color: #c4b5fd;
+}
+
+html.dark .border-violet-200 {
+  border-color: rgb(139 92 246 / 0.38);
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  background-color: #020617;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
 }

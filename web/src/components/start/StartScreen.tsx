@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import logoUrl from "../../assets/logo.png?inline";
 import { HttpError } from "../../lib/api";
 import { parseExcludeInput } from "../../lib/exclude";
 import type { FolderNode } from "../../lib/fileTree";
@@ -22,6 +23,8 @@ import { GroupDialog } from "./GroupDialog";
 import { PullRequests } from "./PullRequests";
 import { RecentReviews } from "./RecentReviews";
 import { RepoRow, emptyRow, isIncludable, isPending, scopeKey, type RowState } from "./RepoRow";
+import { StartSettingsDrawer } from "./StartSettingsDrawer";
+import { IconSliders } from "../ui/Icons";
 import {
   initialAnalysis,
   matchesLocalExclude,
@@ -71,6 +74,7 @@ export function StartScreen({
   const [specText, setSpecText] = useState("");
   const [excludeText, setExcludeText] = useState("");
   const [filesOpen, setFilesOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [inspectTarget, setInspectTarget] = useState<{ repoId: string; relPath: string } | null>(null);
   const [inspectEntry, setInspectEntry] = useState<FileEntry | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
@@ -605,165 +609,213 @@ export function StartScreen({
     : "Start review (offline)";
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
-      <div className="w-full space-y-6 px-6 py-6">
-        <header className="flex items-center gap-3">
-          <span className="rounded bg-sky-600 px-2 py-0.5 font-mono text-xs font-bold text-white">hunkweave</span>
-          <h1 className="text-lg font-semibold text-slate-900">What do you want to review?</h1>
-        </header>
+    <main className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-1.5 shadow-2xs">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50">
+            <img src={logoUrl} alt="" className="h-5 w-5" />
+          </span>
+          <span className="font-mono text-xs font-semibold text-slate-900">hunkweave</span>
+          <span className="text-slate-300" aria-hidden="true">/</span>
+          <h1 className="truncate text-sm font-semibold text-slate-900">
+            What do you want to review?
+          </h1>
+        </div>
 
+        <button
+          type="button"
+          aria-label="Settings"
+          title="Settings & appearance"
+          onClick={() => setSettingsOpen(true)}
+          className="inline-flex h-7 items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+        >
+          <IconSliders className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Settings</span>
+        </button>
+      </header>
+
+      <div
+        className={`mx-auto w-full flex-1 space-y-5 px-6 py-5 ${
+          recent.length > 0 ? "max-w-7xl" : "max-w-4xl"
+        }`}
+      >
         {loadError && (
           <div role="alert" className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
             {loadError}
           </div>
         )}
 
-        <RecentReviews items={recent} onResume={(id) => void resume(id)} onClose={(id) => void closeReview(id)} />
-
-        <PullRequests api={api} prs={prs} repos={repos} onAdd={addPr} onRemove={removePr} />
-
-        <section aria-label="Repositories" className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Repositories</h2>
-            <span className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
-              {groups.map((g) => (
-                <span
-                  key={g.id}
-                  className={`inline-flex items-center rounded border ${
-                    groupId === g.id ? "border-sky-500 bg-sky-50" : "border-slate-300 bg-white"
-                  }`}
-                >
-                  <button type="button" onClick={() => pickGroup(g)} className="px-2 py-0.5 text-slate-800">
-                    {g.name}
-                  </button>
+        <div
+          className={
+            recent.length > 0
+              ? "grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]"
+              : "space-y-4"
+          }
+        >
+          <div className="min-w-0 space-y-4">
+            <section
+              aria-label="Repositories"
+              className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-4 shadow-2xs"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Repositories</h2>
+                <span className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
+                  {groups.map((g) => (
+                    <span
+                      key={g.id}
+                      className={`inline-flex items-center rounded border ${
+                        groupId === g.id ? "border-sky-500 bg-sky-50" : "border-slate-300 bg-white"
+                      }`}
+                    >
+                      <button type="button" onClick={() => pickGroup(g)} className="px-2 py-0.5 text-slate-800">
+                        {g.name}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete group ${g.name}`}
+                        onClick={() => void deleteGroup(g)}
+                        className="px-1 text-slate-400 hover:text-rose-700"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
                   <button
                     type="button"
-                    aria-label={`Delete group ${g.name}`}
-                    onClick={() => void deleteGroup(g)}
-                    className="px-1 text-slate-400 hover:text-rose-700"
+                    onClick={() => setGroupDialogOpen(true)}
+                    disabled={repos.length === 0}
+                    className="rounded border border-dashed border-slate-300 bg-white px-2 py-0.5 text-slate-600 hover:border-slate-400 hover:text-slate-900 disabled:opacity-40"
                   >
-                    ×
+                    + Group
                   </button>
                 </span>
-              ))}
+              </div>
+
+              {prMode && (
+                <p className="text-xs text-amber-800">Reviewing pull requests — repository selections are set aside.</p>
+              )}
+              <ul className="space-y-1.5">
+                {repos.map((repo) => (
+                  <RepoRow
+                    key={repo.path}
+                    repo={repo}
+                    row={rows[repo.path]}
+                    onToggle={(selected) => toggle(repo.path, selected)}
+                    onScope={(scope) =>
+                      patchRow(repo.path, { scope, size: null, sizeKey: null, sizing: false, sizeError: null })
+                    }
+                    onForget={() => void forgetRepo(repo.path)}
+                    disabled={prMode}
+                    onShowPrs={repo.missing ? undefined : () => api.listOpenPrs(repo.path)}
+                    onPickPr={(url) => void pickPrUrl(url)}
+                    pickingPrs={pickingPrs}
+                  />
+                ))}
+              </ul>
+
+              <form
+                className="flex flex-wrap items-center gap-2 pt-1"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void addRepo();
+                }}
+              >
+                <input
+                  aria-label="Repository path"
+                  value={newPath}
+                  onChange={(e) => setNewPath(e.target.value)}
+                  placeholder="/path/to/repository"
+                  className="min-w-[20rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!pathOk || adding}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  Add repository
+                </button>
+                {pathCheck && (
+                  <span
+                    data-testid="add-check"
+                    className={`w-full text-xs ${
+                      pathCheck.status === "ok"
+                        ? "text-emerald-700"
+                        : pathCheck.status === "error"
+                        ? "text-rose-700"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    {pathCheck.status === "ok" ? `✓ ${pathCheck.text}` : pathCheck.text}
+                  </span>
+                )}
+              </form>
+            </section>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+              <PullRequests api={api} prs={prs} repos={repos} onAdd={addPr} onRemove={removePr} />
+            </div>
+
+            <AnalysisOptionsPanel
+              context={context}
+              options={options}
+              onUpdateOptions={setOptions}
+              isAi={isAi}
+              providerName={providerName}
+              current={current}
+              sameTargetPreview={sameTargetPreview}
+              hasTarget={hasTarget}
+              allExcluded={allExcluded}
+              excludeText={excludeText}
+              onExcludeTextChange={setExcludeText}
+              excludeGlobs={excludeGlobs}
+              filesOpen={filesOpen}
+              onToggleFilesOpen={() => setFilesOpen((v) => !v)}
+              busy={busy}
+              failed={failed}
+              previewFiles={previewFiles}
+              excludedFileCount={excludedFileCount}
+              previewUpdating={previewUpdating}
+              multiRepoPreview={multiRepoPreview}
+              onToggleFileExcluded={toggleFileExcluded}
+              onToggleFolderExcluded={toggleFolderExcluded}
+              onOnlyFile={onlyFileExcluded}
+              onSetAllExcluded={setAllFilesExcluded}
+              onInspectFile={(file) => void inspectFile(file)}
+              specText={specText}
+              onSpecTextChange={setSpecText}
+              fetchModels={api.getProviderModels}
+            />
+
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+              {startError && (
+                <span role="alert" className="min-w-0 flex-1 text-xs text-rose-700">
+                  {startError}
+                </span>
+              )}
               <button
                 type="button"
-                onClick={() => setGroupDialogOpen(true)}
-                disabled={repos.length === 0}
-                className="rounded border border-dashed border-slate-300 bg-white px-2 py-0.5 text-slate-600 hover:border-slate-400 hover:text-slate-900 disabled:opacity-40"
+                onClick={() => void start()}
+                disabled={!canStart}
+                className="rounded bg-sky-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
               >
-                + Group
+                {starting ? "Starting…" : startLabel}
               </button>
-            </span>
+            </div>
           </div>
 
-          {prMode && (
-            <p className="text-xs text-amber-800">Reviewing pull requests — repository selections are set aside.</p>
-          )}
-          <ul className="space-y-1.5">
-            {repos.map((repo) => (
-              <RepoRow
-                key={repo.path}
-                repo={repo}
-                row={rows[repo.path]}
-                onToggle={(selected) => toggle(repo.path, selected)}
-                onScope={(scope) =>
-                  patchRow(repo.path, { scope, size: null, sizeKey: null, sizing: false, sizeError: null })
-                }
-                onForget={() => void forgetRepo(repo.path)}
-                disabled={prMode}
-                onShowPrs={repo.missing ? undefined : () => api.listOpenPrs(repo.path)}
-                onPickPr={(url) => void pickPrUrl(url)}
-                pickingPrs={pickingPrs}
+          {recent.length > 0 && (
+            <aside className="min-w-0 lg:sticky lg:top-14">
+              <RecentReviews
+                items={recent}
+                onResume={(id) => void resume(id)}
+                onClose={(id) => void closeReview(id)}
               />
-            ))}
-          </ul>
-
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void addRepo();
-            }}
-          >
-            <input
-              aria-label="Repository path"
-              value={newPath}
-              onChange={(e) => setNewPath(e.target.value)}
-              placeholder="/path/to/repository"
-              className="min-w-[20rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
-            />
-            <button
-              type="submit"
-              disabled={!pathOk || adding}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-40"
-            >
-              Add repository
-            </button>
-            {pathCheck && (
-              <span
-                data-testid="add-check"
-                className={`w-full text-xs ${
-                  pathCheck.status === "ok"
-                    ? "text-emerald-700"
-                    : pathCheck.status === "error"
-                    ? "text-rose-700"
-                    : "text-slate-500"
-                }`}
-              >
-                {pathCheck.status === "ok" ? `✓ ${pathCheck.text}` : pathCheck.text}
-              </span>
-            )}
-          </form>
-        </section>
-
-        <AnalysisOptionsPanel
-          context={context}
-          options={options}
-          onUpdateOptions={setOptions}
-          isAi={isAi}
-          providerName={providerName}
-          current={current}
-          sameTargetPreview={sameTargetPreview}
-          hasTarget={hasTarget}
-          allExcluded={allExcluded}
-          excludeText={excludeText}
-          onExcludeTextChange={setExcludeText}
-          excludeGlobs={excludeGlobs}
-          filesOpen={filesOpen}
-          onToggleFilesOpen={() => setFilesOpen((v) => !v)}
-          busy={busy}
-          failed={failed}
-          previewFiles={previewFiles}
-          excludedFileCount={excludedFileCount}
-          previewUpdating={previewUpdating}
-          multiRepoPreview={multiRepoPreview}
-          onToggleFileExcluded={toggleFileExcluded}
-          onToggleFolderExcluded={toggleFolderExcluded}
-          onOnlyFile={onlyFileExcluded}
-          onSetAllExcluded={setAllFilesExcluded}
-          onInspectFile={(file) => void inspectFile(file)}
-          specText={specText}
-          onSpecTextChange={setSpecText}
-          fetchModels={api.getProviderModels}
-        />
-
-        <div className="flex flex-wrap items-center justify-end gap-3">
-          {startError && (
-            <span role="alert" className="min-w-0 flex-1 text-xs text-rose-700">
-              {startError}
-            </span>
+            </aside>
           )}
-          <button
-            type="button"
-            onClick={() => void start()}
-            disabled={!canStart}
-            className="rounded bg-sky-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
-          >
-            {starting ? "Starting…" : startLabel}
-          </button>
         </div>
       </div>
+
+      <StartSettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <GroupDialog
         open={groupDialogOpen}

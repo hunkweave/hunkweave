@@ -100,6 +100,14 @@ pub fn compute_repo_stream_key(input: &RepoInput) -> Result<String, CoreError> {
 
 /// Collects a repository's diff for the requested `DiffScope` using `git` CLI subprocesses.
 pub fn collect_repo_diff(input: &RepoInput) -> Result<RawRepoDiff, CoreError> {
+    collect_repo_diff_with_options(input, false)
+}
+
+/// Collects a repository's diff with optional whitespace-ignore filtering (`git diff -w`).
+pub fn collect_repo_diff_with_options(
+    input: &RepoInput,
+    ignore_whitespace: bool,
+) -> Result<RawRepoDiff, CoreError> {
     if !input.root.exists() {
         return Err(CoreError::NotFound(format!(
             "repository root does not exist: {}",
@@ -122,8 +130,11 @@ pub fn collect_repo_diff(input: &RepoInput) -> Result<RawRepoDiff, CoreError> {
 
     let diff_arg_refs: Vec<&str> = diff_args.iter().map(String::as_str).collect();
     let raw_meta = collect_raw_diff_meta(root, &diff_arg_refs)?;
-    let patch_bytes = collect_unified_patch(root, &diff_arg_refs)?;
+    let patch_bytes = collect_unified_patch(root, &diff_arg_refs, ignore_whitespace)?;
     let mut files = merge_raw_and_patch(&raw_meta, &patch_bytes)?;
+    if ignore_whitespace {
+        files.retain(|f| !f.hunks.is_empty() || f.status != FileStatus::Modified || f.is_binary);
+    }
 
     if include_untracked && !input.exclude_untracked {
         // A path already in the tracked diff (e.g. `git rm --cached`) keeps its tracked entry.
@@ -727,7 +738,11 @@ fn parse_raw_z_output(bytes: &[u8]) -> Result<Vec<RawDiffMeta>, CoreError> {
     Ok(entries)
 }
 
-fn collect_unified_patch(root: &Path, diff_args: &[&str]) -> Result<Vec<u8>, CoreError> {
+fn collect_unified_patch(
+    root: &Path,
+    diff_args: &[&str],
+    ignore_whitespace: bool,
+) -> Result<Vec<u8>, CoreError> {
     let mut args = vec![
         "diff",
         "--unified=3",
@@ -737,6 +752,9 @@ fn collect_unified_patch(root: &Path, diff_args: &[&str]) -> Result<Vec<u8>, Cor
         "--no-textconv",
         "-z",
     ];
+    if ignore_whitespace {
+        args.push("-w");
+    }
     args.extend_from_slice(diff_args);
     args.push("--");
     run_git_checked(root, &args, None)
@@ -1279,9 +1297,104 @@ fn read_batch_blob(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>
     Ok((kind == "blob").then_some(body))
 }
 
+/// Computes a compact blake3 fingerprint of local repositories' `HEAD`, status, tracked diff, and untracked files.
+/// Returns `None` when no local working-tree repositories exist (e.g., standalone PR caches).
+pub fn compute_working_tree_fingerprint(repos: &[RepoInput]) -> Option<String> {
+    let mut local_repos: Vec<&RepoInput> = repos
+        .iter()
+        .filter(|r| !r.is_readonly_cache && r.pr_url.is_none() && r.root.is_dir())
+        .collect();
+    if local_repos.is_empty() {
+        return None;
+    }
+    local_repos.sort_by(|a, b| a.repo_id.cmp(&b.repo_id));
+    let mut hasher = blake3::Hasher::new();
+    for repo in local_repos {
+        hash_str(&mut hasher, &repo.repo_id);
+        let head = run_git_output(&repo.root, &["rev-parse", "HEAD"], None)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        hash_str(&mut hasher, &head);
+        let status = run_git_output(&repo.root, &["status", "--porcelain=v1", "-z"], None)
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        hasher.update(&(status.len() as u64).to_le_bytes());
+        hasher.update(&status);
+        // Include `git diff HEAD` so subsequent edits to already-modified files change the fingerprint.
+        let tracked_diff = run_git_output(
+            &repo.root,
+            &[
+                "diff",
+                "HEAD",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+            ],
+            None,
+        )
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+        hasher.update(&(tracked_diff.len() as u64).to_le_bytes());
+        hasher.update(&tracked_diff);
+        // Include untracked file contents so edits to newly created files are detected too.
+        for record in status.split(|&b| b == 0) {
+            if let Some(rel_bytes) = record.strip_prefix(b"?? ")
+                && let Ok(rel_str) = std::str::from_utf8(rel_bytes)
+                && let Ok(bytes) = fs::read(repo.root.join(rel_str))
+            {
+                hash_str(&mut hasher, rel_str);
+                hasher.update(&(bytes.len() as u64).to_le_bytes());
+                hasher.update(&bytes);
+            }
+        }
+    }
+    Some(hasher.finalize().to_hex().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collect_repo_diff_ignores_whitespace_changes_when_requested() {
+        let dir = std::env::temp_dir().join(format!("hunkweave-ws-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        run_git_checked(&dir, &["init", "-q", "-b", "main"], None).unwrap();
+        run_git_checked(&dir, &["config", "user.name", "Test"], None).unwrap();
+        run_git_checked(&dir, &["config", "user.email", "test@example.com"], None).unwrap();
+        fs::write(dir.join("a.rs"), "fn a() {\n  let x = 1;\n}\n").unwrap();
+        run_git_checked(&dir, &["add", "a.rs"], None).unwrap();
+        run_git_checked(&dir, &["commit", "-q", "-m", "init"], None).unwrap();
+
+        fs::write(dir.join("a.rs"), "fn a() {\n      let x = 1;\n}\n").unwrap();
+        let repo = RepoInput {
+            repo_id: "app".to_string(),
+            root: dir.clone(),
+            scope: DiffScope::WorkingTree { staged_only: false },
+            branch_hint: None,
+            pr_url: None,
+            is_readonly_cache: false,
+            exclude_untracked: false,
+        };
+        let fp1 = compute_working_tree_fingerprint(std::slice::from_ref(&repo));
+        let with_ws = collect_repo_diff_with_options(&repo, false).unwrap();
+        assert_eq!(with_ws.files.len(), 1);
+        let no_ws = collect_repo_diff_with_options(&repo, true).unwrap();
+        assert!(no_ws.files.is_empty());
+
+        fs::write(dir.join("a.rs"), "fn a() {\n      let x = 2;\n}\n").unwrap();
+        let fp2 = compute_working_tree_fingerprint(std::slice::from_ref(&repo));
+        assert!(fp1.is_some());
+        assert_ne!(fp1, fp2);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn run_git_output_does_not_deadlock_on_large_stdin_and_stdout() {

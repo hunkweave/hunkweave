@@ -2,6 +2,7 @@ import { useEffect, type RefObject } from "react";
 import type { HunkweaveApi } from "../../lib/api";
 import type { MinimapStyle } from "../../lib/diff";
 import { parseExcludeInput } from "../../lib/exclude";
+import { useTheme, type ThemePreference } from "../../lib/theme";
 import {
   AnalysisProgressTree,
   type AnalysisWorkflowState,
@@ -42,6 +43,8 @@ export interface SettingsDrawerProps {
   onChangeViewSettings: (next: ViewSettings) => void;
   hideReviewed: boolean;
   onToggleHideReviewed: () => void;
+  ignoreWhitespace?: boolean;
+  onToggleIgnoreWhitespace?: () => void;
   markdownPreview: boolean;
   onToggleMarkdownPreview: () => void;
   runtimeProvider: string;
@@ -78,6 +81,8 @@ export function SettingsDrawer({
   onChangeViewSettings,
   hideReviewed,
   onToggleHideReviewed,
+  ignoreWhitespace = false,
+  onToggleIgnoreWhitespace,
   markdownPreview,
   onToggleMarkdownPreview,
   runtimeProvider,
@@ -103,6 +108,7 @@ export function SettingsDrawer({
   workflow,
   activityLogs,
 }: SettingsDrawerProps) {
+  const { preference: themePreference, setPreference: setThemePreference } = useTheme();
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -160,6 +166,37 @@ export function SettingsDrawer({
             <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               Diff &amp; Display
             </h3>
+
+            <div>
+              <div className="mb-1 text-[11px] font-medium text-slate-700">Theme</div>
+              <div
+                role="group"
+                aria-label="Theme"
+                className="grid grid-cols-3 overflow-hidden rounded border border-slate-300 bg-slate-100 p-0.5 text-[11px]"
+              >
+                {(
+                  [
+                    ["auto", "Auto"],
+                    ["light", "Light"],
+                    ["dark", "Dark"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={themePreference === value}
+                    onClick={() => setThemePreference(value as ThemePreference)}
+                    className={`rounded px-2 py-1 font-medium transition ${
+                      themePreference === value
+                        ? "bg-white text-slate-900 shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <label className="flex cursor-pointer items-center justify-between gap-2">
               <span>
@@ -291,6 +328,26 @@ export function SettingsDrawer({
                 )}
               </button>
             </div>
+
+            {onToggleIgnoreWhitespace && (
+              <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                <span>
+                  <span className="block font-medium text-slate-800">
+                    Hide whitespace changes (-w)
+                  </span>
+                  <span className="block text-[11px] text-slate-500">
+                    Ignore indentation and whitespace-only edits
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label="Hide whitespace changes"
+                  checked={ignoreWhitespace}
+                  onChange={onToggleIgnoreWhitespace}
+                  className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                />
+              </label>
+            )}
           </section>
 
           <section className="space-y-2.5 border-t border-slate-200 pt-4">

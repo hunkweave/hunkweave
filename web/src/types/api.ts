@@ -261,6 +261,7 @@ export interface SessionResponse extends SessionState {
   revision: number;
   analysis_state: AnalysisState;
   exclude_globs?: string[];
+  ignore_whitespace?: boolean;
 }
 
 export interface ModelInfo {

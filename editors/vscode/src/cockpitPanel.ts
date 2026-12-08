@@ -14,9 +14,16 @@ type WebviewInboundMessage =
   | { type: "open-native-diff"; repoRoot: string; relPath: string; status?: string }
   | { type: "review-progress"; reviewed: number; total: number; reviewId: string };
 
+function resolveColorThemeKind(kind: vscode.ColorThemeKind): "light" | "dark" {
+  return kind === vscode.ColorThemeKind.Dark || kind === vscode.ColorThemeKind.HighContrast
+    ? "dark"
+    : "light";
+}
+
 /** Owns the embedded Hunkweave Cockpit Webview tab and bridges API/SSE + editor calls. */
 export class CockpitPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | null = null;
+  private themeSub: vscode.Disposable | null = null;
   private readonly streamControllers = new Map<string, AbortController>();
 
   constructor(
@@ -57,6 +64,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     panel.iconPath = vscode.Uri.joinPath(this.extensionUri, "media", "activity-icon.svg");
 
     const rawHtml = fs.readFileSync(indexHtmlPath, "utf8");
+    const initialTheme = resolveColorThemeKind(vscode.window.activeColorTheme.kind);
     panel.webview.html = rewriteWebviewHtml(
       rawHtml,
       (relAssetPath) =>
@@ -64,8 +72,19 @@ export class CockpitPanelManager implements vscode.Disposable {
           .asWebviewUri(vscode.Uri.joinPath(webRootUri, ...relAssetPath.split("/")))
           .toString(),
       panel.webview.cspSource,
-      initialPath
+      initialPath,
+      initialTheme
     );
+
+    this.themeSub?.dispose();
+    this.themeSub = vscode.window.onDidChangeActiveColorTheme((colorTheme) => {
+      if (this.panel === panel) {
+        void panel.webview.postMessage({
+          type: "theme",
+          theme: resolveColorThemeKind(colorTheme.kind),
+        });
+      }
+    });
 
     panel.webview.onDidReceiveMessage((raw) => {
       void this.handleMessage(panel, raw as WebviewInboundMessage);
@@ -73,6 +92,8 @@ export class CockpitPanelManager implements vscode.Disposable {
 
     panel.onDidDispose(() => {
       this.abortAllStreams();
+      this.themeSub?.dispose();
+      this.themeSub = null;
       if (this.panel === panel) {
         this.panel = null;
       }
@@ -254,6 +275,8 @@ export class CockpitPanelManager implements vscode.Disposable {
 
   dispose(): void {
     this.abortAllStreams();
+    this.themeSub?.dispose();
+    this.themeSub = null;
     this.panel?.dispose();
     this.panel = null;
   }

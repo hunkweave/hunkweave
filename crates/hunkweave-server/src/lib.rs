@@ -52,7 +52,7 @@ use crate::routes::{
     export_agent_prompt, export_markdown, file_summary_stream, get_explain_widget,
     get_file_context, get_revision, get_session, list_reviews, refresh_review, rerun_analysis,
     resolve_all_notes, set_chapter_reviewed, set_hunk_status, static_spa_handler, stream_analysis,
-    summarize_file, update_note,
+    summarize_file, update_note, watch_review,
 };
 use crate::selection::ReviewSelection;
 
@@ -379,6 +379,7 @@ impl AppState {
             repos,
             spec_texts,
             commit_subjects: Vec::new(),
+            wt_fingerprint: None,
         };
         let mut review = Review::new(
             id.clone(),
@@ -700,6 +701,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/", axum::routing::delete(close_review))
         .route("/session", get(get_session))
         .route("/revision", get(get_revision))
+        .route("/watch", get(watch_review))
         .route("/refresh", post(refresh_review))
         .route("/analysis/stream", get(stream_analysis))
         .route("/analysis/rerun", post(rerun_analysis))

@@ -24,6 +24,8 @@ pub struct ReviewSelection {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude_globs: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_whitespace: bool,
 }
 
 /// Trims, drops empty patterns, and deduplicates `raw` preserving order.
@@ -146,6 +148,9 @@ impl ReviewSelection {
             for pattern in &excludes {
                 hash_part(&mut hasher, pattern);
             }
+        }
+        if self.ignore_whitespace {
+            hash_part(&mut hasher, "ignore_whitespace");
         }
         format!("rv-{}", &hasher.finalize().to_hex()[..16])
     }

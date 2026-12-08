@@ -5,16 +5,18 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures::stream::Stream;
 use hunkweave_ai::analyzer::{AnalysisMetrics, AnalysisProgress, StrategyKind};
 use hunkweave_ai::provider::{AiProvider, ProviderChoice};
+use hunkweave_core::git::compute_working_tree_fingerprint;
 use hunkweave_core::selection::normalize_exclude_globs;
 use hunkweave_core::store::LoadedNotes;
 use hunkweave_core::types::{AnalyzeOptions, CoreError, HunkLedger, ReviewPlan, SessionState};
 use hunkweave_core::verifier::VerificationReport;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::BroadcastStream;
 
@@ -39,11 +41,25 @@ pub struct SessionResponse {
     pub auto_provider: Option<String>,
     #[serde(default)]
     pub exclude_globs: Vec<String>,
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct RefreshRequest {
+    #[serde(default)]
+    pub ignore_whitespace: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct RevisionResponse {
     pub revision: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WatchResponse {
+    pub revision: u64,
+    pub changed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,6 +99,7 @@ pub async fn get_session(ReopenCtx(review): ReopenCtx) -> Result<Json<SessionRes
 
     let auto_provider =
         crate::start::auto_provider(&crate::start::detect_providers(&review.base_config).await);
+    let selection = review.selection();
     let response = SessionResponse {
         session: SessionState {
             session_id: review.id.clone(),
@@ -101,7 +118,8 @@ pub async fn get_session(ReopenCtx(review): ReopenCtx) -> Result<Json<SessionRes
         revision: review.revision.load(Ordering::SeqCst),
         analysis_state: review.analysis_state().await,
         auto_provider,
-        exclude_globs: review.selection().exclude_globs,
+        exclude_globs: selection.exclude_globs,
+        ignore_whitespace: selection.ignore_whitespace,
     };
     Ok(Json(response))
 }
@@ -163,13 +181,40 @@ pub async fn get_revision(ReviewCtx(review): ReviewCtx) -> Json<RevisionResponse
     })
 }
 
+/// `GET /api/r/{review_id}/watch` — lightweight check whether the local working tree changed since collection.
+pub async fn watch_review(ReviewCtx(review): ReviewCtx) -> Json<WatchResponse> {
+    let revision = review.revision.load(Ordering::SeqCst);
+    let baseline = review.collected_wt_fingerprint();
+    let repos = review.selection().repos;
+    let current = tokio::task::spawn_blocking(move || compute_working_tree_fingerprint(&repos))
+        .await
+        .ok()
+        .flatten();
+    let changed = match (baseline, current) {
+        (Some(prev), Some(curr)) => prev != curr,
+        _ => false,
+    };
+    Json(WatchResponse { revision, changed })
+}
+
 /// `POST /api/r/{review_id}/refresh` — re-collects the diff in place. Never calls a provider.
 pub async fn refresh_review(
     State(state): State<Arc<AppState>>,
     ReopenCtx(review): ReopenCtx,
+    body: Bytes,
 ) -> Result<Json<RevisionResponse>, ApiError> {
+    let req: RefreshRequest = if body.iter().all(|b| b.is_ascii_whitespace()) {
+        RefreshRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|err| CoreError::InvalidConfig(format!("invalid refresh request: {err}")))?
+    };
     let saved = review.selection();
-    let (fresh, data) = state.recollect(saved.clone()).await?;
+    let mut target = saved.clone();
+    if let Some(ignore_ws) = req.ignore_whitespace {
+        target.ignore_whitespace = ignore_ws;
+    }
+    let (fresh, data) = state.recollect(target).await?;
     // Data first: a reader that sees the new commits also sees the ledger built from them.
     let revision = review.replace_data(data).await;
     if fresh != saved {

@@ -1726,4 +1726,33 @@ describe("App per-review session", () => {
     await waitFor(() => expect(api.setHunkStatus).toHaveBeenCalledWith("ch-hash-3", true));
     expect(await screen.findByTestId("focus-complete-card")).toBeInTheDocument();
   });
+
+  it("supports ignore-whitespace refresh toggle and displays working-tree change banner", async () => {
+    const base = makeFixtureSession();
+    const watchReview = vi.fn().mockResolvedValue({ revision: base.revision, changed: true });
+    const api = { ...makeMockApi(base), watchReview };
+
+    render(<App api={api} />);
+    await screen.findByTestId("coverage-counter");
+
+    // Toggle Ignore Whitespace inside SettingsDrawer -> calls refreshReview({ ignore_whitespace: true })
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const drawer = screen.getByTestId("settings-drawer");
+    fireEvent.click(within(drawer).getByLabelText("Hide whitespace changes"));
+    await waitFor(() =>
+      expect(api.refreshReview).toHaveBeenCalledWith({ ignore_whitespace: true })
+    );
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
+
+    // Simulate window focus triggering watchReview -> changed banner appears and clears on Refresh diff click
+    fireEvent(window, new Event("focus"));
+    const banner = await screen.findByTestId("working-tree-changed-banner");
+    expect(banner).toHaveTextContent("Working tree changed on disk");
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Refresh diff" }));
+    await waitFor(() => expect(api.refreshReview).toHaveBeenCalledWith());
+    await waitFor(() =>
+      expect(screen.queryByTestId("working-tree-changed-banner")).toBeNull()
+    );
+  });
 });

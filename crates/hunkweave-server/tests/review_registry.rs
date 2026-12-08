@@ -50,6 +50,7 @@ fn empty_data() -> ReviewData {
         repos: Vec::new(),
         spec_texts: Vec::new(),
         commit_subjects: Vec::new(),
+        wt_fingerprint: None,
     }
 }
 

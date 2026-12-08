@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
 import { buildCleanReadingModel, type DiffLineRow, type WordSegment } from "../../lib/diff";
 import { highlightLinesSync, type HighlightedToken } from "../../lib/shiki";
+import { useTheme } from "../../lib/theme";
 import { renderCodeContent, renderPlainTokens } from "./diffCodeRender";
 
 export interface CleanDiffViewProps {
@@ -37,6 +38,7 @@ export function CleanDiffView({
   highlightedBelow,
   intralinePairs,
 }: CleanDiffViewProps) {
+  const { resolved: theme } = useTheme();
   const items = useMemo(() => buildCleanReadingModel(rows), [rows]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
@@ -52,7 +54,8 @@ export function CleanDiffView({
     const highlighted = highlightLinesSync(
       highlighter,
       oldLines.map((l) => l.text),
-      lang
+      lang,
+      theme
     );
     return (
       <div className="border-y border-rose-200/80 bg-rose-50/70">

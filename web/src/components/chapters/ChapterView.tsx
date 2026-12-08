@@ -12,7 +12,6 @@ import type {
 } from "../../types/api";
 import {
   FALLBACK_CHAPTER_ID,
-  buildEditorUri,
   buildFileMinimapModel,
   fileKey,
   findNextUnreviewedFocusFile,
@@ -21,12 +20,10 @@ import {
   hunkRefLabel,
   isFocusFileReviewed,
   isMetaHunk,
-  splitPath,
   type ChapterFileGroup,
   type FocusFileItem,
   type MinimapStyle,
 } from "../../lib/diff";
-import { isIdeHost, openInIdeDiff, openInIdeEditor } from "../../lib/ideBridge";
 import { renderInline } from "../../lib/markdown";
 import { ChangeNavigatorBar } from "../diff/ChangeNavigatorBar";
 import { FileMinimap } from "../diff/FileMinimap";
@@ -34,18 +31,9 @@ import { FileRibbonDiffView } from "../diff/FileRibbonDiffView";
 import { HunkViewer, type DiffViewMode } from "../diff/HunkViewer";
 import { MarkdownFilePreview, isMarkdownPath } from "../diff/MarkdownFilePreview";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
+import { ChapterFileHeader } from "./ChapterFileHeader";
 import { FocusCompleteCard, FocusHeaderBar, FocusNavFooter } from "./FocusReviewBar";
-import {
-  IconCheck,
-  IconCollapseAll,
-  IconComment,
-  IconCopy,
-  IconExpandAll,
-  IconExternalLink,
-  IconFileSummary,
-  IconSparkles,
-  IconSplit,
-} from "../ui/Icons";
+import { IconCollapseAll, IconExpandAll } from "../ui/Icons";
 import type { FileSummaryState } from "./FileSummaryDrawer";
 
 export interface ChapterViewProps {
@@ -112,13 +100,6 @@ const RISK_BADGE: Record<RiskLevel, string> = {
   high: "border-rose-200 bg-rose-50 text-rose-800",
   medium: "border-amber-200 bg-amber-50 text-amber-800",
   low: "border-emerald-200 bg-emerald-50 text-emerald-800",
-};
-
-const STATUS_BADGE: Record<string, string> = {
-  added: "text-emerald-700",
-  untracked: "text-emerald-700",
-  deleted: "text-rose-700",
-  renamed: "text-violet-700",
 };
 
 const SPEC_STATUS: Record<string, string> = {
@@ -469,8 +450,7 @@ export function ChapterView(props: ChapterViewProps) {
   const fileListContent = (
     <div className="space-y-4 p-4 pb-16">
       {filesToRender.map(({ key, file, hunks }, fileIdx) => {
-          const repo = reposById.get(file.repo_id) ?? null;
-          const { dir, name } = splitPath(file.rel_path);
+          const repo = reposById.get(file.repo_id) ?? undefined;
           const fileReviewed = hunks.filter((h) => reviewedHashes.has(h.content_hash)).length;
           const fileDone = fileReviewed === hunks.length;
           const isCollapsed = focusMode ? false : collapsed.has(key);
@@ -528,6 +508,7 @@ export function ChapterView(props: ChapterViewProps) {
             props.onToggleNoteComposer(!alreadyEditingHere);
           };
 
+          const showMarkdownPreview = markdownModeOverrides[key] ?? markdownPreview;
           return (
             <section
               key={key}
@@ -535,226 +516,71 @@ export function ChapterView(props: ChapterViewProps) {
               aria-label={file.rel_path}
               className="scroll-mt-4 rounded-lg shadow-xs"
             >
-              <header
-                className={`sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border border-slate-200 px-2.5 py-1.5 backdrop-blur-xs ${
-                  fileDone ? "bg-emerald-50/95" : "bg-slate-100/95"
-                } ${isCollapsed ? "rounded-lg" : "rounded-t-lg"}`}
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <button
-                    type="button"
-                    aria-expanded={!isCollapsed}
-                    aria-label={isCollapsed ? `Expand ${name}` : `Collapse ${name}`}
-                    onClick={() => toggleCollapsed(key)}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-xs text-slate-600 hover:bg-slate-200 hover:text-slate-900"
-                  >
-                    {isCollapsed ? "▸" : "▾"}
-                  </button>
-                  {multiRepo && (
-                    <span className="shrink-0 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-800">
-                      {file.repo_id}
-                    </span>
-                  )}
-                  <span className="min-w-0 truncate font-mono text-xs" title={file.rel_path}>
-                    <span className="text-slate-500">{dir}</span>
-                    <span className="font-semibold text-slate-900">{name}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void copyFilePath(key, file.rel_path)}
-                    title={copiedKey === key ? "Copied relative path" : "Copy relative file path"}
-                    aria-label={`Copy path ${name}`}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-200 hover:text-slate-800"
-                  >
-                    {copiedKey === key ? <IconCheck className="h-3.5 w-3.5 text-emerald-600" /> : <IconCopy className="h-3.5 w-3.5" />}
-                  </button>
-                  {file.status !== "modified" && (
-                    <span className={`shrink-0 text-[11px] font-medium ${STATUS_BADGE[file.status] ?? "text-slate-600"}`}>
-                      {file.status === "renamed" && file.old_path ? `renamed from ${file.old_path}` : file.status}
-                    </span>
-                  )}
-                  {file.role !== "source" && (
-                    <span className="shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] uppercase text-slate-600">
-                      {file.role.replace(/_/g, " ")}
-                    </span>
-                  )}
-                  {file.is_sensitive && (
-                    <span className="shrink-0 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
-                      Sensitive · Local Only
-                    </span>
-                  )}
-                  {openFileNotes > 0 && (
-                    <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                      {openFileNotes} open note{openFileNotes === 1 ? "" : "s"}
-                    </span>
-                  )}
-                  <span className="shrink-0 font-mono text-[11px]">
-                    <span className="text-emerald-700">+{file.added_lines}</span>{" "}
-                    <span className="text-rose-700">−{file.removed_lines}</span>
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5 text-xs">
-                  {isMarkdownPath(file.rel_path) && !file.is_binary && (() => {
-                    const showMarkdownPreview = markdownModeOverrides[key] ?? markdownPreview;
-                    return (
-                      <button
-                        type="button"
-                        aria-pressed={showMarkdownPreview}
-                        aria-label={
-                          showMarkdownPreview ? "Show Markdown source diff" : "Preview rendered Markdown"
-                        }
-                        title={
-                          showMarkdownPreview ? "Switch to source diff" : "Preview rendered Markdown"
-                        }
-                        onClick={() =>
-                          setMarkdownModeOverrides((prev) => ({
-                            ...prev,
-                            [key]: !showMarkdownPreview,
-                          }))
-                        }
-                        className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${
-                          showMarkdownPreview
-                            ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
-                            : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-                        }`}
-                      >
-                        Preview
-                      </button>
-                    );
-                  })()}
-                  {onSummarizeFile && !file.is_sensitive && (
-                    <button
-                      type="button"
-                      onClick={() => onSummarizeFile(file.repo_id, file.rel_path)}
-                      aria-label={`Summarize ${name}`}
-                      title="Quick AI summary of this file"
-                      className={`inline-flex h-6 w-6 items-center justify-center rounded transition ${
-                        summaryState?.summary
-                          ? "bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                          : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                      }`}
-                    >
-                      <IconFileSummary className={`h-3.5 w-3.5 ${summaryState?.loading ? "animate-pulse text-indigo-700" : ""}`} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={triggerFileExplain}
-                    disabled={file.is_sensitive}
-                    aria-label="Explain"
-                    title={
-                      file.is_sensitive
-                        ? "Sensitive files stay local and cannot be sent to AI providers"
-                        : "Explain changes in this file (or select specific lines first, e)"
+              <ChapterFileHeader
+                fileKey={key}
+                file={file}
+                hunks={hunks}
+                repo={repo}
+                multiRepo={multiRepo}
+                isCollapsed={isCollapsed}
+                fileDone={fileDone}
+                fileReviewed={fileReviewed}
+                copied={copiedKey === key}
+                openFileNotes={openFileNotes}
+                showMarkdownPreview={showMarkdownPreview}
+                summaryState={summaryState}
+                editorUriTemplate={editorUriTemplate}
+                onToggleCollapse={() => toggleCollapsed(key)}
+                onCopyPath={() => void copyFilePath(key, file.rel_path)}
+                onToggleMarkdownPreview={() =>
+                  setMarkdownModeOverrides((prev) => ({
+                    ...prev,
+                    [key]: !showMarkdownPreview,
+                  }))
+                }
+                onSummarizeFile={
+                  onSummarizeFile ? () => onSummarizeFile(file.repo_id, file.rel_path) : undefined
+                }
+                onExplainFile={triggerFileExplain}
+                onAddNote={triggerFileAddNote}
+                onToggleFileReviewed={() => {
+                  if (focusMode && currentFocusItem && onApproveFocusFile) {
+                    onApproveFocusFile(currentFocusItem);
+                    return;
+                  }
+                  const nextReviewed = !fileDone;
+                  setCollapsed((prev) => {
+                    const next = new Set(prev);
+                    if (nextReviewed) next.add(key);
+                    else next.delete(key);
+                    return next;
+                  });
+                  onToggleFileReviewed(hunks, nextReviewed);
+                  if (nextReviewed) {
+                    const nextFile = sortedFiles.slice(fileIdx + 1).find((candidate) => {
+                      if (!hideReviewed) return true;
+                      return candidate.hunks.some((h) => !reviewedHashes.has(h.content_hash));
+                    });
+                    if (nextFile) {
+                      const targetHunk =
+                        nextFile.hunks.find((h) => !reviewedHashes.has(h.content_hash)) ??
+                        nextFile.hunks[0];
+                      if (targetHunk) {
+                        onSelectHunk(targetHunk.id, false);
+                      }
+                      setPendingScrollFile((prev) => ({
+                        key: nextFile.key,
+                        nonce: (prev?.nonce ?? 0) + 1,
+                      }));
+                    } else {
+                      setPendingScrollFile((prev) => ({
+                        key,
+                        nonce: (prev?.nonce ?? 0) + 1,
+                      }));
                     }
-                    className="inline-flex h-6 w-6 items-center justify-center rounded text-sky-700 hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <IconSparkles className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={triggerFileAddNote}
-                    aria-label="Add note"
-                    title="Add a review note (n)"
-                    className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                  >
-                    <IconComment className="h-3.5 w-3.5" />
-                  </button>
-                  {repo?.is_readonly_cache === true ? (
-                    <span
-                      className="px-1.5 py-0.5 text-[11px] text-slate-400"
-                      title="Standalone PR caches have no local checkout to open"
-                    >
-                      No local checkout
-                    </span>
-                  ) : (
-                    <>
-                      {isIdeHost() && repo?.root && (
-                        <button
-                          type="button"
-                          onClick={() => openInIdeDiff(repo.root, file.rel_path, file.status)}
-                          aria-label="Open Native Diff"
-                          title={`Open native IDE diff for ${file.rel_path}`}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                        >
-                          <IconSplit className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                      {isIdeHost() && repo?.root ? (
-                        <button
-                          type="button"
-                          onClick={() => openInIdeEditor(repo.root, file.rel_path, hunks[0]?.new_start ?? 1)}
-                          aria-label="Open in Editor"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                          title={`Open ${file.rel_path} in your editor`}
-                        >
-                          <IconExternalLink className="h-3.5 w-3.5" />
-                        </button>
-                      ) : (
-                        <a
-                          href={buildEditorUri(editorUriTemplate, repo?.root, file.rel_path, hunks[0]?.new_start ?? 1)}
-                          aria-label="Open in Editor"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
-                          title={`Open ${file.rel_path} in your editor`}
-                        >
-                          <IconExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={fileDone}
-                    onClick={() => {
-                      if (focusMode && currentFocusItem && onApproveFocusFile) {
-                        onApproveFocusFile(currentFocusItem);
-                        return;
-                      }
-                      const nextReviewed = !fileDone;
-                      setCollapsed((prev) => {
-                        const next = new Set(prev);
-                        if (nextReviewed) next.add(key);
-                        else next.delete(key);
-                        return next;
-                      });
-                      onToggleFileReviewed(hunks, nextReviewed);
-                      if (nextReviewed) {
-                        const nextFile = sortedFiles.slice(fileIdx + 1).find((candidate) => {
-                          if (!hideReviewed) return true;
-                          return candidate.hunks.some((h) => !reviewedHashes.has(h.content_hash));
-                        });
-                        if (nextFile) {
-                          const targetHunk =
-                            nextFile.hunks.find((h) => !reviewedHashes.has(h.content_hash)) ??
-                            nextFile.hunks[0];
-                          if (targetHunk) {
-                            onSelectHunk(targetHunk.id, false);
-                          }
-                          setPendingScrollFile((prev) => ({
-                            key: nextFile.key,
-                            nonce: (prev?.nonce ?? 0) + 1,
-                          }));
-                        } else {
-                          setPendingScrollFile((prev) => ({
-                            key,
-                            nonce: (prev?.nonce ?? 0) + 1,
-                          }));
-                        }
-                      }
-                    }}
-                    className={`rounded border px-2 py-0.5 font-mono transition ${
-                      fileDone
-                        ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
-                    title={fileDone ? "Unmark file reviewed (r)" : "Mark file reviewed (r)"}
-                  >
-                    {fileDone ? "✓ " : ""}
-                    {fileReviewed}/{hunks.length}
-                  </button>
-                </div>
-              </header>
+                  }
+                }}
+              />
 
               {!isCollapsed ? (
                 <div className="overflow-hidden rounded-b-lg border border-t-0 border-slate-200 bg-white">

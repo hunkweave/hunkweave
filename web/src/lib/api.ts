@@ -31,8 +31,9 @@ import {
 
 export interface HunkweaveApi {
   getSession(): Promise<SessionResponse>;
-  refreshReview(): Promise<{ revision: number }>;
+  refreshReview(opts?: { ignore_whitespace?: boolean }): Promise<{ revision: number }>;
   getRevision(): Promise<{ revision: number }>;
+  watchReview?: () => Promise<{ revision: number; changed: boolean }>;
   streamAnalysis(
     onProgress: (progress: AnalysisProgress) => void,
     onError?: (message: string) => void
@@ -283,12 +284,21 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
       return requestJson<SessionResponse>(u("/session"));
     },
 
-    refreshReview() {
-      return requestJson<{ revision: number }>(u("/refresh"), { method: "POST" });
+    refreshReview(opts) {
+      return requestJson<{ revision: number }>(
+        u("/refresh"),
+        opts
+          ? { method: "POST", body: JSON.stringify(opts) }
+          : { method: "POST" }
+      );
     },
 
     getRevision() {
       return requestJson<{ revision: number }>(u("/revision"));
+    },
+
+    watchReview() {
+      return requestJson<{ revision: number; changed: boolean }>(u("/watch"));
     },
 
     streamAnalysis(onProgress, onError) {

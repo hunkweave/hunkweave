@@ -25,6 +25,7 @@ import {
   highlightLinesSync,
   type HighlightedToken,
 } from "../../lib/shiki";
+import { useTheme } from "../../lib/theme";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
 import { CleanDiffView } from "./CleanDiffView";
 import { lineOfNode, renderCodeContent, useNearViewport } from "./diffCodeRender";
@@ -103,6 +104,7 @@ export const HunkViewer = memo(function HunkViewer({
   const rootRef = useRef<HTMLElement | null>(null);
   const diffContainerRef = useRef<HTMLDivElement | null>(null);
   const mounted = useNearViewport(rootRef, active);
+  const { resolved: theme } = useTheme();
 
   const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
   const [shikiLangTick, setShikiLangTick] = useState(0);
@@ -176,22 +178,23 @@ export const HunkViewer = memo(function HunkViewer({
         ? highlightLinesSync(
             highlighter,
             rows.map((r) => r.text),
-            lang
+            lang,
+            theme
           )
         : null,
-    [mounted, highlighter, shikiLangTick, rows, lang]
+    [mounted, highlighter, shikiLangTick, rows, lang, theme]
   );
   const highlightedAbove = useMemo(
-    () => (mounted ? highlightLinesSync(highlighter, above, lang) : null),
-    [mounted, highlighter, shikiLangTick, above, lang]
+    () => (mounted ? highlightLinesSync(highlighter, above, lang, theme) : null),
+    [mounted, highlighter, shikiLangTick, above, lang, theme]
   );
   const highlightedAboveTop = useMemo(
-    () => (mounted ? highlightLinesSync(highlighter, aboveTop, lang) : null),
-    [mounted, highlighter, shikiLangTick, aboveTop, lang]
+    () => (mounted ? highlightLinesSync(highlighter, aboveTop, lang, theme) : null),
+    [mounted, highlighter, shikiLangTick, aboveTop, lang, theme]
   );
   const highlightedBelow = useMemo(
-    () => (mounted ? highlightLinesSync(highlighter, below, lang) : null),
-    [mounted, highlighter, shikiLangTick, below, lang]
+    () => (mounted ? highlightLinesSync(highlighter, below, lang, theme) : null),
+    [mounted, highlighter, shikiLangTick, below, lang, theme]
   );
 
   const isFolded = hunk.is_bulk_placeholder || file.noise === "bulk_data" || file.bulk_summary !== null;

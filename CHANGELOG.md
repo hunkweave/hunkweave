@@ -5,6 +5,26 @@ All notable changes to `hunkweave` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.5] - 2026-12-08
+
+### Added
+
+- **Dark Mode + Live IDE Theme Sync**: Added `Auto / Light / Dark` theme switching in Settings (both Start page and Cockpit), dark surface/diff palettes across every view, Shiki `github-dark` syntax highlighting, dark ReactFlow System Map, dark-aware Mermaid diagrams, and automatic live theme sync from VS Code (`activeColorTheme`) and JetBrains IDEs (`JBColor` / `LafManagerListener`).
+- **Ignore Whitespace (`-w`) Toggle**: Filter indentation and whitespace-only edits on demand from the Settings drawer (`POST /api/r/{id}/refresh` and `git diff -w`).
+- **Real-Time Working-Tree Watcher**: Polls local working-tree `HEAD`, status, tracked diff, and untracked files via `GET /api/r/{id}/watch` and shows a non-disruptive `Refresh diff` banner when disk changes occur.
+- **Mermaid Rendering in Markdown File Previews**: Renders `mermaid` fenced code blocks inside zero-capability sandboxed iframes (`<iframe sandbox="">`) with a zoomable lightbox and source fallback.
+- **Start Page Header, Configuration Drawer & Compact Layout**: Added a persistent top header with **Settings** (including Theme and display defaults) on the Start page, moved **Recent reviews** into a compact sticky right sidebar, and unified analysis mode selection into a single **Strategy** dropdown.
+- **Local Plugin Build Scripts**: Added `scripts/build-jetbrains.sh` (local Gradle or Docker `gradle:8.12-jdk21`) and `scripts/build-vscode.sh` (`vsce package`) for local plugin verification before CI.
+
+### Improved
+
+- **Cockpit Ergonomics & Minimal Toolbars**: Moved the **System Map** toggle to the header so it takes zero space when collapsed, arranged Settings AI provider/model selectors into two clean rows, and streamlined the Focus Review bar and floating Change Navigator into compact icon buttons with tooltips.
+- **GitHub-Style Context Expansion & Ordered Exclude/Include Filters**: Deduplicated hidden-line expanders to show only `Show all N` for small gaps and capped `above` / `below` increments for large gaps, removed duplicate gutter numbers/labels, and added ordered negation rules (`!<path>`) with single-file `Only` / `Exclude all` / `Include all` controls.
+
+### Refactored
+
+- **Frontend Maintainability**: Extracted `useAnalysisStream`, `useExplainAndChat`, `useFileSummaries`, and `ChapterFileHeader` from `App.tsx` and `ChapterView.tsx`.
+
 ## [0.1.0-alpha.4] - 2026-12-07
 
 ### Fixed

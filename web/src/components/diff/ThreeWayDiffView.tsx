@@ -7,6 +7,7 @@ import {
   type WordSegment,
 } from "../../lib/diff";
 import { highlightLinesSync, type HighlightedToken } from "../../lib/shiki";
+import { useTheme } from "../../lib/theme";
 import type { FileContextResponse, FileEntry, HunkEntry } from "../../types/api";
 import { renderCodeContent, renderPlainTokens } from "./diffCodeRender";
 
@@ -42,6 +43,7 @@ export function ThreeWayDiffView({
   intralinePairs,
   onLoadFileContext,
 }: ThreeWayDiffViewProps) {
+  const { resolved: theme } = useTheme();
   const model = useMemo(() => buildRibbonDiffModel(rows), [rows]);
   const [headCommitLines, setHeadCommitLines] = useState<string[] | null>(null);
   const [headStatus, setHeadStatus] = useState<"loading" | "loaded" | "error">("loading");
@@ -95,9 +97,9 @@ export function ThreeWayDiffView({
   );
 
   const highlightedHead = useMemo(
-    () => highlightLinesSync(highlighter, headDisplayLines, lang),
+    () => highlightLinesSync(highlighter, headDisplayLines, lang, theme),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [highlighter, headDisplayLines, lang, shikiLangTick]
+    [highlighter, headDisplayLines, lang, shikiLangTick, theme]
   );
 
   return (
