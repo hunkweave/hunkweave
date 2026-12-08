@@ -39,6 +39,49 @@ export function parseHandshakeLine(rawLine: string): HeadlessHandshake | null {
   };
 }
 
+/** Maps VS Code pre-release extension versioning (`0.0.N`) to CLI version (`0.1.0-alpha.N`). */
+export function expectedCliVersionForExtension(extVersion: string): string {
+  const clean = extVersion.trim().replace(/^v/, "");
+  const pre = /^0\.0\.(\d+)$/.exec(clean);
+  if (pre) {
+    return `0.1.0-alpha.${pre[1]}`;
+  }
+  return clean;
+}
+
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  preNumber: number | null;
+}
+
+function parseSemver(raw: string): ParsedSemver | null {
+  const clean = raw.trim().replace(/^v/, "");
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z-]*\.?(\d+))?$/.exec(clean);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    preNumber: m[4] !== undefined ? Number(m[4]) : null,
+  };
+}
+
+/** Returns true when `serverVersion` is strictly older than `expectedVersion`. */
+export function isServerOlderThan(serverVersion: string, expectedVersion: string): boolean {
+  const actual = parseSemver(serverVersion);
+  const expected = parseSemver(expectedVersion);
+  if (!actual || !expected) return false;
+  if (actual.major !== expected.major) return actual.major < expected.major;
+  if (actual.minor !== expected.minor) return actual.minor < expected.minor;
+  if (actual.patch !== expected.patch) return actual.patch < expected.patch;
+  if (actual.preNumber === null && expected.preNumber === null) return false;
+  if (actual.preNumber !== null && expected.preNumber === null) return true;
+  if (actual.preNumber === null && expected.preNumber !== null) return false;
+  return (actual.preNumber ?? 0) < (expected.preNumber ?? 0);
+}
+
 /** Escapes a value safely for embedding inside an inline `<script>` JSON literal. */
 function safeJsonScriptLiteral(value: string): string {
   return JSON.stringify(value).replace(/</g, "\\u003c");

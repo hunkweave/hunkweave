@@ -2,7 +2,12 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import readline from "node:readline";
 import * as vscode from "vscode";
 import { resolveHunkweaveBinary, type BinarySource } from "./binary.js";
-import { parseHandshakeLine, type HeadlessHandshake } from "./handshake.js";
+import {
+  expectedCliVersionForExtension,
+  isServerOlderThan,
+  parseHandshakeLine,
+  type HeadlessHandshake,
+} from "./handshake.js";
 
 export type ServerState =
   | { status: "stopped"; error?: string }
@@ -24,12 +29,14 @@ export class HunkweaveServerManager implements vscode.Disposable {
   private startPromise: Promise<HeadlessHandshake> | null = null;
   private state: ServerState = { status: "stopped" };
   private disposed = false;
+  private warnedVersionDrift = false;
   private readonly onDidChangeStatusEmitter = new vscode.EventEmitter<ServerState>();
   readonly onDidChangeStatus = this.onDidChangeStatusEmitter.event;
 
   constructor(
     private readonly extensionPath: string,
-    private readonly output: vscode.OutputChannel
+    private readonly output: vscode.OutputChannel,
+    private readonly extensionVersion?: string
   ) {}
 
   getState(): ServerState {
@@ -127,6 +134,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
           handshake,
           source: resolved.source,
         });
+        this.maybeWarnVersionDrift(handshake, resolved.source);
         resolve(handshake);
       });
 
@@ -162,6 +170,32 @@ export class HunkweaveServerManager implements vscode.Disposable {
         }
       });
     });
+  }
+
+  private maybeWarnVersionDrift(handshake: HeadlessHandshake, source: BinarySource): void {
+    if (this.warnedVersionDrift) return;
+    const expected = this.extensionVersion
+      ? expectedCliVersionForExtension(this.extensionVersion)
+      : null;
+    const apiMismatch = handshake.api_version !== 1;
+    const olderServer =
+      source !== "bundled" &&
+      expected !== null &&
+      isServerOlderThan(handshake.server_version, expected);
+    if (!apiMismatch && !olderServer) return;
+
+    this.warnedVersionDrift = true;
+    const message = apiMismatch
+      ? `Hunkweave CLI (${handshake.server_version}) reported API v${handshake.api_version}, expected v1. Upgrade your binary.`
+      : `Hunkweave CLI ${handshake.server_version} (${source}) is older than expected ${expected}. Run \`hunkweave upgrade\` to avoid missing features.`;
+    this.output.appendLine(`[warn] ${message}`);
+    void vscode.window
+      .showWarningMessage(message, "Copy upgrade command")
+      .then((choice) => {
+        if (choice === "Copy upgrade command") {
+          void vscode.env.clipboard.writeText("hunkweave upgrade");
+        }
+      });
   }
 
   /** Executes a JSON or HTTP API call against the sidecar with Bearer authentication. */

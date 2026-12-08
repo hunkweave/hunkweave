@@ -5,6 +5,18 @@ All notable changes to `hunkweave` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.6] - 2026-12-08
+
+### Added
+
+- **Version-Aware JetBrains Binary Caching & IDE Drift Warnings**: Both the JetBrains plugin and VS Code extension now detect CLI version or API mismatch against `server_version` and warn cleanly; JetBrains isolates cached CLI downloads per plugin version (`ide-bin/<version>/<target>/`) so plugin upgrades automatically fetch matching CLI binaries.
+- **Windows PowerShell Installer (`scripts/install.ps1`) & CI Coverage**: Added `scripts/install.ps1` with SHA-256 verification and added Windows unit-test CI checks plus path-filtered monorepo CI.
+- **API Schema Parity**: Added `RefreshRequest` and `WatchResponse` to `schemas/hunkweave-api.schema.json`.
+
+### Changed
+
+- **Unified 2-Workflow CI/CD Pipeline**: Consolidated GitHub Actions down to `ci.yml` and `release.yml` with single-pass `web/dist` artifacts, decoupled JetBrains/macOS builds, OIDC-compatible selective republish/retry inputs, and updated `README.md` (deferring Homebrew/AUR packaging for later).
+
 ## [0.1.0-alpha.5] - 2026-12-08
 
 ### Added

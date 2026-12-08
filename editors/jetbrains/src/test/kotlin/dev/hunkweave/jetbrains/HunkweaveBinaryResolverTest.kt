@@ -36,6 +36,57 @@ class HunkweaveBinaryResolverTest {
 
         val onlyAlpha = listOf(GitHubReleaseInfo("v0.1.0-alpha.2", draft = false, prerelease = true))
         assertEquals("v0.1.0-alpha.2", HunkweaveBinaryResolver.selectReleaseTag(onlyAlpha))
+
+        assertEquals(
+            "v0.2.0-alpha.1",
+            HunkweaveBinaryResolver.selectReleaseTag(releases, expectedVersion = "0.2.0-alpha.1")
+        )
+    }
+
+    @Test
+    fun `compares server semver cleanly across alpha and stable`() {
+        assertTrue(HunkweaveBinaryResolver.isServerOlderThan("0.1.0-alpha.4", "0.1.0-alpha.6"))
+        assertTrue(HunkweaveBinaryResolver.isServerOlderThan("0.1.0-alpha.6", "0.1.0"))
+        assertTrue(!HunkweaveBinaryResolver.isServerOlderThan("0.1.0", "0.1.0"))
+        assertTrue(!HunkweaveBinaryResolver.isServerOlderThan("0.1.1", "0.1.0"))
+        assertTrue(!HunkweaveBinaryResolver.isServerOlderThan("0.1.0", "0.1.0-alpha.6"))
+    }
+
+    @Test
+    fun `isolates cached binaries by expected plugin version`() {
+        val tmpDir = Files.createTempDirectory("hw-jb-ver-")
+        try {
+            val legacyBin = tmpDir.resolve("x86_64-unknown-linux-musl").resolve("hunkweave")
+            Files.createDirectories(legacyBin.parent)
+            Files.writeString(legacyBin, "old")
+
+            assertNull(
+                HunkweaveBinaryResolver.resolveBinary(
+                    configuredPath = "",
+                    cacheDir = tmpDir,
+                    pathEnv = "",
+                    osName = "Linux",
+                    osArch = "amd64",
+                    expectedVersion = "0.1.0-alpha.6"
+                )
+            )
+
+            val versionedBin = tmpDir.resolve("0.1.0-alpha.6").resolve("x86_64-unknown-linux-musl").resolve("hunkweave")
+            Files.createDirectories(versionedBin.parent)
+            Files.writeString(versionedBin, "new")
+
+            val hit = HunkweaveBinaryResolver.resolveBinary(
+                configuredPath = "",
+                cacheDir = tmpDir,
+                pathEnv = "",
+                osName = "Linux",
+                osArch = "amd64",
+                expectedVersion = "0.1.0-alpha.6"
+            )
+            assertEquals(ResolvedBinary(versionedBin.toString(), BinarySource.CACHED), hit)
+        } finally {
+            tmpDir.toFile().deleteRecursively()
+        }
     }
 
     @Test

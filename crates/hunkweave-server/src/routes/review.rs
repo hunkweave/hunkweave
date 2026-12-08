@@ -46,6 +46,7 @@ pub struct SessionResponse {
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct RefreshRequest {
     #[serde(default)]
     pub ignore_whitespace: Option<bool>,
@@ -57,6 +58,7 @@ pub struct RevisionResponse {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct WatchResponse {
     pub revision: u64,
     pub changed: bool,

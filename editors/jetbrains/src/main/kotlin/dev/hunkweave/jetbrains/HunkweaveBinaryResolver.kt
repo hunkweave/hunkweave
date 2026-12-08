@@ -87,12 +87,54 @@ object HunkweaveBinaryResolver {
         return token.lowercase()
     }
 
+    fun cachedBinaryPath(
+        cacheDir: Path = defaultCacheDir(),
+        target: String,
+        exeName: String,
+        expectedVersion: String? = null
+    ): Path {
+        val versionSegment = expectedVersion?.trim()?.takeIf { it.isNotEmpty() }
+        val baseDir = if (versionSegment != null) cacheDir.resolve(versionSegment) else cacheDir
+        return baseDir.resolve(target).resolve(exeName)
+    }
+
+    fun isServerOlderThan(serverVersion: String, minVersion: String): Boolean {
+        val actual = parseSemver(serverVersion) ?: return false
+        val expected = parseSemver(minVersion) ?: return false
+        if (actual.major != expected.major) return actual.major < expected.major
+        if (actual.minor != expected.minor) return actual.minor < expected.minor
+        if (actual.patch != expected.patch) return actual.patch < expected.patch
+        // Equal core version: a prerelease is older than a stable release.
+        if (actual.preNumber == null && expected.preNumber == null) return false
+        if (actual.preNumber != null && expected.preNumber == null) return true
+        if (actual.preNumber == null && expected.preNumber != null) return false
+        return actual.preNumber!! < expected.preNumber!!
+    }
+
+    private data class ParsedSemver(
+        val major: Int,
+        val minor: Int,
+        val patch: Int,
+        val preNumber: Int?
+    )
+
+    private fun parseSemver(raw: String): ParsedSemver? {
+        val clean = raw.trim().removePrefix("v")
+        val match = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z-]*\.?(\d+))?$""").find(clean) ?: return null
+        val major = match.groupValues[1].toIntOrNull() ?: return null
+        val minor = match.groupValues[2].toIntOrNull() ?: return null
+        val patch = match.groupValues[3].toIntOrNull() ?: return null
+        val pre = match.groupValues[4].takeIf { it.isNotEmpty() }?.toIntOrNull()
+        return ParsedSemver(major, minor, patch, pre)
+    }
+
     fun resolveBinary(
         configuredPath: String,
         cacheDir: Path = defaultCacheDir(),
         pathEnv: String? = System.getenv("PATH"),
         osName: String = System.getProperty("os.name"),
-        osArch: String = System.getProperty("os.arch")
+        osArch: String = System.getProperty("os.arch"),
+        expectedVersion: String? = null
     ): ResolvedBinary? {
         val custom = configuredPath.trim()
         if (custom.isNotEmpty()) {
@@ -108,7 +150,7 @@ object HunkweaveBinaryResolver {
 
         val target = resolveTargetTriple(osName, osArch)
         if (target != null) {
-            val cached = cacheDir.resolve(target).resolve(exeName)
+            val cached = cachedBinaryPath(cacheDir, target, exeName, expectedVersion)
             if (Files.isRegularFile(cached)) {
                 return ResolvedBinary(cached.toString(), BinarySource.CACHED)
             }
@@ -128,13 +170,26 @@ object HunkweaveBinaryResolver {
         return null
     }
 
-    fun selectReleaseTag(releases: List<GitHubReleaseInfo>): String? {
+    fun selectReleaseTag(
+        releases: List<GitHubReleaseInfo>,
+        expectedVersion: String? = null
+    ): String? {
+        val cleanExpected = expectedVersion?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
+        if (cleanExpected != null) {
+            val exact = releases.firstOrNull {
+                !it.draft && it.tag_name.trim().removePrefix("v") == cleanExpected
+            }
+            if (exact != null) return exact.tag_name.trim()
+        }
         val stable = releases.firstOrNull { !it.draft && !it.prerelease && it.tag_name.isNotBlank() }
         if (stable != null) return stable.tag_name.trim()
         return releases.firstOrNull { !it.draft && it.tag_name.isNotBlank() }?.tag_name?.trim()
     }
 
-    fun downloadLatestBinary(cacheDir: Path = defaultCacheDir()): ResolvedBinary {
+    fun downloadLatestBinary(
+        cacheDir: Path = defaultCacheDir(),
+        expectedVersion: String? = null
+    ): ResolvedBinary {
         val osName = System.getProperty("os.name")
         val target = resolveTargetTriple(osName, System.getProperty("os.arch"))
             ?: error("Unsupported OS/architecture for auto-download; install hunkweave manually on PATH.")
@@ -159,7 +214,7 @@ object HunkweaveBinaryResolver {
         }
         val listType = object : TypeToken<List<GitHubReleaseInfo>>() {}.type
         val releases: List<GitHubReleaseInfo> = gson.fromJson(releasesResp.body(), listType)
-        val tag = selectReleaseTag(releases)
+        val tag = selectReleaseTag(releases, expectedVersion)
             ?: error("No published GitHub Release found for $REPO")
 
         val isZip = target.contains("windows")
@@ -178,10 +233,9 @@ object HunkweaveBinaryResolver {
                 "SHA-256 verification failed for $asset: expected $expectedSha, got $actualSha"
             }
 
-            val destDir = cacheDir.resolve(target)
-            Files.createDirectories(destDir)
-            val destExe = destDir.resolve(exeName)
-            val staging = destDir.resolve(".$exeName.tmp")
+            val destExe = cachedBinaryPath(cacheDir, target, exeName, expectedVersion)
+            Files.createDirectories(destExe.parent)
+            val staging = destExe.parent.resolve(".$exeName.tmp")
 
             if (isZip) {
                 extractFromZip(archivePath, exeName, staging)

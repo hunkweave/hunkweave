@@ -27,6 +27,8 @@ fn schema_covers_ide_entry_points() {
         "HealthResponse",
         "SessionState",
         "AnalyzeOptions",
+        "RefreshRequest",
+        "WatchResponse",
         "ReviewNote",
         "ReviewNoteDraft",
         "StartContext",

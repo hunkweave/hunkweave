@@ -10,7 +10,58 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+      rust: ${{ steps.filter.outputs.rust }}
+      vscode: ${{ steps.filter.outputs.vscode }}
+      jetbrains: ${{ steps.filter.outputs.jetbrains }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect affected targets
+        id: filter
+        run: |
+          set -euo pipefail
+          base="${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}"
+
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "No valid base commit ($base); running all CI jobs."
+            for k in web rust vscode jetbrains; do echo "${k}=true" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "$base" HEAD || true)
+          echo "Changed files:"
+          printf '%s\n' "$changed"
+
+          web=false; rust=false; vscode=false; jetbrains=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              .github/workflows/ci.yml)
+                web=true; rust=true; vscode=true; jetbrains=true ;;
+              web/*)
+                web=true; rust=true; vscode=true; jetbrains=true ;;
+              crates/*|Cargo.toml|Cargo.lock|schemas/*)
+                web=true; rust=true ;;
+              editors/vscode/*)
+                web=true; vscode=true ;;
+              editors/jetbrains/*)
+                web=true; jetbrains=true ;;
+            esac
+          done <<< "$changed"
+
+          echo "web=${web}" >> "$GITHUB_OUTPUT"
+          echo "rust=${rust}" >> "$GITHUB_OUTPUT"
+          echo "vscode=${vscode}" >> "$GITHUB_OUTPUT"
+          echo "jetbrains=${jetbrains}" >> "$GITHUB_OUTPUT"
+
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +83,8 @@ jobs:
           path: web/dist
 
   rust:
-    needs: web
+    needs: [changes, web]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,4 +99,62 @@ jobs:
       - run: cargo check -p hunkweave-server --no-default-features
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - run: cargo test -p hunkweave-server --features schemars --test schema
       - run: cargo build --release -p hunkweave-cli
+
+  rust-windows:
+    needs: [changes, web]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - run: cargo test -p hunkweave-core -p hunkweave-ai -p hunkweave-cli --lib
+
+  vscode:
+    needs: [changes, web]
+    if: needs.changes.outputs.vscode == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: editors/vscode/pnpm-lock.yaml
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - run: pnpm --dir editors/vscode install --frozen-lockfile || pnpm --dir editors/vscode install
+      - run: pnpm --dir editors/vscode run check
+      - run: pnpm --dir editors/vscode run test
+      - run: pnpm --dir editors/vscode run build
+
+  jetbrains:
+    needs: [changes, web]
+    if: needs.changes.outputs.jetbrains == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.13
+      - working-directory: editors/jetbrains
+        run: gradle test compileKotlin

@@ -16,8 +16,10 @@ Story-driven local code review across single or multi-repository diffs, pull req
   - `ast-hybrid`: Extracts Rust/TypeScript/JavaScript symbols & imports locally via `tree-sitter` to build verified static dependency edges in a single bounded prompt.
   - `none`: Instant zero-token offline grouping by repository and file role.
 - **Interactive AI Assistance**: Use **Explain Selection** to generate Markdown walkthroughs, Mermaid diagrams, or sandboxed interactive widgets; open the on-demand **File Summary** drawer; or ask questions in context-aware **Ask** chat powered by warm CLI sessions.
+- **Dark Mode + Live IDE Theme Sync**: Choose `Auto`, `Light`, or `Dark` in Settings (Start page or Cockpit) with `github-dark` syntax highlighting, dark System Map, and automatic theme synchronization in VS Code and JetBrains IDEs.
+- **Live Change Detection & Noise Controls**: Toggle **Ignore Whitespace (`-w`)** on the fly, render Mermaid diagrams inside Markdown file previews, and refresh immediately when on-disk working-tree files change.
 - **Review persistence & AI fix export**: Sticky review checkboxes and inline notes tracked in SQLite (`~/.local/share/hunkweave/state.db`), exportable to Markdown or structured AI agent prompts.
-- **IDE-ready headless mode**: `hunkweave serve --headless --json --exit-on-stdin-eof` exposes a local Bearer-authenticated HTTP/SSE API and `/api/v1/health` endpoint for VS Code and JetBrains extensions.
+- **IDE extensions & headless mode**: Official **VS Code / Cursor / Windsurf** extension and **JetBrains IDE** plugin backed by `hunkweave serve --headless --json --exit-on-stdin-eof` and `/api/v1/health`.
 
 ## Prerequisites
 
@@ -33,21 +35,21 @@ Prebuilt binaries (Linux x86_64/aarch64 glibc & static musl, macOS Intel/Apple S
 are attached to each [GitHub Release](https://github.com/hunkweave/hunkweave/releases) together with `.sha256` checksums.
 
 ```bash
-# Quick install or upgrade on Linux & macOS (downloads & verifies the latest GitHub Release)
+# Quick install on Linux & macOS (downloads & verifies the latest GitHub Release)
 curl -fsSL https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.sh | sh
 
-# Or upgrade an existing installation in place
+# Upgrade an existing installation in place (Linux & macOS)
 hunkweave upgrade
-
-# Homebrew (macOS and Linux)
-brew install hunkweave/tap/hunkweave
-
-# Arch Linux (AUR)
-yay -S hunkweave-bin
-
-# cargo-binstall (downloads the prebuilt binary)
-cargo binstall hunkweave-cli
 ```
+
+```powershell
+# Quick install on Windows (PowerShell)
+irm https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.ps1 | iex
+```
+
+**IDE Extensions:**
+- **VS Code / Cursor / Windsurf**: Install from [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=hunkweave.hunkweave) (includes bundled platform binaries where available).
+- **JetBrains IDEs**: Install `Hunkweave` (`dev.hunkweave.jetbrains`) from JetBrains Marketplace or download the plugin `.zip` from [GitHub Releases](https://github.com/hunkweave/hunkweave/releases).
 
 Releases also ship `hunkweave-api.schema.json`, the JSON Schema for IDE-client wire types
 (also available via `hunkweave schema`).

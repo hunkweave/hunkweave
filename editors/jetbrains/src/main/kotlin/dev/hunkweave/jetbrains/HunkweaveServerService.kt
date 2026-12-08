@@ -2,10 +2,15 @@ package dev.hunkweave.jetbrains
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.notification.Notification
+import com.intellij.notification.NotificationType
+import com.intellij.notification.Notifications
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import java.io.BufferedReader
@@ -60,6 +65,9 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     @Volatile
     var activeProgress: Triple<Int, Int, String>? = null
         private set
+
+    @Volatile
+    private var warnedVersionDrift = false
 
     private val statusListeners = CopyOnWriteArrayList<(ServerStatus) -> Unit>()
     private val progressListeners = CopyOnWriteArrayList<(Triple<Int, Int, String>?) -> Unit>()
@@ -143,15 +151,23 @@ class HunkweaveServerService(private val project: Project) : Disposable {
         return ensureRunning()
     }
 
-    private fun resolveOrPromptDownload(): ResolvedBinary {
+    private fun installedPluginVersion(): String? =
+        runCatching {
+            PluginManagerCore.getPlugin(PluginId.getId("dev.hunkweave.jetbrains"))?.version
+        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun resolveOrPromptDownload(pluginVersion: String?): ResolvedBinary {
         val configured = HunkweaveSettings.getInstance().state.binaryPath
-        HunkweaveBinaryResolver.resolveBinary(configured)?.let { return it }
+        HunkweaveBinaryResolver.resolveBinary(
+            configuredPath = configured,
+            expectedVersion = pluginVersion
+        )?.let { return it }
 
         var userAgreed = false
         ApplicationManager.getApplication().invokeAndWait {
             val choice = Messages.showYesNoDialog(
                 project,
-                "Hunkweave CLI was not found on PATH.\n\nDownload the latest verified Hunkweave release binary from GitHub?",
+                "Hunkweave CLI ($pluginVersion) was not found on PATH.\n\nDownload the verified Hunkweave release binary from GitHub?",
                 "Install Hunkweave Binary",
                 "Download",
                 "Cancel",
@@ -162,13 +178,14 @@ class HunkweaveServerService(private val project: Project) : Disposable {
         if (!userAgreed) {
             error("Hunkweave CLI binary not found. Install hunkweave on PATH or set Tools -> Hunkweave -> Binary path.")
         }
-        return HunkweaveBinaryResolver.downloadLatestBinary()
+        return HunkweaveBinaryResolver.downloadLatestBinary(expectedVersion = pluginVersion)
     }
 
     private fun startProcessBlocking(): HeadlessHandshake {
         updateStatus(ServerStatus.Starting)
         try {
-            val resolved = resolveOrPromptDownload()
+            val pluginVersion = installedPluginVersion()
+            val resolved = resolveOrPromptDownload(pluginVersion)
             val pb = ProcessBuilder(
                 resolved.command,
                 "serve",
@@ -229,10 +246,38 @@ class HunkweaveServerService(private val project: Project) : Disposable {
             }, "hunkweave-waiter").apply { isDaemon = true }.start()
 
             updateStatus(ServerStatus.Running(ready, resolved.source))
+            maybeWarnVersionDrift(ready, resolved.source, pluginVersion)
             return ready
         } catch (t: Throwable) {
             updateStatus(ServerStatus.Stopped(t.message))
             throw t
+        }
+    }
+
+    private fun maybeWarnVersionDrift(
+        handshake: HeadlessHandshake,
+        source: BinarySource,
+        pluginVersion: String?
+    ) {
+        if (warnedVersionDrift) return
+        val apiMismatch = handshake.api_version != 1
+        val olderServer = source != BinarySource.CACHED &&
+            pluginVersion != null &&
+            HunkweaveBinaryResolver.isServerOlderThan(handshake.server_version, pluginVersion)
+        if (!apiMismatch && !olderServer) return
+
+        warnedVersionDrift = true
+        val msg = if (apiMismatch) {
+            "Hunkweave CLI (${handshake.server_version}) reported API v${handshake.api_version}, expected v1. Run `hunkweave upgrade` or update Tools -> Hunkweave -> Binary path."
+        } else {
+            "Hunkweave CLI ${handshake.server_version} on ${source.name.lowercase()} is older than plugin $pluginVersion. Run `hunkweave upgrade` to avoid missing features."
+        }
+        log.warn(msg)
+        runCatching {
+            Notifications.Bus.notify(
+                Notification("Hunkweave", "Hunkweave CLI update recommended", msg, NotificationType.WARNING),
+                project
+            )
         }
     }
 

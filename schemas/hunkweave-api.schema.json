@@ -1086,6 +1086,18 @@
       ],
       "type": "object"
     },
+    "RefreshRequest": {
+      "properties": {
+        "ignore_whitespace": {
+          "default": null,
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "RepoDetail": {
       "properties": {
         "base_branch": {
@@ -1902,6 +1914,23 @@
         "unstaged"
       ],
       "type": "string"
+    },
+    "WatchResponse": {
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "revision",
+        "changed"
+      ],
+      "type": "object"
     },
     "WorkingState": {
       "properties": {

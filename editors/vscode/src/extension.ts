@@ -27,7 +27,8 @@ interface StartPreviewResponse {
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Hunkweave");
-  const server = new HunkweaveServerManager(context.extensionPath, output);
+  const extVersion = (context.extension.packageJSON as { version?: string } | undefined)?.version;
+  const server = new HunkweaveServerManager(context.extensionPath, output, extVersion);
   const statusBar = new HunkweaveStatusBar();
 
   const actionsProvider = new ActionsTreeProvider();

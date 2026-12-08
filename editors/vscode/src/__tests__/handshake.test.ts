@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseHandshakeLine, rewriteWebviewHtml } from "../handshake.js";
+import {
+  expectedCliVersionForExtension,
+  isServerOlderThan,
+  parseHandshakeLine,
+  rewriteWebviewHtml,
+} from "../handshake.js";
 
 describe("parseHandshakeLine", () => {
   it("parses valid JSON handshake lines and strips trailing slashes", () => {
@@ -43,5 +48,20 @@ describe("rewriteWebviewHtml", () => {
     expect(out).toContain("Content-Security-Policy");
     expect(out).toContain("\\u003c/script>");
     expect(out).toContain('window.__HUNKWEAVE_INITIAL_THEME__ = "dark"');
+  });
+});
+
+describe("version comparison helpers", () => {
+  it("maps 0.0.N extension versions to 0.1.0-alpha.N and preserves stable versions", () => {
+    expect(expectedCliVersionForExtension("0.0.6")).toBe("0.1.0-alpha.6");
+    expect(expectedCliVersionForExtension("0.1.0")).toBe("0.1.0");
+  });
+
+  it("detects older server versions across prereleases and stable releases", () => {
+    expect(isServerOlderThan("0.1.0-alpha.4", "0.1.0-alpha.6")).toBe(true);
+    expect(isServerOlderThan("0.1.0-alpha.6", "0.1.0")).toBe(true);
+    expect(isServerOlderThan("0.1.0", "0.1.0")).toBe(false);
+    expect(isServerOlderThan("0.1.1", "0.1.0")).toBe(false);
+    expect(isServerOlderThan("0.1.0", "0.1.0-alpha.6")).toBe(false);
   });
 });
