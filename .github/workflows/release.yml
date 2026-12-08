@@ -387,7 +387,7 @@ jobs:
     # Option B: waits for attach-macos (when build_macos is true) so darwin-arm64 & darwin-x64
     # binaries are bundled into platform .vsix packages. If macOS times out, use Re-run failed
     # jobs or dispatch manually with build_macos=false & publish_vscode=true.
-    needs: [resolve, web, github-release, attach-macos]
+    needs: [resolve, web, github-release, build-macos, attach-macos]
     if: >-
       always() &&
       needs.resolve.outputs.run_vscode == 'true' &&
@@ -438,6 +438,7 @@ jobs:
       - name: Package platform .vsix bundles
         id: pkg
         run: |
+          set -euo pipefail
           tag="${{ needs.resolve.outputs.tag }}"
           pre_flag=""
           if printf '%s' "$tag" | grep -q '-'; then
@@ -465,7 +466,7 @@ jobs:
 
           mkdir -p vsix-out
           rm -rf editors/vscode/bin
-          (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-universal.vsix")
+          (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies ${pre_flag:+"$pre_flag"} -o "../../vsix-out/hunkweave-${tag}-universal.vsix")
 
           package_target() {
             vsce_target="$1"
@@ -483,7 +484,7 @@ jobs:
             else
               tar -xzf "$archive" -C editors/vscode/bin --strip-components=1 "hunkweave-${tag}-${rust_target}/hunkweave"
             fi
-            (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies --target "$vsix_target" ${pre_flag} -o "../../vsix-out/hunkweave-${tag}-${vsce_target}.vsix")
+            (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies --target "$vsce_target" ${pre_flag:+"$pre_flag"} -o "../../vsix-out/hunkweave-${tag}-${vsce_target}.vsix")
           }
 
           package_target linux-x64 x86_64-unknown-linux-musl tar.gz
@@ -491,6 +492,16 @@ jobs:
           package_target darwin-arm64 aarch64-apple-darwin tar.gz
           package_target darwin-x64 x86_64-apple-darwin tar.gz
           package_target win32-x64 x86_64-pc-windows-msvc zip
+
+          rm -rf editors/vscode/bin
+          ls -lh vsix-out
+          for target in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
+            f="vsix-out/hunkweave-${tag}-${target}.vsix"
+            if [ -f "$f" ] && ! unzip -p "$f" extension.vsixmanifest | grep -q "TargetPlatform=\"${target}\""; then
+              echo "::error::${f} is missing TargetPlatform=\"${target}\" in extension.vsixmanifest"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: vsix-dist
@@ -502,10 +513,58 @@ jobs:
         run: gh release upload "${{ needs.resolve.outputs.tag }}" vsix-out/*.vsix --repo "${{ github.repository }}" --clobber
       - name: Publish to VS Code Marketplace (OIDC)
         if: needs.resolve.outputs.dry_run != 'true'
-        run: npx --yes @vscode/vsce@latest publish --oidc --packagePath vsix-out/*.vsix ${{ steps.pkg.outputs.pre_flag }}
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          PRE_FLAG: ${{ steps.pkg.outputs.pre_flag }}
+        run: |
+          set -euo pipefail
+          universal="vsix-out/hunkweave-${TAG}-universal.vsix"
+          files=()
+          [ -f "$universal" ] && files+=("$universal")
+          for f in vsix-out/*.vsix; do
+            [ "$f" = "$universal" ] && continue
+            files+=("$f")
+          done
+          for vsix in "${files[@]}"; do
+            echo "Publishing ${vsix}..."
+            set +e
+            out=$(npx --yes @vscode/vsce@latest publish --oidc --packagePath "$vsix" ${PRE_FLAG:+"$PRE_FLAG"} 2>&1)
+            rc=$?
+            set -e
+            echo "$out"
+            if [ "$rc" -ne 0 ]; then
+              if printf '%s' "$out" | grep -qi "already exists"; then
+                echo "::notice::Skipping ${vsix} (already published on VS Code Marketplace)."
+              else
+                exit "$rc"
+              fi
+            fi
+          done
       - name: Publish to Open VSX
         if: needs.resolve.outputs.dry_run != 'true' && env.OVSX_PAT != ''
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
         run: |
-          for vsix in vsix-out/*.vsix; do
-            npx --yes ovsx publish "$vsix" -p "$OVSX_PAT"
+          set -euo pipefail
+          universal="vsix-out/hunkweave-${TAG}-universal.vsix"
+          files=()
+          [ -f "$universal" ] && files+=("$universal")
+          for f in vsix-out/*.vsix; do
+            [ "$f" = "$universal" ] && continue
+            files+=("$f")
+          done
+          for vsix in "${files[@]}"; do
+            echo "Publishing ${vsix} to Open VSX..."
+            set +e
+            out=$(npx --yes ovsx publish "$vsix" -p "$OVSX_PAT" 2>&1)
+            rc=$?
+            set -e
+            echo "$out"
+            if [ "$rc" -ne 0 ]; then
+              if printf '%s' "$out" | grep -qiE "already exists|is already published"; then
+                echo "::notice::Skipping ${vsix} (already published on Open VSX)."
+              else
+                exit "$rc"
+              fi
+            fi
           done
