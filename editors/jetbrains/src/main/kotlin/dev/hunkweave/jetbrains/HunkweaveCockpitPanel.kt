@@ -50,85 +50,95 @@ class HunkweaveCockpitPanel(
     @Volatile
     private var currentInitialPath: String = initialPath
 
-    private val browser: JBCefBrowser?
-    private val jsQuery: JBCefJSQuery?
+    private val executeJs: ((String) -> Unit)?
     val component: JComponent
 
     init {
-        if (!JBCefApp.isSupported()) {
-            browser = null
-            jsQuery = null
+        val jcefAttempt = runCatching {
+            if (!JBCefApp.isSupported()) null else createJcefView()
+        }
+        jcefAttempt.exceptionOrNull()?.let { err ->
+            log.warn("Failed to initialize JCEF browser view", err)
+        }
+        val pair = jcefAttempt.getOrNull()
+        if (pair == null) {
+            executeJs = null
             component = JPanel(BorderLayout()).apply {
                 add(
                     JLabel(
-                        "JCEF embedded browser is not supported in this IDE runtime.",
+                        "JCEF embedded browser is unavailable in this IDE runtime. Enable the bundled Web Browser (JCEF) plugin.",
                         SwingConstants.CENTER
                     ),
                     BorderLayout.CENTER
                 )
             }
         } else {
-            val jcef = JBCefBrowser.createBuilder()
-                .setUrl("http://hunkweave.local/")
-                .setOffScreenRendering(false)
-                .build()
-            Disposer.register(this, jcef)
+            component = pair.first
+            executeJs = pair.second
+        }
+    }
 
-            val query = JBCefJSQuery.create(jcef as JBCefBrowserBase)
-            Disposer.register(this, query)
-            query.addHandler { rawJson ->
-                handleWebMessage(rawJson)
-                null
-            }
+    private fun createJcefView(): Pair<JComponent, (String) -> Unit> {
+        val jcef = JBCefBrowser.createBuilder()
+            .setUrl("http://hunkweave.local/")
+            .setOffScreenRendering(false)
+            .build()
+        Disposer.register(this, jcef)
 
-            val client = jcef.jbCefClient
-            client.addRequestHandler(
-                object : CefRequestHandlerAdapter() {
-                    override fun getResourceRequestHandler(
-                        cefBrowser: CefBrowser?,
-                        frame: CefFrame?,
-                        request: CefRequest?,
-                        isNavigation: Boolean,
-                        isDownload: Boolean,
-                        requestInitiator: String?,
-                        disableDefaultHandling: org.cef.misc.BoolRef?
-                    ): CefResourceRequestHandler? {
-                        val url = request?.url ?: return null
-                        if (!url.startsWith("http://hunkweave.local/")) return null
-                        return object : CefResourceRequestHandlerAdapter() {
-                            override fun getResourceHandler(
-                                b: CefBrowser?,
-                                f: CefFrame?,
-                                req: CefRequest?
-                            ): CefResourceHandler = createStaticResourceHandler(req?.url ?: url)
-                        }
+        val query = JBCefJSQuery.create(jcef as JBCefBrowserBase)
+        Disposer.register(this, query)
+        query.addHandler { rawJson ->
+            handleWebMessage(rawJson)
+            null
+        }
+
+        val client = jcef.jbCefClient
+        client.addRequestHandler(
+            object : CefRequestHandlerAdapter() {
+                override fun getResourceRequestHandler(
+                    cefBrowser: CefBrowser?,
+                    frame: CefFrame?,
+                    request: CefRequest?,
+                    isNavigation: Boolean,
+                    isDownload: Boolean,
+                    requestInitiator: String?,
+                    disableDefaultHandling: org.cef.misc.BoolRef?
+                ): CefResourceRequestHandler? {
+                    val url = request?.url ?: return null
+                    if (!url.startsWith("http://hunkweave.local/")) return null
+                    return object : CefResourceRequestHandlerAdapter() {
+                        override fun getResourceHandler(
+                            b: CefBrowser?,
+                            f: CefFrame?,
+                            req: CefRequest?
+                        ): CefResourceHandler = createStaticResourceHandler(req?.url ?: url)
                     }
-                },
-                jcef.cefBrowser
-            )
+                }
+            },
+            jcef.cefBrowser
+        )
 
-            client.addLoadHandler(
-                object : CefLoadHandlerAdapter() {
-                    override fun onLoadEnd(
-                        cefBrowser: CefBrowser?,
-                        frame: CefFrame?,
-                        httpStatusCode: Int
-                    ) {
-                        if (frame == null || !frame.isMain) return
-                        val bridgeScript = """
-                            window.__HUNKWEAVE_JETBRAINS_POST__ = function(msg) {
-                              ${query.inject("msg")}
-                            };
-                        """.trimIndent()
-                        cefBrowser?.executeJavaScript(bridgeScript, frame.url, 0)
-                    }
-                },
-                jcef.cefBrowser
-            )
+        client.addLoadHandler(
+            object : CefLoadHandlerAdapter() {
+                override fun onLoadEnd(
+                    cefBrowser: CefBrowser?,
+                    frame: CefFrame?,
+                    httpStatusCode: Int
+                ) {
+                    if (frame == null || !frame.isMain) return
+                    val bridgeScript = """
+                        window.__HUNKWEAVE_JETBRAINS_POST__ = function(msg) {
+                          ${query.inject("msg")}
+                        };
+                    """.trimIndent()
+                    cefBrowser?.executeJavaScript(bridgeScript, frame.url, 0)
+                }
+            },
+            jcef.cefBrowser
+        )
 
-            browser = jcef
-            jsQuery = query
-            component = jcef.component
+        return jcef.component to { js ->
+            jcef.cefBrowser.executeJavaScript(js, "http://hunkweave.local/", 0)
         }
     }
 
@@ -139,9 +149,8 @@ class HunkweaveCockpitPanel(
     }
 
     private fun postToWeb(jsonPayload: String) {
-        val cefBrowser = browser?.cefBrowser ?: return
-        val js = "window.dispatchEvent(new MessageEvent('message', { data: $jsonPayload }));"
-        cefBrowser.executeJavaScript(js, "http://hunkweave.local/", 0)
+        val runner = executeJs ?: return
+        runner("window.dispatchEvent(new MessageEvent('message', { data: $jsonPayload }));")
     }
 
     private fun handleWebMessage(rawJson: String) {

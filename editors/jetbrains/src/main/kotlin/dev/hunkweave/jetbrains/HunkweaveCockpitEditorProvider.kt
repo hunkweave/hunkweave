@@ -6,6 +6,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.UserDataHolderBase
@@ -65,12 +66,12 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
                     val fem = FileEditorManager.getInstance(project)
                     val existingFile = fem.openFiles.filterIsInstance<HunkweaveCockpitVirtualFile>().firstOrNull()
                     if (existingFile != null) {
-                        fem.openFile(existingFile, true)
+                        OpenFileDescriptor(project, existingFile).navigate(true)
                         fem.getAllEditors(existingFile)
                             .filterIsInstance<HunkweaveCockpitFileEditor>()
                             .forEach { it.navigate(routePath) }
                     } else {
-                        fem.openFile(HunkweaveCockpitVirtualFile(routePath), true)
+                        OpenFileDescriptor(project, HunkweaveCockpitVirtualFile(routePath)).navigate(true)
                     }
                 }
             }

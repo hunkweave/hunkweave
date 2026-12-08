@@ -1,0 +1,3 @@
+<idea-plugin>
+    <!-- Marker config for optional JCEF module integration (required on IntelliJ Platform 2026.2+) -->
+</idea-plugin>

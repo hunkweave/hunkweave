@@ -75,11 +75,83 @@ tasks.processResources {
     dependsOn(syncWeb)
 }
 
+fun changelogSectionHtml(changelogFile: java.io.File, version: String): String {
+    if (!changelogFile.isFile) return ""
+    val cleanVer = version.removePrefix("v")
+    val lines = changelogFile.readLines()
+    val captured = mutableListOf<String>()
+    var inSection = false
+    for (line in lines) {
+        if (line.startsWith("## ")) {
+            if (inSection) break
+            if (line.startsWith("## [$cleanVer]") || line.startsWith("## [v$cleanVer]")) {
+                inSection = true
+            }
+            continue
+        }
+        if (inSection) captured.add(line)
+    }
+    if (captured.isEmpty()) return ""
+
+    fun escapeHtml(text: String): String = text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+
+    fun formatInline(text: String): String {
+        var s = escapeHtml(text)
+        s = Regex("\\[([^\\]]+)\\]\\([^)]+\\)").replace(s, "$1")
+        s = Regex("\\*\\*([^*]+)\\*\\*").replace(s, "<b>$1</b>")
+        s = Regex("`([^`]+)`").replace(s, "<code>$1</code>")
+        return s
+    }
+
+    val sb = StringBuilder()
+    var inList = false
+    for (raw in captured) {
+        val line = raw.trim()
+        if (line.isEmpty()) {
+            if (inList) {
+                sb.append("</ul>\n")
+                inList = false
+            }
+            continue
+        }
+        if (line.startsWith("### ")) {
+            if (inList) {
+                sb.append("</ul>\n")
+                inList = false
+            }
+            sb.append("<h4>").append(formatInline(line.removePrefix("### ").trim())).append("</h4>\n")
+        } else if (line.startsWith("- ")) {
+            if (!inList) {
+                sb.append("<ul>\n")
+                inList = true
+            }
+            sb.append("  <li>").append(formatInline(line.removePrefix("- ").trim())).append("</li>\n")
+        } else {
+            if (inList) {
+                sb.append("</ul>\n")
+                inList = false
+            }
+            sb.append("<p>").append(formatInline(line)).append("</p>\n")
+        }
+    }
+    if (inList) sb.append("</ul>\n")
+    return sb.toString().trim()
+}
+
 intellijPlatform {
     pluginConfiguration {
         id = "dev.hunkweave.jetbrains"
         name = "Hunkweave"
         version = pluginVersion
+        changeNotes = provider {
+            changelogSectionHtml(
+                rootProject.layout.projectDirectory.file("../../CHANGELOG.md").asFile,
+                pluginVersion
+            )
+        }
 
         ideaVersion {
             sinceBuild = "243"
