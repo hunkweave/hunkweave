@@ -121,7 +121,7 @@ jobs:
     # Build both macOS architectures on one Apple Silicon runner to avoid queuing two macOS runners.
     # Allow release/vscode/jetbrains to proceed if GitHub's macOS runner pool is out of capacity.
     needs: web
-    runs-on: macos-14
+    runs-on: macos-latest
     continue-on-error: true
     timeout-minutes: 35
     steps:
