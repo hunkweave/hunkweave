@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { MinimapStyle } from "../../lib/diff";
 import { useTheme, type ThemePreference } from "../../lib/theme";
 import { IconEye, IconEyeOff, IconFile, IconSliders } from "../ui/Icons";
+import { CliUpdateSection } from "../ui/CliUpdateSection";
 
 function readPref(key: string): string | null {
   try {
@@ -267,6 +268,8 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
               />
             </label>
           </section>
+
+          <CliUpdateSection open={open} />
         </div>
       </aside>
     </div>

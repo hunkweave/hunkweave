@@ -112,6 +112,11 @@
         "icon": "$(debug-restart)"
       },
       {
+        "command": "hunkweave.upgradeCli",
+        "title": "Hunkweave: Check for CLI Updates / Upgrade CLI",
+        "icon": "$(cloud-download)"
+      },
+      {
         "command": "hunkweave.showLogs",
         "title": "Hunkweave: Show Output Logs",
         "icon": "$(output)"

@@ -13,6 +13,8 @@ import type {
   FileContextResponse,
   FileSummaryRequest,
   FileSummaryResponse,
+  HealthResponse,
+  CliUpgradeResponse,
   HunkStatusResponse,
   ProviderModels,
   RerunResponse,
@@ -82,6 +84,30 @@ export function fetchProviderModels(provider: string, refresh = false): Promise<
   const params = new URLSearchParams({ provider });
   if (refresh) params.set("refresh", "true");
   return requestJson<ProviderModels>(`/api/providers/models?${params.toString()}`);
+}
+
+export function fetchHealth(): Promise<HealthResponse> {
+  return requestJson<HealthResponse>("/api/v1/health");
+}
+
+export function checkCliUpgrade(opts?: { prerelease?: boolean }): Promise<CliUpgradeResponse> {
+  return requestJson<CliUpgradeResponse>("/api/cli/upgrade/check", {
+    method: "POST",
+    body: JSON.stringify({ prerelease: Boolean(opts?.prerelease) }),
+  });
+}
+
+export function runCliUpgrade(opts?: {
+  prerelease?: boolean;
+  force?: boolean;
+}): Promise<CliUpgradeResponse> {
+  return requestJson<CliUpgradeResponse>("/api/cli/upgrade", {
+    method: "POST",
+    body: JSON.stringify({
+      prerelease: Boolean(opts?.prerelease),
+      force: Boolean(opts?.force),
+    }),
+  });
 }
 
 /** A failed request that keeps its HTTP status, so callers can react to e.g. a 409. */

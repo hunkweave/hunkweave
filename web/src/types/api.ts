@@ -381,3 +381,21 @@ export type AnalysisProgress =
       };
     }
   | { Failed: string };
+
+export interface HealthResponse {
+  api_version: number;
+  server_version: string;
+  embed_ui: boolean;
+  open_reviews: number;
+  providers: string[];
+}
+
+export interface CliUpgradeResponse {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  upgraded: boolean;
+  supported: boolean;
+  binary_path: string | null;
+  message: string;
+}

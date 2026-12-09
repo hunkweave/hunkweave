@@ -1,5 +1,6 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import readline from "node:readline";
+import { promisify } from "node:util";
 import * as vscode from "vscode";
 import { resolveHunkweaveBinary, type BinarySource } from "./binary.js";
 import {
@@ -8,6 +9,8 @@ import {
   parseHandshakeLine,
   type HeadlessHandshake,
 } from "./handshake.js";
+
+const execFileAsync = promisify(execFile);
 
 export type ServerState =
   | { status: "stopped"; error?: string }
@@ -18,6 +21,16 @@ export interface ApiProxyResult {
   ok: boolean;
   status: number;
   bodyText: string;
+}
+
+export interface CliUpgradeResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  upgraded: boolean;
+  supported: boolean;
+  binary_path: string | null;
+  message: string;
 }
 
 /**
@@ -65,8 +78,48 @@ export class HunkweaveServerManager implements vscode.Disposable {
   }
 
   async restart(): Promise<HeadlessHandshake> {
+    this.warnedVersionDrift = false;
     this.stopProcess();
     return this.ensureRunning();
+  }
+
+  /** Checks whether a newer CLI release exists via `hunkweave upgrade --check --json`. */
+  checkForCliUpdates(): Promise<CliUpgradeResult> {
+    return this.execCliUpgrade(true);
+  }
+
+  /** Upgrades the resolved CLI binary in place via `hunkweave upgrade --json`. */
+  upgradeCli(): Promise<CliUpgradeResult> {
+    return this.execCliUpgrade(false);
+  }
+
+  private async execCliUpgrade(checkOnly: boolean): Promise<CliUpgradeResult> {
+    const configuredPath = vscode.workspace
+      .getConfiguration("hunkweave")
+      .get<string>("binaryPath");
+    const resolved = resolveHunkweaveBinary({
+      configuredPath,
+      extensionPath: this.extensionPath,
+    });
+    const args = checkOnly ? ["upgrade", "--check", "--json"] : ["upgrade", "--json"];
+    this.output.appendLine(`[upgrade] running ${resolved.command} ${args.join(" ")}`);
+    try {
+      const { stdout, stderr } = await execFileAsync(resolved.command, args, {
+        timeout: checkOnly ? 25_000 : 120_000,
+      });
+      if (stderr.trim()) {
+        this.output.appendLine(`[upgrade] ${stderr.trim()}`);
+      }
+      return JSON.parse(stdout.trim()) as CliUpgradeResult;
+    } catch (err) {
+      const execErr = err as Error & { stderr?: string; stdout?: string };
+      const detail =
+        execErr.stderr?.trim() ||
+        execErr.stdout?.trim() ||
+        (err instanceof Error ? err.message : String(err));
+      this.output.appendLine(`[upgrade] failed: ${detail}`);
+      throw new Error(detail);
+    }
   }
 
   private async spawnServer(): Promise<HeadlessHandshake> {
@@ -190,9 +243,11 @@ export class HunkweaveServerManager implements vscode.Disposable {
       : `Hunkweave CLI ${handshake.server_version} (${source}) is older than expected ${expected}. Run \`hunkweave upgrade\` to avoid missing features.`;
     this.output.appendLine(`[warn] ${message}`);
     void vscode.window
-      .showWarningMessage(message, "Copy upgrade command")
+      .showWarningMessage(message, "Upgrade CLI", "Copy upgrade command")
       .then((choice) => {
-        if (choice === "Copy upgrade command") {
+        if (choice === "Upgrade CLI") {
+          void vscode.commands.executeCommand("hunkweave.upgradeCli");
+        } else if (choice === "Copy upgrade command") {
           void vscode.env.clipboard.writeText("hunkweave upgrade");
         }
       });

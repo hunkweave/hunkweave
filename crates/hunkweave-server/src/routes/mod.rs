@@ -1,3 +1,4 @@
+mod cli_upgrade;
 mod files_and_spa;
 mod notes_and_export;
 mod review;
@@ -18,6 +19,9 @@ use serde::{Deserialize, Serialize};
 use crate::review::Review;
 use crate::{AppState, ReviewLookupError};
 
+pub use cli_upgrade::{
+    CliUpgradeRequest, CliUpgradeResponse, check_cli_upgrade, run_cli_upgrade,
+};
 pub use files_and_spa::{
     FileContextQuery, FileContextResponse, get_file_context, static_spa_handler,
 };

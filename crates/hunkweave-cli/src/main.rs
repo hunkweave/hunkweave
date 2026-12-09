@@ -88,6 +88,10 @@ struct UpgradeArgs {
     /// Reinstall even if the resolved release matches the current version
     #[arg(long)]
     force: bool,
+
+    /// Emit machine-readable JSON output on stdout
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -368,6 +372,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 prerelease: args.prerelease,
                 check_only: args.check,
                 force: args.force,
+                json: args.json,
             })
         }
         Some(Commands::Serve(args)) => run_serve_command(&args, &config).await,

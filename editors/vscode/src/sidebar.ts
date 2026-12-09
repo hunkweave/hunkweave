@@ -185,6 +185,12 @@ export class ServerTreeProvider implements vscode.TreeDataProvider<vscode.TreeIt
       "debug-restart",
       "hunkweave.restartServer"
     );
+    const upgradeItem = new ActionTreeItem(
+      "Check for CLI Updates",
+      "Run hunkweave upgrade",
+      "cloud-download",
+      "hunkweave.upgradeCli"
+    );
     const logsItem = new ActionTreeItem(
       "Show Server Logs",
       "Open Output channel",
@@ -192,6 +198,6 @@ export class ServerTreeProvider implements vscode.TreeDataProvider<vscode.TreeIt
       "hunkweave.showLogs"
     );
 
-    return [statusItem, restartItem, logsItem];
+    return [statusItem, restartItem, upgradeItem, logsItem];
   }
 }

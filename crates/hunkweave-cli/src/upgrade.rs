@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const REPO: &str = "hunkweave/hunkweave";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -23,6 +23,20 @@ pub struct UpgradeOptions {
     pub check_only: bool,
     /// Reinstall even if the resolved tag matches the running version.
     pub force: bool,
+    /// Emit machine-readable JSON output on stdout.
+    pub json: bool,
+}
+
+/// Structured outcome returned by `execute_upgrade` (and serialized for `--json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpgradeResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub upgraded: bool,
+    pub supported: bool,
+    pub binary_path: Option<String>,
+    pub message: String,
 }
 
 /// Minimal subset of GitHub Releases API fields needed for version resolution.
@@ -146,9 +160,67 @@ pub fn current_release_target() -> Result<&'static str, String> {
     }
 }
 
-/// Executes `hunkweave upgrade` according to `opts`.
-pub fn run_upgrade(opts: &UpgradeOptions) -> Result<(), Box<dyn Error>> {
-    let target = current_release_target()?;
+/// Returns `true` when `candidate` is strictly newer than `current` using SemVer ordering.
+pub fn is_newer_version(current: &str, candidate: &str) -> bool {
+    let curr_clean = current.trim().trim_start_matches('v');
+    let cand_clean = candidate.trim().trim_start_matches('v');
+    match (parse_semver(curr_clean), parse_semver(cand_clean)) {
+        (Some((curr_core, curr_pre)), Some((cand_core, cand_pre))) => {
+            if cand_core != curr_core {
+                return cand_core > curr_core;
+            }
+            match (curr_pre, cand_pre) {
+                (None, None) => false,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (Some(a), Some(b)) => compare_prerelease(&b, &a) == std::cmp::Ordering::Greater,
+            }
+        }
+        _ => cand_clean != curr_clean,
+    }
+}
+
+fn parse_semver(ver: &str) -> Option<((u64, u64, u64), Option<String>)> {
+    let without_build = ver.split('+').next()?.trim();
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) if !p.is_empty() => (c, Some(p.to_string())),
+        Some((c, _)) => (c, None),
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(((major, minor, patch), pre))
+}
+
+fn compare_prerelease(left: &str, right: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let l_parts: Vec<&str> = left.split('.').collect();
+    let r_parts: Vec<&str> = right.split('.').collect();
+    for (l, r) in l_parts.iter().zip(r_parts.iter()) {
+        let ord = match (l.parse::<u64>(), r.parse::<u64>()) {
+            (Ok(ln), Ok(rn)) => ln.cmp(&rn),
+            (Ok(_), Err(_)) => Ordering::Less,
+            (Err(_), Ok(_)) => Ordering::Greater,
+            (Err(_), Err(_)) => l.cmp(r),
+        };
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    l_parts.len().cmp(&r_parts.len())
+}
+
+/// Executes `hunkweave upgrade` according to `opts`, returning the structured result.
+pub fn execute_upgrade(opts: &UpgradeOptions) -> Result<UpgradeResult, Box<dyn Error>> {
+    let binary_path = std::env::current_exe()
+        .ok()
+        .and_then(|p| fs::canonicalize(&p).ok().or(Some(p)))
+        .map(|p| p.display().to_string());
     let include_prerelease = opts.prerelease || CURRENT_VERSION.contains('-');
     let current_tag = format!("v{CURRENT_VERSION}");
 
@@ -156,19 +228,57 @@ pub fn run_upgrade(opts: &UpgradeOptions) -> Result<(), Box<dyn Error>> {
         Some(raw) => normalize_and_validate_tag(raw)?,
         None => resolve_latest_release_tag(include_prerelease)?,
     };
+    let latest_version = target_tag.trim_start_matches('v').to_string();
+    let update_available = match &opts.version {
+        Some(_) => target_tag != current_tag,
+        None => is_newer_version(CURRENT_VERSION, &target_tag),
+    };
+
+    let target = match current_release_target() {
+        Ok(target) => target,
+        Err(unsupported_msg) => {
+            if opts.check_only {
+                return Ok(UpgradeResult {
+                    current_version: CURRENT_VERSION.to_string(),
+                    latest_version,
+                    update_available,
+                    upgraded: false,
+                    supported: false,
+                    binary_path,
+                    message: unsupported_msg,
+                });
+            }
+            return Err(unsupported_msg.into());
+        }
+    };
 
     if opts.check_only {
-        if target_tag == current_tag {
-            println!("hunkweave is up to date ({current_tag}).");
+        let message = if update_available {
+            format!("Update available: {current_tag} -> {target_tag}")
         } else {
-            println!("Update available: {current_tag} -> {target_tag}");
-        }
-        return Ok(());
+            format!("hunkweave is up to date ({current_tag}).")
+        };
+        return Ok(UpgradeResult {
+            current_version: CURRENT_VERSION.to_string(),
+            latest_version,
+            update_available,
+            upgraded: false,
+            supported: true,
+            binary_path,
+            message,
+        });
     }
 
-    if target_tag == current_tag && !opts.force {
-        println!("hunkweave is already up to date ({current_tag}).");
-        return Ok(());
+    if !update_available && !opts.force {
+        return Ok(UpgradeResult {
+            current_version: CURRENT_VERSION.to_string(),
+            latest_version,
+            update_available: false,
+            upgraded: false,
+            supported: true,
+            binary_path,
+            message: format!("hunkweave is already up to date ({current_tag})."),
+        });
     }
 
     let (asset_name, tarball_url, sha_url) = release_asset_urls(&target_tag, target);
@@ -176,7 +286,11 @@ pub fn run_upgrade(opts: &UpgradeOptions) -> Result<(), Box<dyn Error>> {
     let tarball_path = tmp.path().join(&asset_name);
     let sha_path = tmp.path().join(format!("{asset_name}.sha256"));
 
-    println!("Downloading hunkweave {target_tag} ({target})...");
+    if opts.json {
+        eprintln!("Downloading hunkweave {target_tag} ({target})...");
+    } else {
+        println!("Downloading hunkweave {target_tag} ({target})...");
+    }
     download_to_file(&tarball_url, &tarball_path)?;
     download_to_file(&sha_url, &sha_path)?;
 
@@ -206,10 +320,26 @@ pub fn run_upgrade(opts: &UpgradeOptions) -> Result<(), Box<dyn Error>> {
     let current_exe = fs::canonicalize(std::env::current_exe()?)?;
     replace_executable_atomically(&extracted_bin, &current_exe)?;
 
-    println!(
-        "Upgraded hunkweave from {current_tag} to {target_tag} ({}).",
-        current_exe.display()
-    );
+    let exe_display = current_exe.display().to_string();
+    Ok(UpgradeResult {
+        current_version: CURRENT_VERSION.to_string(),
+        latest_version,
+        update_available: false,
+        upgraded: true,
+        supported: true,
+        binary_path: Some(exe_display.clone()),
+        message: format!("Upgraded hunkweave from {current_tag} to {target_tag} ({exe_display})."),
+    })
+}
+
+/// Executes `hunkweave upgrade` and prints human-readable or `--json` output to stdout.
+pub fn run_upgrade(opts: &UpgradeOptions) -> Result<(), Box<dyn Error>> {
+    let result = execute_upgrade(opts)?;
+    if opts.json {
+        println!("{}", serde_json::to_string(&result)?);
+    } else {
+        println!("{}", result.message);
+    }
     Ok(())
 }
 
@@ -433,5 +563,32 @@ mod tests {
             sha_url,
             "https://github.com/hunkweave/hunkweave/releases/download/v0.1.0-alpha.2/hunkweave-v0.1.0-alpha.2-x86_64-unknown-linux-musl.tar.gz.sha256"
         );
+    }
+
+    #[test]
+    fn semver_comparison_detects_upgrades_across_alpha_and_stable() {
+        assert!(is_newer_version("0.1.0-alpha.6", "v0.1.0"));
+        assert!(is_newer_version("0.1.0-alpha.6", "v0.1.0-alpha.7"));
+        assert!(is_newer_version("0.1.0-alpha.9", "v0.1.0-alpha.10"));
+        assert!(is_newer_version("0.1.0", "v0.1.1"));
+        assert!(!is_newer_version("0.1.0", "v0.1.0"));
+        assert!(!is_newer_version("0.1.0", "v0.1.0-alpha.6"));
+        assert!(!is_newer_version("0.2.0", "v0.1.5"));
+    }
+
+    #[test]
+    fn upgrade_result_round_trips_json() {
+        let res = UpgradeResult {
+            current_version: "0.1.0".to_string(),
+            latest_version: "0.1.1".to_string(),
+            update_available: true,
+            upgraded: false,
+            supported: true,
+            binary_path: Some("/usr/local/bin/hunkweave".to_string()),
+            message: "Update available: v0.1.0 -> v0.1.1".to_string(),
+        };
+        let raw = serde_json::to_string(&res).expect("serialize");
+        let back: UpgradeResult = serde_json::from_str(&raw).expect("deserialize");
+        assert_eq!(back, res);
     }
 }

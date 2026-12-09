@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use schemars::generate::{SchemaGenerator, SchemaSettings};
 use serde_json::{Value, json};
 
-use crate::routes::{RefreshRequest, WatchResponse};
+use crate::routes::{CliUpgradeRequest, CliUpgradeResponse, RefreshRequest, WatchResponse};
 use crate::start::{
     DeleteGroupResponse, ForgetResponse, GroupBody, GroupItem, PathBody, PrBody, PrPreview,
     PreviewFileDiffRequest, PreviewFileDiffResponse, PreviewRequest, ProviderModelsQuery,
@@ -43,6 +43,8 @@ pub fn api_schema() -> Value {
     entry::<AnalyzeOptions>(g, e, "AnalyzeOptions");
     entry::<RefreshRequest>(g, e, "RefreshRequest");
     entry::<WatchResponse>(g, e, "WatchResponse");
+    entry::<CliUpgradeRequest>(g, e, "CliUpgradeRequest");
+    entry::<CliUpgradeResponse>(g, e, "CliUpgradeResponse");
     entry::<ReviewNote>(g, e, "ReviewNote");
     entry::<ReviewNoteDraft>(g, e, "ReviewNoteDraft");
 

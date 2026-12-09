@@ -7,17 +7,30 @@ import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileTypes.ex.FakeFileType
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import java.beans.PropertyChangeListener
+import javax.swing.Icon
 import javax.swing.JComponent
+
+private object HunkweaveCockpitFileType : FakeFileType() {
+    private val icon: Icon =
+        IconLoader.getIcon("/icons/hunkweave.svg", HunkweaveCockpitFileType::class.java)
+
+    override fun getName(): String = "Hunkweave Cockpit"
+    override fun getDescription(): String = "Hunkweave local code review cockpit"
+    override fun getIcon(): Icon = icon
+    override fun isMyFileType(file: VirtualFile): Boolean = file is HunkweaveCockpitVirtualFile
+}
 
 class HunkweaveCockpitVirtualFile(
     @Volatile var routePath: String = "/"
-) : LightVirtualFile("Hunkweave Cockpit") {
+) : LightVirtualFile("Hunkweave Cockpit", HunkweaveCockpitFileType, "") {
     override fun equals(other: Any?): Boolean = other is HunkweaveCockpitVirtualFile
     override fun hashCode(): Int = javaClass.hashCode()
 }

@@ -8,6 +8,7 @@ import {
   type AnalysisWorkflowState,
 } from "../analysis/AnalysisProgressTree";
 import { ExcludePresets } from "../ui/ExcludePresets";
+import { CliUpdateSection } from "../ui/CliUpdateSection";
 import {
   IconCpu,
   IconEye,
@@ -569,6 +570,8 @@ export function SettingsDrawer({
               </div>
             )}
           </section>
+
+          <CliUpdateSection open={open} />
         </div>
       </aside>
     </div>

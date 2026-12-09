@@ -47,12 +47,12 @@ use crate::collect::{CollectError, ReviewData, collect_review_data};
 use crate::pool::{MAX_PROVIDER_CALLS, PooledProvider};
 use crate::review::{MAX_OPEN_REVIEWS, Review, ReviewRegistry};
 use crate::routes::{
-    api_health, api_not_found, auth_handshake, close_ask_chat_session, close_review, create_note,
-    delete_note, explain_chat_stream, explain_selection, explain_selection_stream,
-    export_agent_prompt, export_markdown, file_summary_stream, get_explain_widget,
-    get_file_context, get_revision, get_session, list_reviews, refresh_review, rerun_analysis,
-    resolve_all_notes, set_chapter_reviewed, set_hunk_status, static_spa_handler, stream_analysis,
-    summarize_file, update_note, watch_review,
+    api_health, api_not_found, auth_handshake, check_cli_upgrade, close_ask_chat_session,
+    close_review, create_note, delete_note, explain_chat_stream, explain_selection,
+    explain_selection_stream, export_agent_prompt, export_markdown, file_summary_stream,
+    get_explain_widget, get_file_context, get_revision, get_session, list_reviews, refresh_review,
+    rerun_analysis, resolve_all_notes, run_cli_upgrade, set_chapter_reviewed, set_hunk_status,
+    static_spa_handler, stream_analysis, summarize_file, update_note, watch_review,
 };
 use crate::selection::ReviewSelection;
 
@@ -146,6 +146,10 @@ pub struct AppState {
     pub(crate) preview_cache: Mutex<Option<CachedPreview>>,
     /// Bounded ring buffer of sanitized Explain Selection interactive HTML widgets.
     explain_widgets: std::sync::Mutex<std::collections::VecDeque<(String, String, String)>>,
+    /// Serializes `hunkweave upgrade` subprocess checks and binary swaps.
+    pub(crate) upgrade_lock: Mutex<()>,
+    /// Test override for the executable invoked by CLI upgrade endpoints.
+    upgrade_bin_override: std::sync::RwLock<Option<std::path::PathBuf>>,
 }
 
 /// Another review now holds this id (it was reloaded); the caller's copy must not run.
@@ -212,6 +216,8 @@ impl AppState {
             model_refresh_lock: Mutex::new(()),
             preview_cache: Mutex::new(None),
             explain_widgets: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            upgrade_lock: Mutex::new(()),
+            upgrade_bin_override: std::sync::RwLock::new(None),
         }
     }
 
@@ -416,6 +422,27 @@ impl AppState {
     pub fn with_api_token(mut self, api_token: impl Into<String>) -> Self {
         self.api_token = api_token.into();
         self
+    }
+
+    /// Overrides the executable invoked by `/api/cli/upgrade*` (useful for deterministic tests).
+    pub fn with_upgrade_bin(self, path: impl Into<std::path::PathBuf>) -> Self {
+        *self
+            .upgrade_bin_override
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(path.into());
+        self
+    }
+
+    pub(crate) fn upgrade_bin(&self) -> Result<std::path::PathBuf, std::io::Error> {
+        if let Some(path) = self
+            .upgrade_bin_override
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Ok(path);
+        }
+        std::env::current_exe()
     }
 
     /// Sets the TTL of the single-use `/auth` launch token (useful for expiry tests).
@@ -727,6 +754,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     let api_routes = Router::new()
         .route("/health", get(api_health))
         .route("/v1/health", get(api_health))
+        .route("/cli/upgrade/check", post(check_cli_upgrade))
+        .route("/cli/upgrade", post(run_cli_upgrade))
         .route("/reviews", get(list_reviews))
         .route("/providers/models", get(crate::start::list_provider_models))
         .route("/start/context", get(crate::start::start_context))

@@ -118,6 +118,49 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showInformationMessage("Hunkweave sidecar server restarted.");
       });
     }),
+    vscode.commands.registerCommand("hunkweave.upgradeCli", async () => {
+      await runWithErrorBanner(async () => {
+        const checkResult = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: "Checking for Hunkweave CLI updates...",
+            cancellable: false,
+          },
+          () => server.checkForCliUpdates()
+        );
+
+        if (!checkResult.supported) {
+          void vscode.window.showWarningMessage(checkResult.message);
+          return;
+        }
+        if (!checkResult.update_available) {
+          void vscode.window.showInformationMessage(checkResult.message);
+          return;
+        }
+
+        const choice = await vscode.window.showInformationMessage(
+          `Hunkweave CLI update available: v${checkResult.current_version} → v${checkResult.latest_version}`,
+          "Upgrade Now"
+        );
+        if (choice !== "Upgrade Now") return;
+
+        const upgradeResult = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: `Upgrading Hunkweave CLI to v${checkResult.latest_version}...`,
+            cancellable: false,
+          },
+          () => server.upgradeCli()
+        );
+
+        await server.restart();
+        reviewsProvider.refresh();
+        serverProvider.refresh();
+        void vscode.window.showInformationMessage(
+          `${upgradeResult.message} Sidecar server restarted.`
+        );
+      });
+    }),
     vscode.commands.registerCommand("hunkweave.showLogs", () => {
       output.show(true);
     })

@@ -29,6 +29,8 @@ fn schema_covers_ide_entry_points() {
         "AnalyzeOptions",
         "RefreshRequest",
         "WatchResponse",
+        "CliUpgradeRequest",
+        "CliUpgradeResponse",
         "ReviewNote",
         "ReviewNoteDraft",
         "StartContext",

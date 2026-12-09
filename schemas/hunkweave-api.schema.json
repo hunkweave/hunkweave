@@ -201,6 +201,56 @@
       ],
       "type": "string"
     },
+    "CliUpgradeRequest": {
+      "properties": {
+        "force": {
+          "default": false,
+          "type": "boolean"
+        },
+        "prerelease": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CliUpgradeResponse": {
+      "properties": {
+        "binary_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "current_version": {
+          "type": "string"
+        },
+        "latest_version": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "supported": {
+          "type": "boolean"
+        },
+        "update_available": {
+          "type": "boolean"
+        },
+        "upgraded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current_version",
+        "latest_version",
+        "update_available",
+        "upgraded",
+        "supported",
+        "message"
+      ],
+      "type": "object"
+    },
     "CommitSummary": {
       "properties": {
         "author": {
