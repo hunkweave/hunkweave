@@ -251,6 +251,7 @@ fn configured_cli_bin(provider: CliKind, config: &Config) -> String {
         CliKind::Claude => config.claude_bin.clone(),
         CliKind::Codex => config.codex_bin.clone(),
         CliKind::Agy => config.agy_bin.clone(),
+        CliKind::Copilot => config.copilot_bin.clone(),
     }
 }
 
@@ -867,6 +868,31 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 models: merged,
                 hint,
                 source: Some("claude settings + aliases".to_string()),
+                error: None,
+            }
+        }
+        CliKind::Copilot => {
+            let help_probe = run_cli_query(&bin_path, &["--help"]).await;
+            let (models, help_line) = match help_probe {
+                Ok((_, stdout, stderr)) => {
+                    let combined = format!("{stdout}\n{stderr}");
+                    parse_cli_help_models(&combined)
+                }
+                Err(_) => (Vec::new(), None),
+            };
+            let hint = match help_line {
+                Some(line) => format!(
+                    "`copilot` does not expose a live model list; leave blank for the CLI default or type a model ID. CLI help: {line}"
+                ),
+                None => "`copilot` does not expose a live model list; leave blank for the CLI default or type a model ID.".to_string(),
+            };
+            ProviderModels {
+                provider: provider_name,
+                available: true,
+                supports_live_list: false,
+                models,
+                hint,
+                source: Some("copilot --help".to_string()),
                 error: None,
             }
         }

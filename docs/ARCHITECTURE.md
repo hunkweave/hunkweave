@@ -18,7 +18,7 @@ flowchart LR
 
 1. **Collection & Deterministic Ledger (`hunkweave-core`)**: Git diffs are collected across one or more repositories or PRs, normalized, checked by Secret Guard and noise folding, and indexed into a `HunkLedger` using stable content hashes.
 2. **Optional Static Graph (`hunkweave-ast`)**: When `ast-hybrid` is selected, `tree-sitter` parses changed Rust, TypeScript, and JavaScript files locally to extract symbols and verified static dependency edges.
-3. **Analysis & Interactive AI (`hunkweave-ai`)**: Analyzers (`digest-ai`, `ast-hybrid`, or offline `none`) organize hunks into chapters with story flow and dependency edges. Provider CLIs (`claude`, `codex`, `agy`) are invoked via isolated temporary directories with tool execution disabled.
+3. **Analysis & Interactive AI (`hunkweave-ai`)**: Analyzers (`digest-ai`, `ast-hybrid`, or offline `none`) organize hunks into chapters with story flow and dependency edges. Provider CLIs (`claude`, `codex`, `agy`, `copilot`) are invoked via isolated temporary directories with tool execution disabled.
 4. **Verification (`hunkweave-core::verifier`)**: Every non-excluded hunk in the ledger is checked against the generated plan so no hunk is silently dropped or duplicated.
 5. **Local Server & UI (`hunkweave-server` + `web/`)**: An Axum server bound strictly to `127.0.0.1` serves the embedded SPA and authenticated HTTP/SSE endpoints backed by SQLite (`state.db`).
 

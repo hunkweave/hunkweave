@@ -129,7 +129,8 @@ pub async fn list_provider_models(
                     available: false,
                     supports_live_list: false,
                     models: Vec::new(),
-                    hint: "No AI CLI (`claude`, `codex`, `agy`) was found on PATH.".to_string(),
+                    hint: "No AI CLI (`claude`, `codex`, `agy`, `copilot`) was found on PATH."
+                        .to_string(),
                     source: None,
                     error: Some("no AI provider CLI is available".to_string()),
                 }));
@@ -137,12 +138,15 @@ pub async fn list_provider_models(
             match first.as_str() {
                 "claude" => CliKind::Claude,
                 "codex" => CliKind::Codex,
-                _ => CliKind::Agy,
+                "agy" => CliKind::Agy,
+                "copilot" => CliKind::Copilot,
+                _ => unreachable!("auto_provider only returns known provider names"),
             }
         }
         ProviderChoice::Claude => CliKind::Claude,
         ProviderChoice::Codex => CliKind::Codex,
         ProviderChoice::Agy => CliKind::Agy,
+        ProviderChoice::Copilot => CliKind::Copilot,
     };
     Ok(Json(
         state.cached_provider_models(kind, query.refresh).await,
@@ -157,6 +161,7 @@ pub async fn detect_providers(config: &Config) -> Vec<ProviderStatus> {
         ("claude", &config.claude_bin),
         ("codex", &config.codex_bin),
         ("agy", &config.agy_bin),
+        ("copilot", &config.copilot_bin),
     ] {
         statuses.push(ProviderStatus {
             name: name.to_string(),

@@ -12,6 +12,7 @@ const DEFAULT_PROVIDER: &str = "auto";
 const DEFAULT_CLAUDE_BIN: &str = "claude";
 const DEFAULT_CODEX_BIN: &str = "codex";
 const DEFAULT_AGY_BIN: &str = "agy";
+const DEFAULT_COPILOT_BIN: &str = "copilot";
 const DEFAULT_EDITOR_URI_TEMPLATE: &str = "vscode://file/{abs_path}:{line}";
 const DEFAULT_CLI_TIMEOUT_SECS: u64 = 300;
 const DEFAULT_BULK_LINE_THRESHOLD: usize = 1500;
@@ -63,6 +64,7 @@ pub struct Config {
     pub claude_bin: String,
     pub codex_bin: String,
     pub agy_bin: String,
+    pub copilot_bin: String,
     pub editor_uri_template: String,
     pub cli_timeout_secs: u64,
     pub bulk_line_threshold: usize,
@@ -78,6 +80,7 @@ impl Default for Config {
             claude_bin: DEFAULT_CLAUDE_BIN.to_string(),
             codex_bin: DEFAULT_CODEX_BIN.to_string(),
             agy_bin: DEFAULT_AGY_BIN.to_string(),
+            copilot_bin: DEFAULT_COPILOT_BIN.to_string(),
             editor_uri_template: DEFAULT_EDITOR_URI_TEMPLATE.to_string(),
             cli_timeout_secs: DEFAULT_CLI_TIMEOUT_SECS,
             bulk_line_threshold: DEFAULT_BULK_LINE_THRESHOLD,

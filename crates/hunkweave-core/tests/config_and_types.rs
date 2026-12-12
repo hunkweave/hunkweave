@@ -18,6 +18,7 @@ fn config_default_has_expected_values() {
     assert_eq!(cfg.claude_bin, "claude");
     assert_eq!(cfg.codex_bin, "codex");
     assert_eq!(cfg.agy_bin, "agy");
+    assert_eq!(cfg.copilot_bin, "copilot");
     assert_eq!(cfg.cli_timeout_secs, 300);
     assert_eq!(cfg.bulk_line_threshold, 1500);
     assert_eq!(cfg.default_strategy, "digest-ai");
@@ -31,11 +32,13 @@ fn config_from_toml_str_overrides_expected_fields() {
 default_strategy = "ast-hybrid"
 editor_uri_template = "cursor://file/{abs_path}:{line}"
 custom_sensitive_globs = ["**/internal_keys/*.json", "*.vault"]
+copilot_bin = "/opt/copilot"
 "#;
 
     let cfg = Config::from_toml_str(raw).expect("valid TOML config should parse");
     assert_eq!(cfg.default_strategy, "ast-hybrid");
     assert_eq!(cfg.editor_uri_template, "cursor://file/{abs_path}:{line}");
+    assert_eq!(cfg.copilot_bin, "/opt/copilot");
     assert_eq!(
         cfg.custom_sensitive_globs,
         vec!["**/internal_keys/*.json".to_string(), "*.vault".to_string()]

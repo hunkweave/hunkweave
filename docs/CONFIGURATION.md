@@ -28,6 +28,7 @@ default_provider = "auto"
 claude_bin = "claude"
 codex_bin = "codex"
 agy_bin = "agy"
+copilot_bin = "copilot"
 
 editor_uri_template = "vscode://file/{abs_path}:{line}"
 cli_timeout_secs = 300
@@ -40,11 +41,12 @@ custom_sensitive_globs = ["**/secrets/**"]
 | Key | Default | Description |
 | --- | --- | --- |
 | `default_strategy` | `"digest-ai"` | Default analysis strategy: `"digest-ai"`, `"ast-hybrid"`, or `"none"`. |
-| `default_provider` | `"auto"` | Default AI CLI provider: `"auto"`, `"claude"`, `"codex"`, or `"agy"`. |
+| `default_provider` | `"auto"` | Default AI CLI provider: `"auto"`, `"claude"`, `"codex"`, `"agy"`, or `"copilot"`. |
 | `default_model` | unset (`None`) | Optional default model identifier passed to the selected AI provider. |
 | `claude_bin` | `"claude"` | Executable name or absolute path for the Claude CLI. |
 | `codex_bin` | `"codex"` | Executable name or absolute path for the Codex CLI. |
 | `agy_bin` | `"agy"` | Executable name or absolute path for the Antigravity (`agy`) CLI. |
+| `copilot_bin` | `"copilot"` | Executable name or absolute path for the GitHub Copilot CLI. |
 | `editor_uri_template` | `"vscode://file/{abs_path}:{line}"` | URI template for "Open in Editor" links. Supports `{abs_path}` and `{line}`. |
 | `cli_timeout_secs` | `300` | Subprocess timeout in seconds for AI CLI invocations. |
 | `bulk_line_threshold` | `1500` | Line-count threshold above which non-code/bulk changes are automatically folded. |
@@ -133,7 +135,7 @@ Available on `hunkweave` and `hunkweave pr`:
 | `--exclude <GLOB>` | Exclude changed files matching `.gitignore`-style globs before analysis (repeatable). |
 | `--intent <TEXT>` | Freeform reviewer intent text appended to spec context. |
 | `--strategy <STRATEGY>` | Override analysis strategy: `digest-ai`, `ast-hybrid`, or `none`. |
-| `--provider <PROVIDER>` | Override AI provider: `auto`, `claude`, `codex`, or `agy`. |
+| `--provider <PROVIDER>` | Override AI provider: `auto`, `claude`, `codex`, `agy`, or `copilot`. |
 | `--model <MODEL>` | Override the model used by the selected AI provider. |
 | `--session <NAME>` | Named review session override. |
 | `--port <PORT>` | Local HTTP bind port on `127.0.0.1` (`0` = ephemeral). |
@@ -208,6 +210,6 @@ hunkweave upgrade [--version <TAG>] [--prerelease] [--check] [--force]
 
 ## AI Providers & Offline Mode
 
-- **`auto` (default)**: Automatically selects an available local CLI provider (`claude`, `codex`, or `agy`).
-- **Explicit provider**: Pass `--provider claude`, `--provider codex`, or `--provider agy` (or set `default_provider` in `config.toml`), optionally paired with `--model <MODEL>`.
+- **`auto` (default)**: Automatically selects an available local CLI provider (`claude`, `codex`, `agy`, or `copilot`), in that order.
+- **Explicit provider**: Pass `--provider claude`, `--provider codex`, `--provider agy`, or `--provider copilot` (or set `default_provider` in `config.toml`), optionally paired with `--model <MODEL>`.
 - **Zero-token offline mode**: Pass `--strategy none` (or set `default_strategy = "none"`) to group hunks deterministically by repository and file role with no AI CLI calls.

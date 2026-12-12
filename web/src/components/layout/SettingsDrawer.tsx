@@ -19,9 +19,9 @@ import {
 } from "../ui/Icons";
 import { ModelPicker } from "../ui/ModelPicker";
 
-const RUNTIME_PROVIDERS = ["auto", "claude", "codex", "agy"] as const;
+const RUNTIME_PROVIDERS = ["auto", "claude", "codex", "agy", "copilot"] as const;
 const STRATEGIES = ["digest-ai", "ast-hybrid", "none"] as const;
-const ANALYSIS_PROVIDERS = ["auto", "claude", "codex", "agy", "none"] as const;
+const ANALYSIS_PROVIDERS = ["auto", "claude", "codex", "agy", "copilot", "none"] as const;
 
 const STRATEGY_HELP: Record<string, string> = {
   "digest-ai": "AI reads compact digests of every hand-written hunk (any language)",

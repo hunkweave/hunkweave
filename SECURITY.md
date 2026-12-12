@@ -8,7 +8,7 @@
 - **Host, Origin & CSRF defense**: All requests validate the `Host` header against `127.0.0.1`/`localhost` and the bound port, and state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) enforce strict `Origin`/`Referer` matching unless authenticated with a `Bearer` launch token.
 - **Constant-time authentication**: Session cookies are `HttpOnly; SameSite=Strict` and port-scoped; launch tokens and Bearer tokens use 256-bit random values compared in constant time via BLAKE3 + `subtle`.
 - **Secret Guard**: `.env*`, private key files, certificates, and custom sensitive globs are flagged as sensitive, stripped from AI prompts (`digest-ai`, `ast-hybrid`), blocked from `Explain Selection`, rejected as `--spec` inputs, and redacted in agent-fix prompt exports.
-- **AI subprocess isolation**: Provider CLIs (`claude`, `codex`, `agy`) are spawned in an isolated temporary directory with tool execution disabled, session markers scrubbed, and process-group cleanup (`SIGKILL`) on timeout.
+- **AI subprocess isolation**: Provider CLIs (`claude`, `codex`, `agy`, `copilot`) are spawned in an isolated temporary directory with tool execution disabled, session markers scrubbed, and process-group cleanup (`SIGKILL`) on timeout.
 - **XSS & HTML sandboxing**: Explain interactive widgets are sanitized structurally with `lol_html` + strict CSP inside `<iframe sandbox="allow-scripts" referrerPolicy="no-referrer">`; Mermaid diagrams render inside zero-capability `<iframe sandbox="">`; Markdown renders as pure React nodes without `dangerouslySetInnerHTML`; editor links enforce a strict scheme allowlist.
 - **Private local storage**: SQLite persistence (`state.db`) and cloned PR caches are created with user-private Unix permissions (`0600` files / `0700` directories).
 

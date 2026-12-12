@@ -539,7 +539,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(screen.getByRole("button", { name: "Explain" })).toBeDisabled();
   });
 
-  it("restricts Provider selector to auto/claude/codex/agy/none and resolves changedNotes via Resolve All", async () => {
+  it("restricts Provider selector to supported CLIs and none, and resolves changedNotes via Resolve All", async () => {
     const api = makeMockApi(makeFixtureSession());
     render(<App api={api} />);
 
@@ -554,6 +554,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(optionValues).toContain("claude");
     expect(optionValues).toContain("codex");
     expect(optionValues).toContain("agy");
+    expect(optionValues).toContain("copilot");
     expect(optionValues).toContain("none");
     expect(optionValues).toContain("mock");
     expect(optionValues).not.toContain("gemini");

@@ -658,12 +658,17 @@ fn deterministic_none_plan_covers_100_percent_without_ai() {
 }
 
 #[tokio::test]
-async fn resolve_provider_only_supports_claude_codex_and_agy() {
+async fn resolve_provider_supports_copilot_alongside_existing_clis() {
     let config = Config::default();
 
-    // 1. Auto prefers `claude` -> `codex` -> `agy`
+    // 1. Auto preserves existing precedence, then falls back to `copilot`.
     let probe_all = FakeProbe {
-        clis: HashSet::from(["claude".to_string(), "codex".to_string(), "agy".to_string()]),
+        clis: HashSet::from([
+            "claude".to_string(),
+            "codex".to_string(),
+            "agy".to_string(),
+            "copilot".to_string(),
+        ]),
     };
     let p1 = resolve_provider_with(ProviderChoice::Auto, None, &config, &probe_all)
         .await
@@ -689,12 +694,21 @@ async fn resolve_provider_only_supports_claude_codex_and_agy() {
     assert_eq!(p3.kind(), ProviderKind::CliPassthrough);
     assert_eq!(p3.name(), "agy");
 
-    // 2. Explicit `claude`, `codex`, `agy` / `antigravity` resolve cleanly
+    let probe_copilot = FakeProbe {
+        clis: HashSet::from(["copilot".to_string()]),
+    };
+    let p4 = resolve_provider_with(ProviderChoice::Auto, None, &config, &probe_copilot)
+        .await
+        .unwrap();
+    assert_eq!(p4.name(), "copilot");
+
+    // 2. Explicit provider names resolve cleanly.
     for (raw, expected) in [
         ("claude", "claude"),
         ("codex", "codex"),
         ("agy", "agy"),
         ("antigravity", "agy"),
+        ("copilot", "copilot"),
     ] {
         let choice = ProviderChoice::from_str(raw).unwrap();
         let resolved = resolve_provider_with(choice, None, &config, &probe_agy)
@@ -713,7 +727,7 @@ async fn resolve_provider_only_supports_claude_codex_and_agy() {
         );
     }
 
-    // 4. Error when none of claude/codex/agy are available
+    // 4. Error when none of the supported CLI providers are available.
     let probe_none = FakeProbe {
         clis: HashSet::new(),
     };
@@ -722,6 +736,37 @@ async fn resolve_provider_only_supports_claude_codex_and_agy() {
         .err()
         .expect("expected error when no provider available");
     assert!(matches!(err, AiError::ProviderNotFound(_)));
+}
+
+#[tokio::test]
+async fn copilot_cli_uses_piped_prompt_and_model_flag() {
+    let tmp = TempDir::new().unwrap();
+    let args_capture = tmp.path().join("copilot_args.txt");
+    let stdin_capture = tmp.path().join("copilot_stdin.txt");
+    let script = write_executable_script(
+        tmp.path(),
+        "mock_copilot.sh",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\ncat > \"{}\"\nprintf 'Copilot response\\n'\n",
+            args_capture.display(),
+            stdin_capture.display()
+        ),
+    );
+
+    let response = CliPassthroughProvider::new(CliKind::Copilot, script)
+        .with_model(Some("gpt-4.1".to_string()))
+        .complete_text("SYSTEM_MARKER", "USER_MARKER")
+        .await
+        .unwrap();
+
+    assert_eq!(response.text.trim(), "Copilot response");
+    assert_eq!(
+        fs::read_to_string(args_capture).unwrap(),
+        "--silent\n--available-tools=__none__\n--disable-builtin-mcps\n--no-custom-instructions\n--no-ask-user\n--model\ngpt-4.1\n"
+    );
+    let prompt = fs::read_to_string(stdin_capture).unwrap();
+    assert!(prompt.contains("SYSTEM_MARKER"));
+    assert!(prompt.contains("USER_MARKER"));
 }
 
 #[tokio::test]

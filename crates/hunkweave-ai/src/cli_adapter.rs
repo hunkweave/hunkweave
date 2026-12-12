@@ -120,6 +120,7 @@ pub enum CliKind {
     Claude,
     Codex,
     Agy,
+    Copilot,
 }
 
 impl CliKind {
@@ -129,11 +130,12 @@ impl CliKind {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Agy => "agy",
+            Self::Copilot => "copilot",
         }
     }
 }
 
-/// `AiProvider` implementation piping prompts via stdin to local coding CLIs (`claude`, `codex`, `agy`).
+/// `AiProvider` implementation piping prompts via stdin to local coding CLIs.
 #[derive(Clone)]
 pub struct CliPassthroughProvider {
     cli_kind: CliKind,
@@ -230,11 +232,22 @@ impl CliPassthroughProvider {
                 "--settings".to_string(),
                 r#"{"toolPermission":"strict"}"#.to_string(),
             ],
+            // Copilot CLI treats piped stdin as a non-interactive prompt. An unmatched tool
+            // name disables all tools; an empty --available-tools value enables the defaults.
+            CliKind::Copilot => [
+                "--silent",
+                "--available-tools=__none__",
+                "--disable-builtin-mcps",
+                "--no-custom-instructions",
+                "--no-ask-user",
+            ]
+            .map(str::to_string)
+            .to_vec(),
         };
 
         if let Some(model) = &self.model {
             match self.cli_kind {
-                CliKind::Claude | CliKind::Agy => {
+                CliKind::Claude | CliKind::Agy | CliKind::Copilot => {
                     args.push("--model".to_string());
                     args.push(model.clone());
                 }

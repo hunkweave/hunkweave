@@ -49,7 +49,9 @@ pub async fn api_health(State(state): State<Arc<AppState>>) -> Json<HealthRespon
         server_version: env!("CARGO_PKG_VERSION").to_string(),
         embed_ui: cfg!(feature = "embed-ui"),
         open_reviews: state.reviews.len(),
-        providers: ["claude", "codex", "agy"].map(String::from).to_vec(),
+        providers: ["claude", "codex", "agy", "copilot"]
+            .map(String::from)
+            .to_vec(),
     })
 }
 

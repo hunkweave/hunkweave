@@ -26,7 +26,7 @@ Story-driven local code review across single or multi-repository diffs, pull req
 - **Rust** `>= 1.88` (2024 edition)
 - **Node.js** `>= 20` and **pnpm** (to build the web UI embedded in the binary)
 - **Git**
-- Optional AI CLI providers (for `digest-ai` / `ast-hybrid` / Explain): `claude`, `codex`, or `agy`
+- Optional AI CLI providers (for `digest-ai` / `ast-hybrid` / Explain): `claude`, `codex`, `agy`, or GitHub `copilot`
 - Optional PR metadata CLIs (for `hunkweave pr`): `gh` or `glab`
 
 ## Install
@@ -108,7 +108,7 @@ You can also place a `.gitignore`-syntax `.hunkweaveignore` file at the root of 
 | --- | --- |
 | `hunkweave-core` | Git diff collection, secret guard, bulk/generated noise detection, SQLite store, verifier, `lol_html` sanitizer |
 | `hunkweave-ast` | `tree-sitter` symbol & static dependency graph extraction |
-| `hunkweave-ai` | `claude` / `codex` / `agy` CLI passthrough adapters, `digest-ai` & `ast-hybrid` analyzers, Explain generator |
+| `hunkweave-ai` | `claude` / `codex` / `agy` / GitHub `copilot` CLI passthrough adapters, `digest-ai` & `ast-hybrid` analyzers, Explain generator |
 | `hunkweave-server` | Loopback-only Axum HTTP/SSE server, CSRF/auth middleware, embedded UI (`embed-ui` feature) |
 | `hunkweave-cli` | CLI binary (`hunkweave`, `pr`, `bench`, `serve`) |
 | `web/` | React 19 + TypeScript + Vite + Tailwind web cockpit |

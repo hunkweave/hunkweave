@@ -165,7 +165,7 @@ async fn start_context_reports_defaults_providers_and_last_choice() {
         .iter()
         .map(|p| p["name"].as_str().expect("name"))
         .collect();
-    assert_eq!(names, ["claude", "codex", "agy"]);
+    assert_eq!(names, ["claude", "codex", "agy", "copilot"]);
     assert_eq!(body["last_analysis"], Value::Null);
 
     let choice = json!({"strategy": "digest-ai", "provider": "codex", "model": "gpt-x"});
@@ -780,6 +780,7 @@ fn offline_config(dir: &Path) -> Config {
         claude_bin: missing("claude"),
         codex_bin: missing("codex"),
         agy_bin: missing("agy"),
+        copilot_bin: missing("copilot"),
         ..Config::default()
     }
 }
@@ -1692,8 +1693,19 @@ async fn provider_models_route_discovers_fake_cli_and_validates_query() {
     perms.set_mode(0o755);
     fs::set_permissions(&fake_agy, perms).unwrap();
 
+    let fake_copilot = dir.path().join("fake-copilot");
+    fs::write(
+        &fake_copilot,
+        "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then printf '  --model MODEL  Choose a model\n'; fi\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&fake_copilot).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_copilot, perms).unwrap();
+
     let cfg = Config {
         agy_bin: fake_agy.to_string_lossy().to_string(),
+        copilot_bin: fake_copilot.to_string_lossy().to_string(),
         ..Config::default()
     };
     let env = Env::serve(dir, cfg).await;
@@ -1715,6 +1727,13 @@ async fn provider_models_route_discovers_fake_cli_and_validates_query() {
     assert_eq!(ok["supports_live_list"], json!(true));
     assert_eq!(ok["models"][0]["id"], json!("model-one"));
     assert_eq!(ok["models"][1]["label"], json!("Model Two"));
+
+    let (status, copilot) = env.get("/api/providers/models?provider=copilot").await;
+    assert_eq!(status, 200, "{copilot}");
+    assert_eq!(copilot["provider"], json!("copilot"));
+    assert_eq!(copilot["available"], json!(true));
+    assert_eq!(copilot["supports_live_list"], json!(false));
+    assert_eq!(copilot["source"], json!("copilot --help"));
 }
 
 #[tokio::test]
@@ -1898,7 +1917,10 @@ async fn v1_health_requires_auth_and_reports_capabilities() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["api_version"], json!(1));
     assert_eq!(body["embed_ui"], json!(true));
-    assert_eq!(body["providers"], json!(["claude", "codex", "agy"]));
+    assert_eq!(
+        body["providers"],
+        json!(["claude", "codex", "agy", "copilot"])
+    );
 }
 
 #[tokio::test]

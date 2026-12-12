@@ -78,6 +78,7 @@ pub enum ProviderChoice {
     Claude,
     Codex,
     Agy,
+    Copilot,
 }
 
 impl ProviderChoice {
@@ -88,6 +89,7 @@ impl ProviderChoice {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Agy => "agy",
+            Self::Copilot => "copilot",
         }
     }
 }
@@ -107,8 +109,9 @@ impl FromStr for ProviderChoice {
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
             "agy" | "antigravity" => Ok(Self::Agy),
+            "copilot" => Ok(Self::Copilot),
             other => Err(AiError::Config(format!(
-                "unknown provider '{other}' (supported: auto, claude, codex, agy)"
+                "unknown provider '{other}' (supported: auto, claude, codex, agy, copilot)"
             ))),
         }
     }
@@ -239,7 +242,7 @@ pub async fn resolve_provider_with_session_pool(
 /// Resolves an `AiProvider` using an injectable CLI availability probe.
 ///
 /// Precedence for `ProviderChoice::Auto`:
-/// Installed CLI binaries (`claude` -> `codex` -> `agy`).
+/// Installed CLI binaries (`claude` -> `codex` -> `agy` -> `copilot`).
 pub async fn resolve_provider_with(
     choice: ProviderChoice,
     model: Option<&str>,
@@ -285,11 +288,13 @@ async fn resolve_provider_with_options(
         ProviderChoice::Claude => Ok(build_provider(CliKind::Claude, &config.claude_bin)),
         ProviderChoice::Codex => Ok(build_provider(CliKind::Codex, &config.codex_bin)),
         ProviderChoice::Agy => Ok(build_provider(CliKind::Agy, &config.agy_bin)),
+        ProviderChoice::Copilot => Ok(build_provider(CliKind::Copilot, &config.copilot_bin)),
         ProviderChoice::Auto => {
             for (kind, bin) in [
                 (CliKind::Claude, &config.claude_bin),
                 (CliKind::Codex, &config.codex_bin),
                 (CliKind::Agy, &config.agy_bin),
+                (CliKind::Copilot, &config.copilot_bin),
             ] {
                 if probe.is_cli_available(bin).await {
                     return Ok(build_provider(kind, bin));
@@ -297,7 +302,7 @@ async fn resolve_provider_with_options(
             }
 
             Err(AiError::ProviderNotFound(
-                "no installed CLI provider found (checked: claude, codex, agy); pass --strategy none for offline grouping"
+                "no installed CLI provider found (checked: claude, codex, agy, copilot); pass --strategy none for offline grouping"
                     .into(),
             ))
         }
