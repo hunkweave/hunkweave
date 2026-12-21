@@ -10,11 +10,13 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.ex.FakeFileType
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import java.beans.PropertyChangeListener
+import java.net.URLDecoder
 import javax.swing.Icon
 import javax.swing.JComponent
 
@@ -29,10 +31,20 @@ private object HunkweaveCockpitFileType : FakeFileType() {
 }
 
 class HunkweaveCockpitVirtualFile(
-    @Volatile var routePath: String = "/"
-) : LightVirtualFile("Hunkweave Cockpit", HunkweaveCockpitFileType, "") {
-    override fun equals(other: Any?): Boolean = other is HunkweaveCockpitVirtualFile
-    override fun hashCode(): Int = javaClass.hashCode()
+    @Volatile var routePath: String = "/",
+    val tabKey: String = cockpitTabKey(routePath)
+) : LightVirtualFile(
+    if (tabKey == "start") {
+        "Hunkweave Start"
+    } else {
+        "Hunkweave ${tabKey.removePrefix("review:").take(8)}"
+    },
+    HunkweaveCockpitFileType,
+    ""
+) {
+    override fun equals(other: Any?): Boolean =
+        other is HunkweaveCockpitVirtualFile && tabKey == other.tabKey
+    override fun hashCode(): Int = tabKey.hashCode()
 }
 
 class HunkweaveCockpitFileEditor(
@@ -46,9 +58,21 @@ class HunkweaveCockpitFileEditor(
         panel.navigate(path)
     }
 
+    fun addContextItem(name: String, content: String) {
+        panel.addContextItem(name, content)
+    }
+
+    fun addContextToReview(reviewId: String, name: String, content: String) {
+        panel.addContextToReview(reviewId, name, content)
+    }
+
+    fun focusNote(noteId: String, hunkId: String?, contentHash: String?) {
+        panel.focusNote(noteId, hunkId, contentHash)
+    }
+
     override fun getComponent(): JComponent = panel.component
     override fun getPreferredFocusedComponent(): JComponent = panel.component
-    override fun getName(): String = "Hunkweave Cockpit"
+    override fun getName(): String = vFile.name
     override fun getFile(): VirtualFile = vFile
     override fun isModified(): Boolean = false
     override fun isValid(): Boolean = true
@@ -72,22 +96,106 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
     override fun getPolicy(): FileEditorPolicy = FileEditorPolicy.HIDE_DEFAULT_EDITOR
 
     companion object {
-        fun openOrNavigate(project: Project, routePath: String = "/") {
+        private fun withRunningServer(project: Project, action: () -> Unit) {
             ApplicationManager.getApplication().executeOnPooledThread {
-                HunkweaveServerService.getInstance(project).ensureRunning()
-                ApplicationManager.getApplication().invokeLater {
-                    val fem = FileEditorManager.getInstance(project)
-                    val existingFile = fem.openFiles.filterIsInstance<HunkweaveCockpitVirtualFile>().firstOrNull()
-                    if (existingFile != null) {
-                        OpenFileDescriptor(project, existingFile).navigate(true)
-                        fem.getAllEditors(existingFile)
-                            .filterIsInstance<HunkweaveCockpitFileEditor>()
-                            .forEach { it.navigate(routePath) }
-                    } else {
-                        OpenFileDescriptor(project, HunkweaveCockpitVirtualFile(routePath)).navigate(true)
+                try {
+                    HunkweaveServerService.getInstance(project).ensureRunning()
+                    ApplicationManager.getApplication().invokeLater {
+                        if (project.isDisposed) return@invokeLater
+                        try {
+                            action()
+                        } catch (error: Exception) {
+                            Messages.showErrorDialog(
+                                project,
+                                "Could not open the Hunkweave Start Screen: ${error.message ?: error}",
+                                "Hunkweave"
+                            )
+                        }
+                    }
+                } catch (error: Exception) {
+                    ApplicationManager.getApplication().invokeLater {
+                        if (project.isDisposed) return@invokeLater
+                        Messages.showErrorDialog(
+                            project,
+                            "Could not start the Hunkweave server: ${error.message ?: error}",
+                            "Hunkweave"
+                        )
                     }
                 }
             }
         }
+
+        fun addContextToNewReview(project: Project, name: String, content: String) {
+            withRunningServer(project) {
+                val fem = FileEditorManager.getInstance(project)
+                val startFile = fem.openFiles
+                    .filterIsInstance<HunkweaveCockpitVirtualFile>()
+                    .firstOrNull { it.tabKey == "start" }
+                    ?: HunkweaveCockpitVirtualFile("/")
+                val editors = fem.openFile(startFile, true)
+                    .filterIsInstance<HunkweaveCockpitFileEditor>()
+                editors.forEach { it.addContextItem(name, content) }
+            }
+        }
+
+        fun addContextToReview(project: Project, reviewId: String, name: String, content: String) {
+            withRunningServer(project) {
+                val fem = FileEditorManager.getInstance(project)
+                val startFile = fem.openFiles
+                    .filterIsInstance<HunkweaveCockpitVirtualFile>()
+                    .firstOrNull { it.tabKey == "start" }
+                    ?: HunkweaveCockpitVirtualFile("/")
+                fem.openFile(startFile, true)
+                    .filterIsInstance<HunkweaveCockpitFileEditor>()
+                    .forEach { it.addContextToReview(reviewId, name, content) }
+            }
+        }
+
+        fun openOrNavigate(
+            project: Project,
+            routePath: String = "/",
+            focusNoteId: String? = null,
+            focusHunkId: String? = null,
+            focusContentHash: String? = null
+        ) {
+            val tabKey = cockpitTabKey(routePath)
+            withRunningServer(project) {
+                val fem = FileEditorManager.getInstance(project)
+                val existingFile = fem.openFiles
+                    .filterIsInstance<HunkweaveCockpitVirtualFile>()
+                    .firstOrNull { it.tabKey == tabKey }
+                if (existingFile != null) {
+                    OpenFileDescriptor(project, existingFile).navigate(true)
+                    fem.getAllEditors(existingFile)
+                        .filterIsInstance<HunkweaveCockpitFileEditor>()
+                        .forEach {
+                            it.navigate(routePath)
+                            if (focusNoteId != null) {
+                                it.focusNote(focusNoteId, focusHunkId, focusContentHash)
+                            }
+                        }
+                } else {
+                    val file = HunkweaveCockpitVirtualFile(routePath)
+                    fem.openFile(file, true)
+                        .filterIsInstance<HunkweaveCockpitFileEditor>()
+                        .forEach {
+                            if (focusNoteId != null) {
+                                it.focusNote(focusNoteId, focusHunkId, focusContentHash)
+                            }
+                        }
+                }
+            }
+        }
     }
+}
+
+private fun cockpitTabKey(routePath: String): String {
+    val encodedId = Regex("^/r/([^/?#]+)")
+        .find(routePath)
+        ?.groupValues
+        ?.get(1)
+        ?: return "start"
+    val reviewId = runCatching { URLDecoder.decode(encodedId, Charsets.UTF_8) }
+        .getOrDefault(encodedId)
+    return if (reviewId.isBlank()) "start" else "review:$reviewId"
 }

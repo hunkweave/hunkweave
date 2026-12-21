@@ -549,18 +549,36 @@ impl AppState {
     }
 
     /// Persists the review's selection, then holds it in memory.
+    /// Serialized per review id so concurrent opens, renames, and deletes cannot interleave.
     pub async fn open_review(&self, review: Review) -> Result<Arc<Review>, CoreError> {
+        let id = review.id.clone();
+        let lock = self.rebuild_lock(&id);
+        let result = {
+            let _guard = lock.lock().await;
+            self.open_review_locked(review).await
+        };
+        self.release_rebuild_lock(&id, lock);
+        result
+    }
+
+    /// Call only while holding `self.rebuild_lock(&review.id)`.
+    async fn open_review_locked(&self, review: Review) -> Result<Arc<Review>, CoreError> {
+        if let Some(saved_title) = self.store.load_review_title(&review.id)?
+            && !saved_title.trim().is_empty()
+        {
+            review.set_title(saved_title);
+        }
         review.persist_selection()?;
         // The same selection opened again refreshes the open review, so other tabs see a new revision.
         if let Some(existing) = self.reviews.get(&review.id) {
             existing.apply_options_from(&review).await;
             existing.replace_data((*review.data()).clone()).await;
             existing.settle_plan_offline().await;
-            eprintln!("[hunkweave] reopened review: {}", existing.title);
+            eprintln!("[hunkweave] reopened review: {}", existing.title());
             crate::routes::record_progress(&existing);
             return Ok(existing);
         }
-        eprintln!("[hunkweave] opened review: {}", review.title);
+        eprintln!("[hunkweave] opened review: {}", review.title());
         let review = self.reviews.insert(review);
         crate::routes::record_progress(&review);
         Ok(review)
@@ -662,6 +680,46 @@ impl AppState {
         }
     }
 
+    pub(crate) async fn rename_saved_review(
+        &self,
+        id: &str,
+        title: &str,
+    ) -> Result<bool, CoreError> {
+        let lock = self.rebuild_lock(id);
+        let result = {
+            let _guard = lock.lock().await;
+            match self.store.rename_recent_review(id, title) {
+                Ok(renamed) => {
+                    if renamed && let Some(review) = self.reviews.get(id) {
+                        review.set_title(title);
+                    }
+                    Ok(renamed)
+                }
+                Err(err) => Err(err),
+            }
+        };
+        self.release_rebuild_lock(id, lock);
+        result
+    }
+
+    pub(crate) async fn delete_saved_review(&self, id: &str) -> Result<bool, CoreError> {
+        let lock = self.rebuild_lock(id);
+        let result = {
+            let _guard = lock.lock().await;
+            match self.store.delete_recent_review(id) {
+                Ok(deleted) => {
+                    if deleted {
+                        self.reviews.close(id);
+                    }
+                    Ok(deleted)
+                }
+                Err(err) => Err(err),
+            }
+        };
+        self.release_rebuild_lock(id, lock);
+        result
+    }
+
     /// Re-collects a saved review (fetching its PRs) and opens it. Call under the id's lock.
     async fn rebuild(&self, id: &str) -> Result<Arc<Review>, ReviewLookupError> {
         // Read again: a rebuild that held the lock before may have saved a fresh selection.
@@ -695,9 +753,13 @@ impl AppState {
             config.default_model = selection.model.clone();
         }
 
+        let title = self
+            .store
+            .load_review_title(id)?
+            .unwrap_or_else(|| selection.title());
         let review = Review::new(
             id,
-            selection.title(),
+            title,
             selection,
             data,
             self.store.clone(),
@@ -707,7 +769,7 @@ impl AppState {
         );
         review.settle_plan_offline().await;
         // Saving again also updates last_opened_at for Recent reviews.
-        Ok(self.open_review(review).await?)
+        Ok(self.open_review_locked(review).await?)
     }
 }
 
@@ -722,6 +784,9 @@ pub fn generate_secret_hex() -> String {
     hex
 }
 
+/// Allows the advertised 8 MiB context payload plus JSON escaping overhead.
+const CONTEXT_BODY_LIMIT: usize = 12 * 1024 * 1024;
+
 /// Builds the full `axum::Router` with Host/CSRF protection, `/auth`, authenticated `/api/*`, and embedded SPA fallback.
 pub fn build_router(state: Arc<AppState>) -> Router {
     let review_routes = Router::new()
@@ -730,6 +795,24 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/revision", get(get_revision))
         .route("/watch", get(watch_review))
         .route("/refresh", post(refresh_review))
+        .route(
+            "/fork/preview",
+            post(crate::start::preview_context_fork)
+                .layer(axum::extract::DefaultBodyLimit::max(CONTEXT_BODY_LIMIT)),
+        )
+        .route(
+            "/fork",
+            post(crate::start::start_context_fork)
+                .layer(axum::extract::DefaultBodyLimit::max(CONTEXT_BODY_LIMIT)),
+        )
+        .route(
+            "/verify-version/preview",
+            post(crate::start::preview_verification_version),
+        )
+        .route(
+            "/verify-version",
+            post(crate::start::start_verification_version),
+        )
         .route("/analysis/stream", get(stream_analysis))
         .route("/analysis/rerun", post(rerun_analysis))
         .route("/file-context", get(get_file_context))
@@ -760,18 +843,36 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/providers/models", get(crate::start::list_provider_models))
         .route("/start/context", get(crate::start::start_context))
         .route(
+            "/start/draft",
+            get(crate::start::get_context_draft)
+                .put(crate::start::save_context_draft)
+                .layer(axum::extract::DefaultBodyLimit::max(CONTEXT_BODY_LIMIT)),
+        )
+        .route(
             "/repos",
             get(crate::start::list_repos).post(crate::start::add_repo),
         )
         .route("/repos/forget", post(crate::start::forget_repo))
         .route("/repos/inspect", post(crate::start::inspect_repo))
         .route("/repos/preview", post(crate::start::preview_repo))
-        .route("/start/preview", post(crate::start::preview_start))
+        .route(
+            "/start/preview",
+            post(crate::start::preview_start)
+                .layer(axum::extract::DefaultBodyLimit::max(CONTEXT_BODY_LIMIT)),
+        )
         .route("/start/preview/file", post(crate::start::preview_file_diff))
-        .route("/start", post(crate::start::start_review))
+        .route(
+            "/start",
+            post(crate::start::start_review)
+                .layer(axum::extract::DefaultBodyLimit::max(CONTEXT_BODY_LIMIT)),
+        )
         .route("/prs/lookup", post(crate::start::lookup_pr))
         .route("/prs/open", post(crate::start::list_open_prs))
         .route("/recent", get(crate::start::list_recent))
+        .route(
+            "/recent/{review_id}",
+            patch(crate::start::rename_recent_review).delete(crate::start::delete_recent_review),
+        )
         .route(
             "/groups",
             get(crate::start::list_groups).post(crate::start::create_group),
@@ -1038,7 +1139,7 @@ where
 {
     let mut rx = review.sse_tx.subscribe();
     let mut closed = review.closed_signal();
-    let title = review.title.clone();
+    let title = review.title();
     tokio::spawn(async move {
         loop {
             // Biased so lines already published are printed before the close is seen.

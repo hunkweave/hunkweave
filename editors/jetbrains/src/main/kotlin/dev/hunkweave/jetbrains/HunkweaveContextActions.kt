@@ -1,0 +1,182 @@
+package dev.hunkweave.jetbrains
+
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.ui.Messages
+import java.io.IOException
+import java.nio.ByteBuffer
+
+private data class ContextReviewTarget(
+    val id: String = "",
+    val title: String = "",
+    val open: Boolean = false
+)
+
+private fun addContextToChosenTarget(project: com.intellij.openapi.project.Project, name: String, content: String) {
+    val choice = Messages.showDialog(
+        project,
+        "Choose where to add this context.",
+        "Hunkweave Context Destination",
+        arrayOf("New review", "Existing review…"),
+        0,
+        null
+    )
+    when (choice) {
+        0 -> HunkweaveCockpitEditorProvider.addContextToNewReview(project, name, content)
+        1 -> chooseExistingReview(project, name, content)
+    }
+}
+
+private fun chooseExistingReview(
+    project: com.intellij.openapi.project.Project,
+    name: String,
+    content: String
+) {
+    ApplicationManager.getApplication().executeOnPooledThread {
+        try {
+            val response = HunkweaveServerService.getInstance(project).apiRequest("/api/recent")
+            check(response.ok) { "Could not load recent reviews (HTTP ${response.status})." }
+            val type = object : TypeToken<List<ContextReviewTarget>>() {}.type
+            val reviews: List<ContextReviewTarget> = Gson().fromJson<List<ContextReviewTarget>>(response.bodyText, type).orEmpty()
+            val openReviews = reviews.filter { it.open }
+            ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed) return@invokeLater
+                if (openReviews.isEmpty()) {
+                    Messages.showInfoMessage(project, "There are no open reviews to add context to.", "Hunkweave")
+                    return@invokeLater
+                }
+                val labels = openReviews.map { "${it.title.ifBlank { it.id }} (${it.id.take(8)})" }.toTypedArray()
+                val selected = Messages.showChooseDialog(
+                    project,
+                    "A separate review version will be created; the original review will remain unchanged.",
+                    "Hunkweave: Choose Review",
+                    null,
+                    labels,
+                    labels.first()
+                )
+                if (selected >= 0) {
+                    HunkweaveCockpitEditorProvider.addContextToReview(
+                        project,
+                        openReviews[selected].id,
+                        name,
+                        content
+                    )
+                }
+            }
+        } catch (error: Exception) {
+            ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed) return@invokeLater
+                Messages.showErrorDialog(
+                    project,
+                    "Could not load recent Hunkweave reviews: ${error.message ?: error}",
+                    "Hunkweave"
+                )
+            }
+        }
+    }
+}
+
+class AddFileContextAction : AnAction(), DumbAware {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+    override fun update(event: AnActionEvent) {
+        event.presentation.isEnabledAndVisible = event.getData(CommonDataKeys.VIRTUAL_FILE)?.isDirectory == false
+    }
+
+    override fun actionPerformed(event: AnActionEvent) {
+        val project = event.project ?: return
+        val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
+        val editor = FileEditorManager.getInstance(project)
+            .getEditors(file)
+            .filterIsInstance<TextEditor>()
+            .firstOrNull()
+        val document = editor?.editor?.document
+        val useBuffer = if (document == null) {
+            false
+        } else {
+            val choice = Messages.showDialog(
+                project,
+                "Choose which version of ${file.name} to add as context.",
+                "Hunkweave Context",
+                arrayOf("Current Editor Buffer", "Saved File", "Cancel"),
+                0,
+                null
+            )
+            when (choice) {
+                0 -> true
+                1 -> false
+                else -> return
+            }
+        }
+        val source = if (useBuffer) "current buffer" else "saved file"
+        if (useBuffer) {
+            val content = document?.text ?: return
+            if (content.isBlank()) {
+                Messages.showWarningDialog(project, "The selected file is empty.", "Hunkweave Context")
+                return
+            }
+            addContextToChosenTarget(project, "File ($source): ${file.path}", content)
+            return
+        }
+        ApplicationManager.getApplication().executeOnPooledThread {
+            try {
+                val bytes = ReadAction.compute<ByteArray, IOException> { file.contentsToByteArray() }
+                val content = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+                ApplicationManager.getApplication().invokeLater {
+                    if (project.isDisposed) return@invokeLater
+                    if (content.isBlank()) {
+                        Messages.showWarningDialog(project, "The selected file is empty.", "Hunkweave Context")
+                        return@invokeLater
+                    }
+                    addContextToChosenTarget(project, "File ($source): ${file.path}", content)
+                }
+            } catch (error: IOException) {
+                ApplicationManager.getApplication().invokeLater {
+                    if (project.isDisposed) return@invokeLater
+                    Messages.showErrorDialog(
+                        project,
+                        "Could not read the file as UTF-8 text: ${error.message ?: error}",
+                        "Hunkweave Context"
+                    )
+                }
+            }
+        }
+    }
+}
+
+class AddSelectionContextAction : AnAction(), DumbAware {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+    override fun update(event: AnActionEvent) {
+        val editor = event.getData(CommonDataKeys.EDITOR)
+        event.presentation.isEnabledAndVisible = editor?.selectionModel?.hasSelection() == true
+    }
+
+    override fun actionPerformed(event: AnActionEvent) {
+        val project = event.project ?: return
+        val editor = event.getData(CommonDataKeys.EDITOR) ?: return
+        val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
+        val selection = editor.selectionModel
+        if (!selection.hasSelection()) return
+
+        val startOffset = selection.selectionStart
+        val endOffset = selection.selectionEnd
+        val startLine = editor.document.getLineNumber(startOffset)
+        val endLine = editor.document.getLineNumber(endOffset)
+        val endColumn = endOffset - editor.document.getLineStartOffset(endLine)
+        val lastLine = if (endLine > startLine && endColumn == 0) endLine else endLine + 1
+        val name = "Selection: ${file.path}:${startLine + 1}-$lastLine"
+        val content = selection.selectedText.orEmpty()
+        if (content.isBlank()) return
+        addContextToChosenTarget(project, name, content)
+    }
+}

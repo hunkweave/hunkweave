@@ -5,20 +5,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use hunkweave_ai::analyzer::StrategyKind;
 use hunkweave_ai::provider::ProviderChoice;
 use hunkweave_core::collect::{
     ReviewData, apply_exclude_filters, collect_review_data, collect_unfiltered_review_data,
 };
 use hunkweave_core::discover::{ScopeChoice, SendSummary, send_summary};
-use hunkweave_core::selection::{ReviewSelection, normalize_exclude_globs};
+use hunkweave_core::selection::{ReviewContextItem, ReviewSelection, normalize_exclude_globs};
 use hunkweave_core::types::{CoreError, FileRole, NoiseClass};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::review::Review;
-use crate::routes::ApiError;
+use crate::routes::{ApiError, ReopenCtx};
 
 use super::prs::{canonical_pr_urls, pr_selection, remembered_repos};
 use super::repos::{RepoScopeBody, selection_for};
@@ -34,6 +34,8 @@ pub struct StartRequest {
     #[serde(flatten)]
     pub options: StartOptions,
     #[serde(default)]
+    pub context_items: Vec<ReviewContextItem>,
+    #[serde(default)]
     pub group_id: Option<String>,
     /// The fingerprint of the preview the user consented to; required for an AI start.
     #[serde(default)]
@@ -44,6 +46,42 @@ pub struct StartRequest {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct StartResponse {
     pub review_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ContextDraftRequest {
+    #[serde(default)]
+    pub context_items: Vec<ReviewContextItem>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ContextDraftResponse {
+    pub context_items: Vec<ReviewContextItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ForkContextRequest {
+    pub context_items: Vec<ReviewContextItem>,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VerificationVersionRequest {
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ForkContextPreview {
+    pub preview: StartPreview,
+    pub title: String,
+    pub strategy: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -65,6 +103,8 @@ pub struct PreviewRequest {
     pub prs: Vec<String>,
     #[serde(default)]
     pub spec_paths: Vec<String>,
+    #[serde(default)]
+    pub context_items: Vec<ReviewContextItem>,
     #[serde(default)]
     pub exclude_globs: Vec<String>,
 }
@@ -98,6 +138,397 @@ pub struct StartPreview {
     pub files: Vec<PreviewFileItem>,
 }
 
+const MAX_CONTEXT_ITEMS: usize = 100;
+const MAX_CONTEXT_BYTES: usize = 8 * 1024 * 1024;
+const CONTEXT_DRAFT_KEY: &str = "start_context_draft";
+
+/// `GET /api/start/draft` — saved editor context waiting to be reviewed.
+pub async fn get_context_draft(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ContextDraftResponse>, ApiError> {
+    let context_items: Vec<ReviewContextItem> = state
+        .store
+        .get_setting(CONTEXT_DRAFT_KEY)?
+        .map(|json| serde_json::from_str(&json))
+        .transpose()
+        .map_err(|err| ApiError::internal(format!("could not read saved context draft: {err}")))?
+        .unwrap_or_default();
+    if let Err(err) = validate_context_items(&context_items) {
+        eprintln!("[hunkweave] ignoring invalid saved context draft: {}", err.message());
+        return Ok(Json(ContextDraftResponse {
+            context_items: Vec::new(),
+        }));
+    }
+    Ok(Json(ContextDraftResponse { context_items }))
+}
+
+/// `PUT /api/start/draft` — persists editor context across IDE and server restarts.
+pub async fn save_context_draft(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ContextDraftRequest>,
+) -> Result<Json<ContextDraftResponse>, ApiError> {
+    validate_context_items(&req.context_items)?;
+    let json = serde_json::to_string(&req.context_items)
+        .map_err(|err| ApiError::internal(format!("could not save context draft: {err}")))?;
+    state.store.set_setting(CONTEXT_DRAFT_KEY, &json)?;
+    Ok(Json(ContextDraftResponse {
+        context_items: req.context_items,
+    }))
+}
+
+fn context_item_candidate_path(name: &str) -> &str {
+    let trimmed = name.trim();
+    let without_prefix = trimmed
+        .strip_prefix("File (current buffer): ")
+        .or_else(|| trimmed.strip_prefix("File (saved): "))
+        .or_else(|| trimmed.strip_prefix("File: "))
+        .or_else(|| trimmed.strip_prefix("Selection: "))
+        .unwrap_or(trimmed);
+    // Strip optional trailing :line or :start-end range added by IDE selection actions.
+    if let Some((path, suffix)) = without_prefix.rsplit_once(':')
+        && !path.is_empty()
+        && !suffix.is_empty()
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'-')
+    {
+        return path;
+    }
+    without_prefix
+}
+
+fn validate_context_items(context_items: &[ReviewContextItem]) -> Result<(), ApiError> {
+    if context_items.len() > MAX_CONTEXT_ITEMS {
+        return Err(ApiError::bad_request(
+            "at most 100 context items can be added",
+        ));
+    }
+    let mut total_context_bytes = 0usize;
+    for item in context_items {
+        if item.name.trim().is_empty()
+            || item.name.len() > 512
+            || item.name.contains('\0')
+            || item.content.trim().is_empty()
+        {
+            return Err(ApiError::bad_request(
+                "context items need a name and non-empty content",
+            ));
+        }
+        let candidate = context_item_candidate_path(&item.name);
+        if hunkweave_core::noise::is_sensitive_path(candidate, &[]) {
+            return Err(ApiError::bad_request(format!(
+                "context item '{}' refers to a sensitive file",
+                item.name
+            )));
+        }
+        if item.content.len() as u64 > hunkweave_core::collect::MAX_SPEC_FILE_BYTES {
+            return Err(ApiError::bad_request(format!(
+                "context item '{}' exceeds {} MiB",
+                item.name,
+                hunkweave_core::collect::MAX_SPEC_FILE_BYTES / (1024 * 1024)
+            )));
+        }
+        if item.content.contains('\0') {
+            return Err(ApiError::bad_request(format!(
+                "context item '{}' contains binary data",
+                item.name
+            )));
+        }
+        total_context_bytes = total_context_bytes.saturating_add(item.content.len());
+        if total_context_bytes > MAX_CONTEXT_BYTES {
+            return Err(ApiError::bad_request("combined context exceeds 8 MiB"));
+        }
+    }
+    Ok(())
+}
+
+fn context_fork(
+    base: &Review,
+    new_items: Vec<ReviewContextItem>,
+) -> Result<(ReviewSelection, ReviewData, String), ApiError> {
+    if new_items.is_empty() {
+        return Err(ApiError::bad_request(
+            "add at least one context item before creating a review version",
+        ));
+    }
+    let mut selection = base.selection();
+    // A context fork is a snapshot fork, not another verification version of the source's parent.
+    selection.verification_parent_id = None;
+    let mut data = (*base.data()).clone();
+    let mut added = 0usize;
+    for item in new_items {
+        if selection.context_items.contains(&item) {
+            continue;
+        }
+        selection.context_items.push(item.clone());
+        data.spec_texts
+            .push((item.name.clone(), item.content.clone()));
+        added += 1;
+    }
+    if added == 0 {
+        return Err(ApiError::conflict(
+            "all added context is already included in this review",
+        ));
+    }
+    validate_context_items(&selection.context_items)?;
+    let title = format!("{} (+{added} context)", base.title());
+    Ok((selection, data, title))
+}
+
+fn context_fork_preview(
+    selection: &ReviewSelection,
+    data: &ReviewData,
+    title: String,
+) -> ForkContextPreview {
+    let repos = selection
+        .repos
+        .iter()
+        .map(|repo| {
+            let files: Vec<_> = data
+                .ledger
+                .files
+                .iter()
+                .filter(|file| file.repo_id.as_str() == repo.repo_id)
+                .collect();
+            RepoPreview {
+                path: repo.root.display().to_string(),
+                files: files.len(),
+                added: files.iter().map(|file| file.added_lines).sum(),
+                removed: files.iter().map(|file| file.removed_lines).sum(),
+            }
+        })
+        .collect();
+    let spec_names = selection
+        .spec_paths
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("spec")
+                .to_string()
+        })
+        .chain(selection.context_items.iter().map(|item| item.name.clone()))
+        .collect();
+    let files = data
+        .ledger
+        .files
+        .iter()
+        .take(500)
+        .map(|file| {
+            let repo_name = selection
+                .repos
+                .iter()
+                .find(|r| r.repo_id == file.repo_id.as_str())
+                .and_then(|r| r.root.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or_else(|| file.repo_id.as_str())
+                .to_string();
+            PreviewFileItem {
+                repo_id: file.repo_id.to_string(),
+                repo_name,
+                rel_path: file.rel_path.clone(),
+                role: file.role,
+                noise: file.noise,
+                is_sensitive: file.is_sensitive,
+                added: file.added_lines,
+                removed: file.removed_lines,
+                excluded: false,
+            }
+        })
+        .collect();
+    ForkContextPreview {
+        preview: StartPreview {
+            repos,
+            send: send_summary(&data.ledger),
+            commit_subjects: data.commit_subjects.len(),
+            spec_names,
+            pr_specs: selection.extra_specs.len(),
+            fingerprint: preview_fingerprint(selection, data),
+            files,
+        },
+        title,
+        strategy: selection.strategy.clone(),
+    }
+}
+
+/// Previews a new context version from the exact in-memory snapshot of an open review.
+pub async fn preview_context_fork(
+    State(state): State<Arc<AppState>>,
+    Path(review_id): Path<String>,
+    Json(req): Json<ForkContextRequest>,
+) -> Result<Json<ForkContextPreview>, ApiError> {
+    let base = state
+        .reviews
+        .get(&review_id)
+        .ok_or_else(|| ApiError::conflict("open the review before creating a context version"))?;
+    let (selection, data, title) = context_fork(&base, req.context_items)?;
+    Ok(Json(context_fork_preview(&selection, &data, title)))
+}
+
+/// Creates a new review from an open review's snapshot plus additional editor context.
+pub async fn start_context_fork(
+    State(state): State<Arc<AppState>>,
+    Path(review_id): Path<String>,
+    Json(req): Json<ForkContextRequest>,
+) -> Result<Json<StartResponse>, ApiError> {
+    let base = state
+        .reviews
+        .get(&review_id)
+        .ok_or_else(|| ApiError::conflict("open the review before creating a context version"))?;
+    let (mut selection, data, title) = context_fork(&base, req.context_items)?;
+    let preview = context_fork_preview(&selection, &data, title.clone());
+    if req.fingerprint.as_deref() != Some(&preview.preview.fingerprint) {
+        return Err(ApiError::conflict(
+            "the review snapshot changed since preview",
+        ));
+    }
+    let strategy = *base.strategy.read().await;
+    let provider = base.provider.read().await.clone();
+    if strategy != StrategyKind::None && provider.is_none() {
+        return Err(ApiError::conflict(
+            "the source review's AI provider is no longer available",
+        ));
+    }
+    selection.strategy = strategy.to_string();
+    selection.provider = if strategy == StrategyKind::None {
+        None
+    } else {
+        Some(base.active_provider_name.read().await.clone())
+    };
+    selection.model = base.active_model_name.read().await.clone();
+    let id = selection.review_id();
+    if state.reviews.get(&id).is_some() {
+        return Ok(Json(StartResponse { review_id: id }));
+    }
+    let mut config = base.base_config.clone();
+    config.default_model = selection.model.clone();
+    let review = Review::new(
+        id.clone(),
+        title,
+        selection,
+        data,
+        state.store.clone(),
+        provider,
+        strategy,
+        config,
+    );
+    let opened = state.open_review(review).await?;
+    if strategy == StrategyKind::None {
+        opened.settle_plan_offline().await;
+    } else {
+        state
+            .start_analysis(opened, false)
+            .map_err(|err| ApiError::conflict(err.to_string()))?;
+    }
+    Ok(Json(StartResponse { review_id: id }))
+}
+
+/// Previews a separate verification review from the source selection collected as it is now.
+pub async fn preview_verification_version(
+    State(state): State<Arc<AppState>>,
+    ReopenCtx(base): ReopenCtx,
+) -> Result<Json<ForkContextPreview>, ApiError> {
+    let (selection, data) = state.recollect(base.selection()).await?;
+    ensure_verification_content(&selection, &data)?;
+    Ok(Json(verification_version_preview(
+        &selection,
+        &data,
+        &base.title(),
+    )))
+}
+
+/// Starts a separately identified review after the user consents to the current diff preview.
+pub async fn start_verification_version(
+    State(state): State<Arc<AppState>>,
+    ReopenCtx(base): ReopenCtx,
+    Json(req): Json<VerificationVersionRequest>,
+) -> Result<Json<StartResponse>, ApiError> {
+    let (mut selection, data) = state.recollect(base.selection()).await?;
+    ensure_verification_content(&selection, &data)?;
+    let preview = verification_version_preview(&selection, &data, &base.title());
+    if req.fingerprint.as_deref() != Some(&preview.preview.fingerprint) {
+        return Err(ApiError::conflict(
+            "the working diff changed since verification preview",
+        ));
+    }
+    let title = preview.title.clone();
+
+    let strategy = *base.strategy.read().await;
+    let provider = base.provider.read().await.clone();
+    if strategy != StrategyKind::None && provider.is_none() {
+        return Err(ApiError::conflict(
+            "the source review's AI provider is no longer available",
+        ));
+    }
+    let fingerprint_suffix = &preview.preview.fingerprint[..12];
+    selection.verification_parent_id = Some(base.id.clone());
+    selection.session_name = Some(format!(
+        "{}-verification-{fingerprint_suffix}",
+        selection.session_name.as_deref().unwrap_or_default()
+    ));
+    selection.strategy = strategy.to_string();
+    selection.provider = if strategy == StrategyKind::None {
+        None
+    } else {
+        Some(base.active_provider_name.read().await.clone())
+    };
+    selection.model = base.active_model_name.read().await.clone();
+    let id = selection.review_id();
+    if state.reviews.get(&id).is_some() {
+        return Ok(Json(StartResponse { review_id: id }));
+    }
+    let mut config = base.base_config.clone();
+    config.default_model = selection.model.clone();
+    let review = Review::new(
+        id.clone(),
+        title,
+        selection,
+        data,
+        state.store.clone(),
+        provider,
+        strategy,
+        config,
+    );
+    let opened = state.open_review(review).await?;
+    if strategy == StrategyKind::None {
+        opened.settle_plan_offline().await;
+    } else {
+        state
+            .start_analysis(opened, false)
+            .map_err(|err| ApiError::conflict(err.to_string()))?;
+    }
+    Ok(Json(StartResponse { review_id: id }))
+}
+
+fn ensure_verification_content(
+    selection: &ReviewSelection,
+    data: &ReviewData,
+) -> Result<(), ApiError> {
+    if data.ledger.files.is_empty()
+        && selection.context_items.is_empty()
+        && selection.spec_paths.is_empty()
+        && selection.extra_specs.is_empty()
+    {
+        return Err(ApiError::bad_request(
+            "there are no current changes or context to verify",
+        ));
+    }
+    Ok(())
+}
+
+fn verification_version_preview(
+    selection: &ReviewSelection,
+    data: &ReviewData,
+    source_title: &str,
+) -> ForkContextPreview {
+    let mut preview = context_fork_preview(selection, data, String::new());
+    preview.title = format!(
+        "{source_title} (verification {})",
+        &preview.preview.fingerprint[..6]
+    );
+    preview
+}
+
 /// What the preview showed: the ledger, commit subjects and the spec files (not the intent,
 /// which the page shows from its own state).
 fn preview_fingerprint(selection: &ReviewSelection, data: &ReviewData) -> String {
@@ -123,6 +554,11 @@ fn preview_fingerprint(selection: &ReviewSelection, data: &ReviewData) -> String
     for (name, body) in &selection.extra_specs {
         put(name);
         put(&blake3::hash(body.as_bytes()).to_hex());
+    }
+    put(&selection.context_items.len().to_string());
+    for item in &selection.context_items {
+        put(&item.name);
+        put(&blake3::hash(item.content.as_bytes()).to_hex());
     }
     let excludes = normalize_exclude_globs(&selection.exclude_globs);
     put(&excludes.len().to_string());
@@ -151,16 +587,19 @@ async fn collect_with(
     repos: Vec<RepoScopeBody>,
     prs: Vec<String>,
     options: StartOptions,
+    context_items: Vec<ReviewContextItem>,
     what: &'static str,
     filtered: bool,
 ) -> Result<(ReviewSelection, ReviewData), ApiError> {
+    let has_context_target =
+        !context_items.is_empty() || options.spec_paths.iter().any(|p| !p.trim().is_empty());
     match (repos.is_empty(), prs.is_empty()) {
         (false, false) => {
             return Err(ApiError::bad_request(
                 "choose repositories or pull requests, not both",
             ));
         }
-        (true, true) => {
+        (true, true) if !has_context_target => {
             return Err(ApiError::bad_request(
                 "pick at least one repository or pull request",
             ));
@@ -180,8 +619,12 @@ async fn collect_with(
         )
     };
     blocking_bounded(state.heavy_jobs.clone(), limit, what, move || {
-        let selection = if prs.is_empty() {
-            selection_for(&repos, &options, &config.custom_sensitive_globs)?
+        let mut selection = if prs.is_empty() {
+            if repos.is_empty() {
+                super::repos::selection_for_options(&options, &config.custom_sensitive_globs)?
+            } else {
+                selection_for(&repos, &options, &config.custom_sensitive_globs)?
+            }
         } else {
             pr_selection(
                 &prs,
@@ -192,6 +635,8 @@ async fn collect_with(
                 &config.custom_sensitive_globs,
             )?
         };
+        validate_context_items(&context_items)?;
+        selection.context_items = context_items;
         let data = if filtered {
             collect_review_data(&selection, &config)
         } else {
@@ -213,7 +658,8 @@ pub async fn preview_start(
     let normalized_excludes = normalize_exclude_globs(&req.exclude_globs);
     let repos_key = serde_json::to_string(&(&req.repos, &req.prs)).unwrap_or_default();
     let target_key =
-        serde_json::to_string(&(&req.repos, &req.prs, &req.spec_paths)).unwrap_or_default();
+        serde_json::to_string(&(&req.repos, &req.prs, &req.spec_paths, &req.context_items))
+            .unwrap_or_default();
 
     let cached_hit = {
         let mut guard = state.preview_cache.lock().await;
@@ -245,6 +691,7 @@ pub async fn preview_start(
                 req.repos,
                 req.prs,
                 options,
+                req.context_items,
                 "preparing the preview",
                 false,
             )
@@ -291,6 +738,7 @@ pub async fn preview_start(
                 .unwrap_or("spec")
                 .to_string()
         })
+        .chain(selection.context_items.iter().map(|item| item.name.clone()))
         .collect();
     let files = preview_files
         .into_iter()
@@ -371,6 +819,7 @@ pub async fn preview_file_diff(
         req.repos,
         req.prs,
         options,
+        Vec::new(),
         "loading file diff",
         false,
     )
@@ -403,11 +852,16 @@ pub async fn start_review(
         req.repos,
         req.prs,
         req.options,
+        req.context_items,
         "collecting the diff",
         true,
     )
     .await?;
-    if data.ledger.files.is_empty() {
+    if data.ledger.files.is_empty()
+        && selection.context_items.is_empty()
+        && selection.spec_paths.is_empty()
+        && selection.extra_specs.is_empty()
+    {
         return Err(ApiError::bad_request("nothing to review in this selection"));
     }
     // The consent covers what the preview showed; anything else goes back for a new look.
@@ -516,14 +970,47 @@ pub struct RecentReviewItem {
     pub open: bool,
 }
 
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RecentReviewsQuery {
+    pub q: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RenameRecentReviewRequest {
+    pub title: String,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RenameRecentReviewResponse {
+    pub renamed: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct DeleteRecentReviewResponse {
+    pub deleted: bool,
+}
+
 /// `GET /api/recent` — saved reviews, newest first. Never re-collects a diff.
 pub async fn list_recent(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<RecentReviewsQuery>,
 ) -> Result<Json<Vec<RecentReviewItem>>, ApiError> {
     let open: HashSet<String> = state.reviews.list().iter().map(|r| r.id.clone()).collect();
-    let items = state
-        .store
-        .list_recent_reviews(RECENT_LIMIT)?
+    let search = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    if search.is_some_and(|q| q.chars().count() > 200) {
+        return Err(ApiError::bad_request(
+            "recent review search must be at most 200 characters",
+        ));
+    }
+    let rows = match search {
+        Some(query) => state.store.search_recent_reviews(query, RECENT_LIMIT)?,
+        None => state.store.list_recent_reviews(RECENT_LIMIT)?,
+    };
+    let items = rows
         .into_iter()
         .filter_map(|row| {
             let selection: ReviewSelection = match serde_json::from_str(&row.selection_json) {
@@ -559,4 +1046,33 @@ pub async fn list_recent(
         })
         .collect();
     Ok(Json(items))
+}
+
+/// `PATCH /api/recent/{review_id}` — renames a saved review without changing its selection.
+pub async fn rename_recent_review(
+    State(state): State<Arc<AppState>>,
+    Path(review_id): Path<String>,
+    axum::Json(req): axum::Json<RenameRecentReviewRequest>,
+) -> Result<Json<RenameRecentReviewResponse>, ApiError> {
+    let title = req.title.trim();
+    if title.is_empty() || title.chars().count() > 120 || title.contains('\0') {
+        return Err(ApiError::bad_request(
+            "review title must contain 1 to 120 non-NUL characters",
+        ));
+    }
+    if !state.rename_saved_review(&review_id, title).await? {
+        return Err(ApiError::not_found("recent review not found"));
+    }
+    Ok(Json(RenameRecentReviewResponse { renamed: true }))
+}
+
+/// `DELETE /api/recent/{review_id}` — removes saved history and closes the review if open.
+pub async fn delete_recent_review(
+    State(state): State<Arc<AppState>>,
+    Path(review_id): Path<String>,
+) -> Result<Json<DeleteRecentReviewResponse>, ApiError> {
+    if !state.delete_saved_review(&review_id).await? {
+        return Err(ApiError::not_found("recent review not found"));
+    }
+    Ok(Json(DeleteRecentReviewResponse { deleted: true }))
 }

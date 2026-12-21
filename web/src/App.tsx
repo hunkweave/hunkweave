@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { REVIEW_NOT_OPEN, hunkweaveApi, watchNotOpen, type HunkweaveApi } from "./lib/api";
+import {
+  REVIEW_NOT_OPEN,
+  createHunkweaveApi,
+  fetchReviewSession,
+  hunkweaveApi,
+  watchNotOpen,
+  type HunkweaveApi,
+} from "./lib/api";
 import {
   FALLBACK_CHAPTER_ID,
   buildFocusFileList,
@@ -28,13 +35,22 @@ import type { DiffViewMode } from "./components/diff/HunkViewer";
 import { ExplainDrawer } from "./components/explain/ExplainDrawer";
 import { AppStatusBanners } from "./components/layout/AppStatusBanners";
 import { CockpitHeader } from "./components/layout/CockpitHeader";
+import { VersionComparisonModal } from "./components/layout/VersionComparisonModal";
 import { SettingsDrawer, type ViewSettings } from "./components/layout/SettingsDrawer";
 import { ShortcutsDialog } from "./components/layout/ShortcutsDialog";
 import { AgentPromptModal } from "./components/notes/AgentPromptModal";
+import { Dialog } from "./components/ui/Dialog";
 import { formatProgressLabel, runTargetLabel, useAnalysisStream } from "./hooks/useAnalysisStream";
 import { useExplainAndChat } from "./hooks/useExplainAndChat";
 import { useFileSummaries } from "./hooks/useFileSummaries";
-import { isIdeHost, notifyIdeReviewProgress } from "./lib/ideBridge";
+import {
+  isIdeHost,
+  onIdeFocusNote,
+  notifyIdeReviewNotes,
+  notifyIdeReviewProgress,
+  openInIdeEditor,
+  type IdeFocusNote,
+} from "./lib/ideBridge";
 import { renderInline } from "./lib/markdown";
 
 export { runTargetLabel };
@@ -42,6 +58,8 @@ export { runTargetLabel };
 export interface AppProps {
   api?: HunkweaveApi;
   onNavigateHome?: () => void;
+  onNavigateReview?: (reviewId: string, hunkId?: string) => void;
+  initialHunkId?: string | null;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -76,7 +94,12 @@ function hunkIdFromHash(): string | null {
   }
 }
 
-export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
+export function App({
+  api: rawApi = hunkweaveApi,
+  onNavigateHome,
+  onNavigateReview,
+  initialHunkId = null,
+}: AppProps) {
   const [closedByServer, setClosedByServer] = useState(false);
   const api = useMemo(() => watchNotOpen(rawApi, () => setClosedByServer(true)), [rawApi]);
   const [session, setSession] = useState<SessionResponse | null>(null);
@@ -113,16 +136,26 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
   const [focusComplete, setFocusComplete] = useState(false);
   const [noteComposerOpen, setNoteComposerOpen] = useState(false);
   const [notesModalOpen, setNotesModalOpen] = useState(false);
+  const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
+  const [pendingIdeNote, setPendingIdeNote] = useState<IdeFocusNote | null>(null);
+  const comparisonRequestIdRef = useRef(0);
+  const lastInitialHunkIdRef = useRef<string | null>(initialHunkId ?? null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [mapFull, setMapFull] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [comparison, setComparison] = useState<{
+    review: SessionResponse | null;
+    loading: boolean;
+    error: string | null;
+    currentIsOriginal: boolean;
+  } | null>(null);
 
   const loadSessionRef = useRef<() => Promise<void>>(async () => {});
   const clearSummaryRef = useRef<() => void>(() => {});
   const closeExplainRef = useRef<() => void>(() => {});
-  const initialHashRef = useRef<string | null>(hunkIdFromHash());
+  const initialHashRef = useRef<string | null>(initialHunkId ?? hunkIdFromHash());
   const userNavigatedRef = useRef(initialHashRef.current !== null);
   const preFocusSidebarRef = useRef<boolean | null>(null);
 
@@ -708,13 +741,13 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
   onKeyDownRef.current = (event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") {
-      if (helpOpen || notesModalOpen) return; // native dialogs close themselves
+      if (helpOpen || notesModalOpen || comparison !== null) return; // native dialogs close themselves
       if (noteComposerOpen) setNoteComposerOpen(false);
       else if (activeSummaryFile) closeSummaryDrawer();
       else if (explainOpen) closeExplain();
       return;
     }
-    if (isEditableElement(event.target) || helpOpen || notesModalOpen) return;
+    if (isEditableElement(event.target) || helpOpen || notesModalOpen || comparison !== null) return;
 
     const step = (delta: number) => {
       if (flatHunkIds.length === 0) return;
@@ -826,9 +859,75 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
     notifyIdeReviewProgress(reviewedHunkCount, totalHunkCount, sessionReviewId);
   }, [reviewedHunkCount, totalHunkCount, sessionReviewId]);
 
+  useEffect(() => {
+    if (!initialHunkId || initialHunkId === lastInitialHunkIdRef.current) return;
+    lastInitialHunkIdRef.current = initialHunkId;
+    if (ledgerIndex.allHunks.some((h) => h.id === initialHunkId)) {
+      selectHunk(initialHunkId);
+    }
+  }, [initialHunkId, ledgerIndex.allHunks, selectHunk]);
+
+  useEffect(
+    () =>
+      onIdeFocusNote((note) => {
+        if (sessionReviewId && note.reviewId !== sessionReviewId) return false;
+        setPendingIdeNote(note);
+        return true;
+      }),
+    [sessionReviewId]
+  );
+
+  useEffect(() => {
+    if (!pendingIdeNote || pendingIdeNote.reviewId !== session?.review_id) return;
+    setFocusedNoteId(pendingIdeNote.noteId);
+    setNotesModalOpen(true);
+    const hunk = ledgerIndex.allHunks.find(
+      (item) =>
+        (pendingIdeNote.contentHash && item.content_hash === pendingIdeNote.contentHash) ||
+        (pendingIdeNote.hunkId && item.id === pendingIdeNote.hunkId)
+    );
+    if (hunk) selectHunk(hunk.id);
+    setPendingIdeNote(null);
+  }, [pendingIdeNote, session?.review_id, ledgerIndex.allHunks, selectHunk]);
+
+  useEffect(() => {
+    if (!isIdeHost() || !session) return;
+    const changedIds = new Set(changedNotes.map((note) => note.id));
+    const uniqueNotes = new Map([...notes, ...changedNotes].map((note) => [note.id, note]));
+    const markers = [...uniqueNotes.values()].flatMap((note) => {
+      if (note.resolved || !note.file_path || !note.line_start) return [];
+      const repo =
+        session.ledger.repos.find((item) => item.repo_id === note.repo_id) ??
+        (session.ledger.repos.length === 1 ? session.ledger.repos[0] : null);
+      if (!repo) return [];
+      return [{
+        noteId: note.id,
+        hunkId: note.hunk_id,
+        contentHash: note.content_hash,
+        repoRoot: repo.root,
+        relPath: note.file_path,
+        lineStart: note.line_start,
+        lineEnd: note.line_end,
+        body: note.body,
+        severity: note.severity,
+        changed: changedIds.has(note.id),
+      }];
+    });
+    notifyIdeReviewNotes(session.review_id, markers);
+  }, [session, notes, changedNotes]);
+
   const updateNoteEverywhere = (updated: ReviewNote) => {
     setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
     setChangedNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            notes: prev.notes.map((note) => (note.id === updated.id ? updated : note)),
+            changed_notes: prev.changed_notes.map((note) => (note.id === updated.id ? updated : note)),
+          }
+        : prev
+    );
   };
   const toggleNoteResolved = async (noteId: string, resolved: boolean) => {
     updateNoteEverywhere(await api.updateNote(noteId, { resolved }));
@@ -837,6 +936,99 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
     await api.deleteNote(noteId);
     setNotes((prev) => prev.filter((n) => n.id !== noteId));
     setChangedNotes((prev) => prev.filter((n) => n.id !== noteId));
+    setSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            notes: prev.notes.filter((n) => n.id !== noteId),
+            changed_notes: prev.changed_notes.filter((n) => n.id !== noteId),
+          }
+        : prev
+    );
+  };
+  const startVerificationVersion = async (fingerprint: string) => {
+    const { review_id } = await api.startVerificationVersion(fingerprint);
+    setNotesModalOpen(false);
+    if (onNavigateReview) onNavigateReview(review_id);
+    else window.location.assign(`/r/${encodeURIComponent(review_id)}`);
+  };
+
+  const closeComparison = () => {
+    comparisonRequestIdRef.current += 1;
+    setComparison(null);
+  };
+
+  const compareVersion = async (reviewId: string) => {
+    const requestId = ++comparisonRequestIdRef.current;
+    setComparison({ review: null, loading: true, error: null, currentIsOriginal: false });
+    try {
+      const review = await fetchReviewSession(reviewId);
+      if (requestId !== comparisonRequestIdRef.current) return;
+      const currentIsOriginal = review.verification_parent?.review_id === session?.review_id;
+      const targetIsOriginal = session?.verification_parent?.review_id === review.review_id;
+      if (!currentIsOriginal && !targetIsOriginal) {
+        throw new Error("This review version is no longer linked to the current review.");
+      }
+      setComparison({ review, loading: false, error: null, currentIsOriginal });
+    } catch (error) {
+      if (requestId !== comparisonRequestIdRef.current) return;
+      setComparison({
+        review: null,
+        loading: false,
+        error: error instanceof Error ? error.message : String(error),
+        currentIsOriginal: false,
+      });
+    }
+  };
+
+  const setComparisonNoteResolved = async (noteId: string, resolved: boolean) => {
+    if (!comparison?.review) throw new Error("The related review is no longer available.");
+    const currentIsOriginal = comparison.currentIsOriginal;
+    const verificationId = currentIsOriginal
+      ? comparison.review.review_id
+      : session?.review_id;
+    if (!verificationId) throw new Error("The verification review is no longer available.");
+    const targetApi = session?.review_id === verificationId ? api : createHunkweaveApi(verificationId);
+    const updated = await targetApi.updateNote(noteId, { resolved });
+    if (session?.review_id === verificationId) updateNoteEverywhere(updated);
+    if (currentIsOriginal) {
+      const related = await fetchReviewSession(verificationId);
+      setComparison((prev) =>
+        prev?.review && prev.currentIsOriginal && prev.review.review_id === related.review_id
+          ? { ...prev, review: related }
+          : prev
+      );
+    }
+  };
+
+  const openComparisonHunk = (reviewId: string, hunkId: string) => {
+    closeComparison();
+    if (session?.review_id === reviewId) {
+      selectHunk(hunkId);
+      return;
+    }
+    if (onNavigateReview) onNavigateReview(reviewId, hunkId);
+    else {
+      window.location.assign(
+        `/r/${encodeURIComponent(reviewId)}#hunk=${encodeURIComponent(hunkId)}`
+      );
+    }
+  };
+
+  const openVerificationHunk = (hunkId: string) => {
+    if (!comparison?.review) return;
+    const verificationId = comparison.currentIsOriginal
+      ? comparison.review.review_id
+      : session?.review_id;
+    if (verificationId) openComparisonHunk(verificationId, hunkId);
+  };
+
+  const openOriginalHunk = (hunkId: string) => {
+    if (!comparison?.review) return;
+    const originalId = comparison.currentIsOriginal
+      ? session?.review_id
+      : comparison.review.review_id;
+    if (originalId) openComparisonHunk(originalId, hunkId);
   };
 
   if (loadError) {
@@ -924,6 +1116,10 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
         onStartOrContinueFocus={startOrContinueFocus}
         onPauseFocus={pauseFocus}
         onNavigateHome={onNavigateHome}
+        verificationParent={session.verification_parent}
+        verificationVersions={session.verification_versions}
+        onNavigateReview={onNavigateReview}
+        onCompareVersion={(reviewId) => void compareVersion(reviewId)}
       />
 
       <SettingsDrawer
@@ -1005,6 +1201,7 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
         retryLabel={runLabel("Retry")}
         runInitialLabel={runVerb(false)}
         onRerun={handleRerun}
+        onOpenSettings={() => setSettingsOpen(true)}
         unresolvedChangedNotesCount={unresolvedChangedNotes.length}
         onOpenNotes={() => setNotesModalOpen(true)}
         workingTreeChanged={workingTreeChanged}
@@ -1123,6 +1320,9 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
               chapter_id: activeChapterId === FALLBACK_CHAPTER_ID ? null : activeChapterId,
             });
             setNotes((prev) => [created, ...prev]);
+            setSession((prev) =>
+              prev ? { ...prev, notes: [created, ...prev.notes] } : prev
+            );
           }}
           onToggleNoteResolved={toggleNoteResolved}
           onDeleteNote={deleteNote}
@@ -1163,6 +1363,12 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
       <ExplainDrawer
         open={explainOpen}
         selection={explainSelection}
+        repoRoot={
+          explainSelection
+            ? (session?.ledger.repos.find((repo) => repo.repo_id === explainSelection.repoId)?.root ??
+              null)
+            : null
+        }
         mode={explainMode}
         loading={explainLoading}
         error={explainError}
@@ -1190,18 +1396,92 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
         onClose={closeExplain}
       />
 
+      <Dialog
+        open={Boolean(comparison?.loading)}
+        label="Loading review version"
+        onClose={closeComparison}
+        className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-5 shadow-xl"
+      >
+        <div role="status" className="flex items-center justify-between gap-4 text-sm text-slate-700">
+          <span>Loading review version…</span>
+          <button
+            type="button"
+            onClick={closeComparison}
+            className="rounded border border-slate-200 px-2.5 py-1 text-xs hover:bg-slate-100"
+          >
+            Cancel
+          </button>
+        </div>
+      </Dialog>
+      <Dialog
+        open={Boolean(comparison?.error)}
+        label="Could not load review version"
+        onClose={closeComparison}
+        className="w-full max-w-md rounded-lg border border-slate-200 bg-white p-5 shadow-xl"
+      >
+        <div role="alertdialog" aria-label="Could not load review version">
+          <p className="text-sm text-rose-800">{comparison?.error}</p>
+          <button
+            type="button"
+            onClick={closeComparison}
+            className="mt-4 rounded border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-100"
+          >
+            Close
+          </button>
+        </div>
+      </Dialog>
+      {comparison?.review && (
+        <VersionComparisonModal
+          original={comparison.currentIsOriginal ? session : comparison.review}
+          verification={comparison.currentIsOriginal ? comparison.review : session}
+          onClose={closeComparison}
+          onSetVerificationNoteResolved={setComparisonNoteResolved}
+          onOpenOriginalHunk={openOriginalHunk}
+          onOpenVerificationHunk={openVerificationHunk}
+        />
+      )}
+
       <AgentPromptModal
         open={notesModalOpen}
         notes={notes}
         changedNotes={changedNotes}
-        onClose={() => setNotesModalOpen(false)}
+        focusNoteId={focusedNoteId}
+        onClose={() => {
+          setNotesModalOpen(false);
+          setFocusedNoteId(null);
+        }}
         onOpenNote={(note) => {
           const target = ledgerIndex.allHunks.find(
             (h) => (note.content_hash && h.content_hash === note.content_hash) || (!note.content_hash && h.id === note.hunk_id)
           );
-          if (!target) return false;
+          if (target) {
+            setNotesModalOpen(false);
+            setFocusedNoteId(null);
+            selectHunk(target.id);
+            return true;
+          }
+
+          const currentFile = session.ledger.files.find(
+            (file) =>
+              file.rel_path === note.file_path &&
+              (note.repo_id === null || file.repo_id === note.repo_id)
+          );
+          if (currentFile?.hunks[0]) {
+            setNotesModalOpen(false);
+            setFocusedNoteId(null);
+            selectHunk(currentFile.hunks[0].id);
+            return true;
+          }
+
+          if (!note.file_path || !isIdeHost()) return false;
+          const repo =
+            session.ledger.repos.find((item) => item.repo_id === note.repo_id) ??
+            (session.ledger.repos.length === 1 ? session.ledger.repos[0] : null);
+          if (!repo || !openInIdeEditor(repo.root, note.file_path, note.line_start ?? 1)) {
+            return false;
+          }
           setNotesModalOpen(false);
-          selectHunk(target.id);
+          setFocusedNoteId(null);
           return true;
         }}
         onToggleResolved={toggleNoteResolved}
@@ -1210,7 +1490,20 @@ export function App({ api: rawApi = hunkweaveApi, onNavigateHome }: AppProps) {
           await api.resolveAllNotes();
           setNotes((prev) => prev.map((n) => ({ ...n, resolved: true })));
           setChangedNotes((prev) => prev.map((n) => ({ ...n, resolved: true })));
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  notes: prev.notes.map((n) => ({ ...n, resolved: true })),
+                  changed_notes: prev.changed_notes.map((n) => ({ ...n, resolved: true })),
+                }
+              : prev
+          );
         }}
+        onPreviewVerification={() => api.previewVerificationVersion()}
+        onStartVerification={startVerificationVersion}
+        verifyDisabled={analysisRunning}
+        agentProvider={runTarget === "offline grouping" ? null : runTarget}
         onExportPrompt={async (noteIds) => (await api.exportAgentPrompt(noteIds)).prompt}
         onExportMarkdown={async () => (await api.exportMarkdown()).markdown}
       />

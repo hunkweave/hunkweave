@@ -69,6 +69,7 @@ All `/api/*` routes require either an authenticated session cookie (obtained fro
 | Review | `GET /api/r/{review_id}/session` | Fetch current review snapshot, chapters, files, hunks, and notes. |
 | Review | `GET /api/r/{review_id}/revision` | Poll current diff/analysis revision metadata. |
 | Review | `POST /api/r/{review_id}/refresh` | Re-collect git diffs for the review session. |
+| Review | `POST /api/r/{review_id}/verify-version/preview`, `/verify-version` | Preview the current working diff and start it as a separate verification review without mutating the source review. Verification lineage is persisted with the review selection and exposed in the session response for navigation and comparison. |
 | Review | `GET /api/r/{review_id}/analysis/stream` | SSE stream for live workflow DAG stage/batch progress and final plan. |
 | Review | `POST /api/r/{review_id}/analysis/rerun` | Re-run analysis (e.g. switching strategy/provider/model). |
 | Review | `GET /api/r/{review_id}/file-context` | Load full file/base/HEAD context lines for folding, minimap, and 3-way views. |

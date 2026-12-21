@@ -31,7 +31,7 @@ fn next_revision() -> u64 {
 
 pub struct Review {
     pub id: String,
-    pub title: String,
+    title: std::sync::RwLock<String>,
     pub selection: std::sync::RwLock<ReviewSelection>,
     data: std::sync::RwLock<Arc<ReviewData>>,
     collected_wt_fingerprint: std::sync::RwLock<Option<String>>,
@@ -80,7 +80,7 @@ impl Review {
         let wt_fingerprint = data.wt_fingerprint.clone();
         Self {
             id: id.into(),
-            title: title.into(),
+            title: std::sync::RwLock::new(title.into()),
             selection: std::sync::RwLock::new(selection),
             data: std::sync::RwLock::new(Arc::new(data)),
             collected_wt_fingerprint: std::sync::RwLock::new(wt_fingerprint),
@@ -125,6 +125,14 @@ impl Review {
             .clone()
     }
 
+    pub fn title(&self) -> String {
+        self.title.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn set_title(&self, title: impl Into<String>) {
+        *self.title.write().unwrap_or_else(|e| e.into_inner()) = title.into();
+    }
+
     pub fn collected_wt_fingerprint(&self) -> Option<String> {
         self.collected_wt_fingerprint
             .read()
@@ -141,7 +149,7 @@ impl Review {
         let json = serde_json::to_string(&self.selection())
             .map_err(|err| CoreError::Storage(format!("cannot serialize selection: {err}")))?;
         self.store
-            .save_review_selection(&self.id, &self.title, &json)
+            .save_review_selection(&self.id, &self.title(), &json)
     }
 
     /// Takes over another review's selection, strategy, provider and model (same id, reopened).

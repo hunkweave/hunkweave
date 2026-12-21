@@ -5,6 +5,45 @@ All notable changes to `hunkweave` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-20
+
+Feature release adding fix verification workflows, curated editor context reviews, GitHub Copilot support, IDE multi-tab & gutter-note integration, CLI upgrade checks, and fail-fast CLI authentication handling.
+
+### Added
+
+- **GitHub Copilot CLI Provider**: Added `copilot` as a supported AI CLI provider alongside `claude`, `codex`, and `agy`.
+- **Fix Verification Reviews & Version Comparison**:
+  - Copy focused fix prompts for individual unresolved notes in **Notes & Export**.
+  - Preview and start a separate verification review (`POST /api/r/{id}/verify-version/preview`, `/verify-version`) without mutating the source snapshot.
+  - Compare original and verification sessions in the new **Version Comparison** modal (hunk diff, note diff, single-line & new-side overlap matching, in-modal **Mark verified**, and cross-review `#hunk=` jumps).
+  - Indexed `verification_parent_id` column in SQLite with chronological verification lineage in `GET /api/r/{id}/session`.
+- **Curated Editor Context, Context-Only Reviews & Snapshot Forking**:
+  - Editor and Explorer/Project View context actions in VS Code and JetBrains to add a file (saved or current buffer) or selection to a new review or an existing open review.
+  - Persistent context drafts (`GET/PUT /api/start/draft`), context-only reviews that synthesize reviewable files/hunks (preserving extensions and line numbers), and snapshot-preserving **Context version** forks (`POST /api/r/{id}/fork/preview`, `/fork`).
+- **Recent Reviews Management**: Added structured, bounded search (`GET /api/recent?q=...`), inline rename (`PATCH /api/recent/{id}`, `Escape` cancels), and inline two-step delete (`DELETE /api/recent/{id}`, replacing `window.confirm` for webview compatibility).
+- **IDE Multi-Tab Cockpit, Sidecar Controls & Native Integration**:
+  - Separate cockpit tab per review session plus a shared Start tab in both VS Code and JetBrains.
+  - Explicit **Start / Stop / Restart** sidecar controls with manual-stop guards in both IDEs.
+  - Native **Review Staged Changes** entry points in VS Code Git SCM and JetBrains Local Changes / Git Staging menus.
+  - Unresolved review notes rendered as native editor gutter markers with hover text and click-to-focus in both IDEs.
+  - **IDE Hover** and **Go to Definition** buttons in **Explain Selection**.
+  - JetBrains **Logs** tab (**Show Logs** with Copy/Clear) and **Check Updates** action matching VS Code.
+- **CLI Upgrade JSON Mode & Release Testing Automation**: Added `hunkweave upgrade --json`, in-IDE update checks, `scripts/setup-test-repo.sh`, and `docs/RELEASE_TESTING.md`.
+- **Fail-Fast CLI Authentication Detection**: Detects interactive login prompts across `agy`, `claude`, `codex`, and `copilot` in streaming runs, persistent Ask chat sessions, and model discovery; terminates the waiting subprocess immediately and surfaces an amber banner with **Copy `<login-command>`**, **Switch provider**, and **Retry**.
+
+### Improved
+
+- **API Schema & Validation**: Exported `ContextDraftRequest`, `ContextDraftResponse`, `RecentReviewsQuery`, `ForkContextRequest`, `ForkContextPreview`, `VerificationVersionRequest`, `RenameRecentReviewRequest`, `RenameRecentReviewResponse`, and `DeleteRecentReviewResponse` in `schemas/hunkweave-api.schema.json`.
+- **Accessibility & Modal UX**: Wrapped `VersionComparisonModal`, comparison loading/error overlays, and the Start Screen context fork modal in native `<Dialog>` with keyboard shortcut guards; disambiguated multi-version header labels in `CockpitHeader`.
+
+### Fixed
+
+- **Context Payload Limit**: Raised Axum `DefaultBodyLimit` to 12 MiB on context-accepting routes so the 8 MiB context cap works with JSON escaping overhead.
+- **Title Preservation & Concurrency**: Serialized `open_review` under `rebuild_lock(id)` and preserved renamed custom titles across re-starts and reopens; cleared `verification_parent_id` on context forks; rejected sensitive context item names, NUL bytes, and whitespace-only `spec_paths`.
+- **Start Screen Layout**: Kept the two-column grid locked when searching recent reviews with zero matches.
+- **Older CLI Upgrade Error**: Surfaces a clear upgrade/binary-path message when `hunkweave upgrade --check --json` runs against an older CLI lacking `--json`.
+- **IDE Stability & Security**: Added `resolveRepoPath` containment checks in both IDEs, fixed VS Code `showHover`/`revealDefinition` invocation args and `stopProcess()` `SIGKILL` fallback, fixed JetBrains `GutterIconRenderer` `equals`/`hashCode`, empty-document crashes, Windows path normalization, cross-project marker bleed, JCEF disposal ordering, `openOrNavigate` error handling, `startProcessBlocking()` stop race, and EDT file reads.
+
 ## [0.1.0] - 2026-12-08
 
 First stable release of **hunkweave** — consolidating all alpha releases into a production-ready local code review cockpit across CLI, Web, VS Code / Cursor / Windsurf, and JetBrains IDEs.

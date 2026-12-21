@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { REVIEW_NOT_OPEN } from "../../lib/api";
+import { parseCliAuthError } from "../../lib/authError";
 import type { ReviewPlan } from "../../types/api";
 import {
   AnalysisProgressTree,
@@ -25,6 +27,7 @@ export interface AppStatusBannersProps {
   retryLabel: string;
   runInitialLabel: string;
   onRerun: () => void;
+  onOpenSettings?: () => void;
   unresolvedChangedNotesCount: number;
   onOpenNotes: () => void;
   workingTreeChanged?: boolean;
@@ -50,12 +53,31 @@ export function AppStatusBanners({
   retryLabel,
   runInitialLabel,
   onRerun,
+  onOpenSettings,
   unresolvedChangedNotesCount,
   onOpenNotes,
   workingTreeChanged = false,
   refreshing = false,
   onRefresh,
 }: AppStatusBannersProps) {
+  const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
+  const analysisAuthError = parseCliAuthError(analysisError);
+  const actionAuthError = parseCliAuthError(actionError);
+
+  const copyCommand = async (cmd: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cmd);
+      }
+      setCopiedCommand(cmd);
+      window.setTimeout(() => {
+        setCopiedCommand((prev) => (prev === cmd ? null : prev));
+      }, 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted webviews.
+    }
+  };
+
   const showBannerStrip =
     closedByServer || workingTreeChanged || analysisRunning || analysisError || actionError || !plan;
 
@@ -125,20 +147,55 @@ export function AppStatusBanners({
             </div>
           )}
           {analysisError && !analysisRunning && (
-            <div role="alert" className="flex flex-wrap items-center gap-3 bg-rose-50 px-4 py-1.5 text-rose-900">
+            <div
+              role="alert"
+              className={`flex flex-wrap items-center gap-3 px-4 py-1.5 ${
+                analysisAuthError
+                  ? "bg-amber-50 text-amber-950"
+                  : "bg-rose-50 text-rose-900"
+              }`}
+            >
               <span className="min-w-0 flex-1">
-                Story analysis failed: {analysisError}
-                {!plan && " — showing all changes without chapters."}
+                {analysisAuthError ? analysisError : `Story analysis failed: ${analysisError}`}
+                {!plan && !analysisAuthError && " — showing all changes without chapters."}
               </span>
+              {analysisAuthError && (
+                <button
+                  type="button"
+                  onClick={() => void copyCommand(analysisAuthError.loginCommand)}
+                  className="rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-amber-900 hover:bg-amber-100"
+                >
+                  {copiedCommand === analysisAuthError.loginCommand
+                    ? "Copied ✓"
+                    : `Copy \`${analysisAuthError.loginCommand}\``}
+                </button>
+              )}
+              {analysisAuthError && onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="rounded border border-amber-300 bg-white px-2 py-0.5 text-amber-900 hover:bg-amber-100"
+                >
+                  Switch provider
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onRerun}
                 disabled={runDisabled}
-                className="rounded border border-rose-300 bg-white px-2 py-0.5 text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                className={`rounded border bg-white px-2 py-0.5 disabled:opacity-50 ${
+                  analysisAuthError
+                    ? "border-amber-300 text-amber-900 hover:bg-amber-100"
+                    : "border-rose-300 text-rose-800 hover:bg-rose-100"
+                }`}
               >
                 {retryLabel}
               </button>
-              <button type="button" onClick={onDismissAnalysisError} className="text-rose-700 hover:underline">
+              <button
+                type="button"
+                onClick={onDismissAnalysisError}
+                className={analysisAuthError ? "text-amber-800 hover:underline" : "text-rose-700 hover:underline"}
+              >
                 Dismiss
               </button>
             </div>
@@ -159,9 +216,31 @@ export function AppStatusBanners({
             </div>
           )}
           {actionError && !(closedByServer && actionError === REVIEW_NOT_OPEN) && (
-            <div role="alert" className="flex items-center gap-3 bg-rose-50 px-4 py-1.5 text-rose-900">
+            <div
+              role="alert"
+              className={`flex flex-wrap items-center gap-3 px-4 py-1.5 ${
+                actionAuthError
+                  ? "bg-amber-50 text-amber-950"
+                  : "bg-rose-50 text-rose-900"
+              }`}
+            >
               <span className="min-w-0 flex-1">{actionError}</span>
-              <button type="button" onClick={onDismissActionError} className="text-rose-700 hover:underline">
+              {actionAuthError && (
+                <button
+                  type="button"
+                  onClick={() => void copyCommand(actionAuthError.loginCommand)}
+                  className="rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-amber-900 hover:bg-amber-100"
+                >
+                  {copiedCommand === actionAuthError.loginCommand
+                    ? "Copied ✓"
+                    : `Copy \`${actionAuthError.loginCommand}\``}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onDismissActionError}
+                className={actionAuthError ? "text-amber-800 hover:underline" : "text-rose-700 hover:underline"}
+              >
                 Dismiss
               </button>
             </div>

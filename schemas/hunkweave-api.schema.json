@@ -283,6 +283,32 @@
       "description": "Cross-edit sticky blake3 hash over `(repo_id, rel_path, canonical_changed_lines, occurrence_idx)`.",
       "type": "string"
     },
+    "ContextDraftRequest": {
+      "properties": {
+        "context_items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReviewContextItem"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "ContextDraftResponse": {
+      "properties": {
+        "context_items": {
+          "items": {
+            "$ref": "#/$defs/ReviewContextItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "context_items"
+      ],
+      "type": "object"
+    },
     "CoverageStats": {
       "description": "Deterministic hunk and noise coverage statistics.",
       "properties": {
@@ -333,6 +359,17 @@
       "type": "object"
     },
     "DeleteGroupResponse": {
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "DeleteRecentReviewResponse": {
       "properties": {
         "deleted": {
           "type": "boolean"
@@ -482,6 +519,46 @@
       },
       "required": [
         "forgotten"
+      ],
+      "type": "object"
+    },
+    "ForkContextPreview": {
+      "properties": {
+        "preview": {
+          "$ref": "#/$defs/StartPreview"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "preview",
+        "title",
+        "strategy"
+      ],
+      "type": "object"
+    },
+    "ForkContextRequest": {
+      "properties": {
+        "context_items": {
+          "items": {
+            "$ref": "#/$defs/ReviewContextItem"
+          },
+          "type": "array"
+        },
+        "fingerprint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "context_items"
       ],
       "type": "object"
     },
@@ -950,6 +1027,13 @@
     "PreviewRequest": {
       "description": "What a preview depends on; analysis choices (intent, provider, model) are shown by the client.",
       "properties": {
+        "context_items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReviewContextItem"
+          },
+          "type": "array"
+        },
         "exclude_globs": {
           "default": [],
           "items": {
@@ -1136,6 +1220,17 @@
       ],
       "type": "object"
     },
+    "RecentReviewsQuery": {
+      "properties": {
+        "q": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "RefreshRequest": {
       "properties": {
         "ignore_whitespace": {
@@ -1146,6 +1241,28 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "RenameRecentReviewRequest": {
+      "properties": {
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "RenameRecentReviewResponse": {
+      "properties": {
+        "renamed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "renamed"
+      ],
       "type": "object"
     },
     "RepoDetail": {
@@ -1313,6 +1430,21 @@
         "path",
         "name",
         "missing"
+      ],
+      "type": "object"
+    },
+    "ReviewContextItem": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "content"
       ],
       "type": "object"
     },
@@ -1874,6 +2006,13 @@
     },
     "StartRequest": {
       "properties": {
+        "context_items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReviewContextItem"
+          },
+          "type": "array"
+        },
         "exclude_globs": {
           "items": {
             "type": "string"
@@ -1964,6 +2103,18 @@
         "unstaged"
       ],
       "type": "string"
+    },
+    "VerificationVersionRequest": {
+      "properties": {
+        "fingerprint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     },
     "WatchResponse": {
       "properties": {

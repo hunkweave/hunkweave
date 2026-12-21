@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../../lib/api";
+import { resetIdeBridgeForTests } from "../../lib/ideBridge";
 import type { StartApi } from "../../lib/startApi";
 import type {
   GroupItem,
@@ -111,7 +112,17 @@ function makeApi(
     deleteGroup: vi.fn(),
     previewStart: vi.fn().mockResolvedValue(PREVIEW),
     start: vi.fn().mockResolvedValue({ review_id: "rv-1" }),
+    getContextDraft: vi.fn().mockResolvedValue([]),
+    saveContextDraft: vi.fn().mockImplementation(async (items) => items),
+    previewContextFork: vi.fn().mockResolvedValue({
+      preview: { ...PREVIEW, fingerprint: "fork-fp" },
+      title: "app uncommitted (+1 context)",
+      strategy: "none",
+    }),
+    startContextFork: vi.fn().mockResolvedValue({ review_id: "rv-v2" }),
     listRecent: vi.fn().mockResolvedValue(opts.recent ?? []),
+    renameRecent: vi.fn().mockResolvedValue({ renamed: true }),
+    deleteRecent: vi.fn().mockResolvedValue({ deleted: true }),
     closeReview: vi.fn().mockResolvedValue({ closed: true }),
     refreshReview: vi.fn().mockResolvedValue({ revision: 2 }),
     lookupPr: vi.fn().mockResolvedValue(PR),
@@ -165,6 +176,8 @@ describe("StartScreen", () => {
     vi.useFakeTimers();
   });
   afterEach(() => {
+    delete window.acquireVsCodeApi;
+    resetIdeBridgeForTests();
     vi.useRealTimers();
   });
 
@@ -180,6 +193,74 @@ describe("StartScreen", () => {
 
     expect(screen.getByRole("checkbox", { name: "Review web" })).not.toBeChecked();
     expect(api.inspectRepo).not.toHaveBeenCalledWith("/r/web");
+  });
+
+  it("restores and persists the editor context draft", async () => {
+    const item = { name: "src/lib.rs:4-6", content: "fn selected() {}" };
+    const api = makeApi();
+    vi.mocked(api.getContextDraft).mockResolvedValue([item]);
+    await renderScreen(api);
+
+    expect(screen.getByText("src/lib.rs:4-6")).toBeInTheDocument();
+    expect(api.saveContextDraft).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove context src/lib.rs:4-6" }));
+    await flush();
+    expect(api.saveContextDraft).toHaveBeenLastCalledWith([]);
+  });
+
+  it("previews and creates a context version from an open recent review", async () => {
+    const item = { name: "src/lib.rs:4-6", content: "fn selected() {}" };
+    const api = makeApi({ recent: [RECENT] });
+    vi.mocked(api.getContextDraft).mockResolvedValue([item]);
+    const navigate = vi.fn();
+    const { unmount } = render(<StartScreen api={api} navigate={navigate} />);
+    await flush();
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Context version" }));
+    await flush();
+    expect(api.previewContextFork).toHaveBeenCalledWith("rv-9", [item]);
+    expect(screen.getByRole("dialog", { name: "Create a review version with context" })).toHaveTextContent(
+      "exact diff snapshot"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Create version" }));
+    await flush();
+    expect(api.startContextFork).toHaveBeenCalledWith("rv-9", [item], "fork-fp");
+    expect(api.saveContextDraft).toHaveBeenLastCalledWith([]);
+    expect(navigate).toHaveBeenCalledWith("/r/rv-v2");
+    unmount();
+  });
+
+  it("previews native context for the selected review without clearing the Start Screen draft", async () => {
+    const item = { name: "src/lib.rs:4-6", content: "fn selected() {}" };
+    const api = makeApi({ recent: [RECENT] });
+    const navigate = vi.fn();
+    window.acquireVsCodeApi = () => ({ postMessage: vi.fn() });
+    resetIdeBridgeForTests();
+    render(<StartScreen api={api} navigate={navigate} />);
+    await flush();
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        data: {
+          type: "add-context-to-review",
+          request: { reviewId: "rv-9", item },
+        },
+      }));
+    });
+    await flush();
+    expect(api.previewContextFork).toHaveBeenCalledWith("rv-9", [item]);
+    expect(screen.getByRole("dialog", { name: "Create a review version with context" })).toHaveTextContent(
+      "exact diff snapshot"
+    );
+
+    const draftSaveCount = vi.mocked(api.saveContextDraft).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Create version" }));
+    await flush();
+    expect(api.startContextFork).toHaveBeenCalledWith("rv-9", [item], "fork-fp");
+    expect(api.saveContextDraft).toHaveBeenCalledTimes(draftSaveCount);
+    expect(navigate).toHaveBeenCalledWith("/r/rv-v2");
   });
 
   it("a row with nothing to review cannot be included and Start stays disabled", async () => {
@@ -570,6 +651,42 @@ describe("StartScreen", () => {
     await flush();
     expect(api.closeReview).toHaveBeenCalledWith("rv-9");
     expect(api.listRecent).toHaveBeenCalledTimes(2);
+  });
+
+  it("searches all saved reviews and supports renaming and deleting a recent review", async () => {
+    const api = makeApi({ recent: [RECENT] });
+    await renderScreen(api);
+    const recent = screen.getByRole("region", { name: "Recent reviews" });
+
+    expect(within(recent).getByText("app uncommitted")).toBeInTheDocument();
+    fireEvent.change(within(recent).getByRole("searchbox", { name: "Search recent reviews" }), {
+      target: { value: "repo-name" },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(api.listRecent).toHaveBeenLastCalledWith("repo-name");
+
+    fireEvent.click(within(recent).getByRole("button", { name: "Rename app uncommitted" }));
+    const renameInput = within(recent).getByRole("textbox", { name: "Title for rv-9" });
+    fireEvent.change(renameInput, { target: { value: "Aborted" } });
+    fireEvent.keyDown(renameInput, { key: "Escape" });
+    expect(within(recent).queryByRole("textbox", { name: "Title for rv-9" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(recent).getByRole("button", { name: "Rename app uncommitted" }));
+    fireEvent.change(within(recent).getByRole("textbox", { name: "Title for rv-9" }), {
+      target: { value: "Release review" },
+    });
+    vi.mocked(api.listRecent).mockResolvedValue([{ ...RECENT, title: "Release review" }]);
+    fireEvent.click(within(recent).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(api.renameRecent).toHaveBeenCalledWith("rv-9", "Release review");
+
+    fireEvent.click(within(recent).getByRole("button", { name: "Delete Release review" }));
+    expect(api.deleteRecent).not.toHaveBeenCalled();
+    fireEvent.click(within(recent).getByRole("button", { name: "Confirm delete Release review" }));
+    await flush();
+    expect(api.deleteRecent).toHaveBeenCalledWith("rv-9");
   });
 
   it("Enter on the focused Options summary does not start the review", async () => {

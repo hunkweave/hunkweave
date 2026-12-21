@@ -18,7 +18,7 @@ Story-driven local code review across single or multi-repository diffs, pull req
 - **Interactive AI Assistance**: Use **Explain Selection** to generate Markdown walkthroughs, Mermaid diagrams, or sandboxed interactive widgets; open the on-demand **File Summary** drawer; or ask questions in context-aware **Ask** chat powered by warm CLI sessions.
 - **Dark Mode + Live IDE Theme Sync**: Choose `Auto`, `Light`, or `Dark` in Settings (Start page or Cockpit) with `github-dark` syntax highlighting, dark System Map, and automatic theme synchronization in VS Code and JetBrains IDEs.
 - **Live Change Detection & Noise Controls**: Toggle **Ignore Whitespace (`-w`)** on the fly, render Mermaid diagrams inside Markdown file previews, and refresh immediately when on-disk working-tree files change.
-- **Review persistence & AI fix export**: Sticky review checkboxes and inline notes tracked in SQLite (`~/.local/share/hunkweave/state.db`), exportable to Markdown or structured AI agent prompts.
+- **Review persistence & fix verification**: Sticky review checkboxes and inline notes tracked in SQLite (`~/.local/share/hunkweave/state.db`), exportable to Markdown or structured AI agent prompts. Copy a focused prompt for an individual note into your selected CLI, then preview and start a separate verification review when fixes are ready; compare and jump directly to related verification hunks, explicitly mark notes verified, and navigate between linked versions without changing either code snapshot.
 - **IDE extensions & headless mode**: Official **VS Code / Cursor / Windsurf** extension and **JetBrains IDE** plugin backed by `hunkweave serve --headless --json --exit-on-stdin-eof` and `/api/v1/health`.
 
 ## Prerequisites

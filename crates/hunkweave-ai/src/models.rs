@@ -255,7 +255,11 @@ fn configured_cli_bin(provider: CliKind, config: &Config) -> String {
     }
 }
 
-async fn run_cli_query(bin: &PathBuf, args: &[&str]) -> Result<(i32, String, String), String> {
+async fn run_cli_query(
+    provider: CliKind,
+    bin: &PathBuf,
+    args: &[&str],
+) -> Result<(i32, String, String), String> {
     let sandbox_dir = tempfile::TempDir::new().map_err(|err| {
         format!(
             "failed to create sandbox dir for `{}`: {err}",
@@ -275,12 +279,64 @@ async fn run_cli_query(bin: &PathBuf, args: &[&str]) -> Result<(i32, String, Str
         cmd.env_remove(key);
     }
 
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|err| format!("failed to launch `{}`: {err}", bin.display()))?;
     let mut group = ProcessGroupGuard::new(child.id());
+    let stdout_handle = child.stdout.take();
+    let stderr_handle = child.stderr.take();
+    let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<()>();
+    let auth_tx = std::sync::Arc::new(std::sync::Mutex::new(Some(auth_tx)));
+    let auth_tx_out = std::sync::Arc::clone(&auth_tx);
+    let auth_tx_err = std::sync::Arc::clone(&auth_tx);
 
-    let output = tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, child.wait_with_output())
+    let io_fut = async move {
+        let stdout_fut = async move {
+            let mut lines_out = Vec::new();
+            if let Some(stdout) = stdout_handle {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+                    if crate::cli_adapter::detect_auth_required_line(line.trim())
+                        && let Some(tx) = auth_tx_out.lock().ok().and_then(|mut g| g.take())
+                    {
+                        let _ = tx.send(());
+                    }
+                    lines_out.push(line);
+                }
+            }
+            Ok::<Vec<String>, String>(lines_out)
+        };
+        let stderr_fut = async move {
+            let mut lines_out = Vec::new();
+            if let Some(stderr) = stderr_handle {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+                    if crate::cli_adapter::detect_auth_required_line(line.trim())
+                        && let Some(tx) = auth_tx_err.lock().ok().and_then(|mut g| g.take())
+                    {
+                        let _ = tx.send(());
+                    }
+                    lines_out.push(line);
+                }
+            }
+            Ok::<Vec<String>, String>(lines_out)
+        };
+        let run_fut = async { tokio::join!(stdout_fut, stderr_fut, child.wait()) };
+        let (stdout_res, stderr_res, status_res) = tokio::select! {
+            res = run_fut => res,
+            Ok(()) = auth_rx => {
+                return Err(auth_required_message(provider));
+            }
+        };
+        let status = status_res
+            .map_err(|err| format!("failed while running `{}`: {err}", bin.display()))?;
+        let stdout = stdout_res?.join("\n");
+        let stderr = stderr_res?.join("\n");
+        let code = status.code().unwrap_or(-1);
+        Ok((code, stdout, stderr))
+    };
+
+    let result = tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, io_fut)
         .await
         .map_err(|_| {
             format!(
@@ -288,14 +344,21 @@ async fn run_cli_query(bin: &PathBuf, args: &[&str]) -> Result<(i32, String, Str
                 MODEL_DISCOVERY_TIMEOUT.as_secs(),
                 bin.display()
             )
-        })?
-        .map_err(|err| format!("failed while running `{}`: {err}", bin.display()))?;
-    group.disarm();
+        })?;
+    if result.is_ok() {
+        group.disarm();
+    } else {
+        group.kill();
+    }
+    result
+}
 
-    let code = output.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    Ok((code, stdout, stderr))
+fn auth_required_message(provider: CliKind) -> String {
+    format!(
+        "{} requires authentication. Run `{}` in your terminal to sign in, then retry.",
+        provider.as_str(),
+        provider.login_command()
+    )
 }
 
 fn trim_error_detail(stderr: &str, stdout: &str) -> String {
@@ -689,7 +752,7 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
     };
 
     match provider {
-        CliKind::Agy => match run_cli_query(&bin_path, &["models"]).await {
+        CliKind::Agy => match run_cli_query(provider, &bin_path, &["models"]).await {
             Ok((0, stdout, _stderr)) => {
                 let models = parse_agy_models_output(&stdout);
                 let hint = if models.is_empty() {
@@ -711,7 +774,16 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 }
             }
             Ok((code, stdout, stderr)) => {
-                let msg = trim_error_detail(&stderr, &stdout);
+                let auth_detected = stderr
+                    .lines()
+                    .chain(stdout.lines())
+                    .any(crate::cli_adapter::detect_auth_required_line);
+                let error = if auth_detected {
+                    auth_required_message(provider)
+                } else {
+                    let msg = trim_error_detail(&stderr, &stdout);
+                    format!("`agy models` exited with status {code}: {msg}")
+                };
                 ProviderModels {
                     provider: provider_name,
                     available: true,
@@ -719,7 +791,7 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                     models: Vec::new(),
                     hint: "Could not load `agy models`; leave blank for CLI default or enter a model ID manually.".to_string(),
                     source: Some("agy models".to_string()),
-                    error: Some(format!("`agy models` exited with status {code}: {msg}")),
+                    error: Some(error),
                 }
             }
             Err(err) => ProviderModels {
@@ -776,7 +848,7 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 };
             }
 
-            if let Ok((0, stdout, _)) = run_cli_query(&bin_path, &["models"]).await {
+            if let Ok((0, stdout, _)) = run_cli_query(provider, &bin_path, &["models"]).await {
                 let cli_models = parse_agy_models_output(&stdout);
                 if !cli_models.is_empty() {
                     for item in cli_models.into_iter().chain(config_models) {
@@ -797,7 +869,7 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 }
             }
 
-            let help_probe = run_cli_query(&bin_path, &["exec", "--help"]).await;
+            let help_probe = run_cli_query(provider, &bin_path, &["exec", "--help"]).await;
             let (help_models, help_line) = match help_probe {
                 Ok((_, stdout, stderr)) => {
                     let combined = format!("{stdout}\n{stderr}");
@@ -843,7 +915,7 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 push_unique_model(&mut merged, &mut seen, item);
             }
 
-            let help_probe = run_cli_query(&bin_path, &["--help"]).await;
+            let help_probe = run_cli_query(provider, &bin_path, &["--help"]).await;
             let (help_models, help_line) = match help_probe {
                 Ok((_, stdout, stderr)) => {
                     let combined = format!("{stdout}\n{stderr}");
@@ -872,7 +944,7 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
             }
         }
         CliKind::Copilot => {
-            let help_probe = run_cli_query(&bin_path, &["--help"]).await;
+            let help_probe = run_cli_query(provider, &bin_path, &["--help"]).await;
             let (models, help_line) = match help_probe {
                 Ok((_, stdout, stderr)) => {
                     let combined = format!("{stdout}\n{stderr}");
@@ -1111,5 +1183,36 @@ model = 'o4-mini'
         assert!(!is_valid_model_id("sonnet --verbose"));
         assert!(!is_valid_model_id("sonnet\necho"));
         assert!(!is_valid_model_id(&"a".repeat(129)));
+    }
+
+    #[tokio::test]
+    async fn discover_provider_models_fails_fast_on_auth_prompt() {
+        let dir = tempfile::tempdir().unwrap();
+        let agy_bin = dir.path().join("agy");
+        std::fs::write(
+            &agy_bin,
+            "#!/bin/sh\necho 'Authentication required. Please visit the URL to log in:' >&2\nsleep 60\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&agy_bin).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&agy_bin, perms).unwrap();
+        }
+        let mut cfg = Config::default();
+        cfg.agy_bin = agy_bin.to_string_lossy().to_string();
+
+        let started = std::time::Instant::now();
+        let resp = discover_provider_models(CliKind::Agy, &cfg).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "expected fast fail, took {:?}",
+            started.elapsed()
+        );
+        let err = resp.error.expect("expected auth error");
+        assert!(err.contains("requires authentication"), "got: {err}");
+        assert!(err.contains("`agy`"), "got: {err}");
     }
 }

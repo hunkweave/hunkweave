@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
 import { detectLanguageFromPath } from "../../lib/diff";
-import { isIdeHost } from "../../lib/ideBridge";
+import { parseCliAuthError } from "../../lib/authError";
+import { invokeIdeCodeAction, isIdeHost } from "../../lib/ideBridge";
 import { Markdown } from "../../lib/markdown";
 import {
   ensureShikiLanguage,
@@ -47,6 +48,7 @@ export interface AskChatTurn {
 export interface ExplainDrawerProps {
   open: boolean;
   selection: ExplainSelectionContext | null;
+  repoRoot?: string | null;
   mode: ExplainMode;
   loading: boolean;
   error: string | null;
@@ -98,6 +100,7 @@ let lastExplainMermaidTheme: string | null = null;
 export function ExplainDrawer({
   open,
   selection,
+  repoRoot,
   mode,
   loading,
   error,
@@ -127,7 +130,39 @@ export function ExplainDrawer({
   const [shikiLangTick, setShikiLangTick] = useState(0);
   const [chatInput, setChatInput] = useState("");
   const [followUpInput, setFollowUpInput] = useState("");
+  const [copiedAuthCmd, setCopiedAuthCmd] = useState<string | null>(null);
   const { resolved: theme } = useTheme();
+
+  const copyAuthCmd = async (cmd: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cmd);
+      }
+      setCopiedAuthCmd(cmd);
+      window.setTimeout(() => {
+        setCopiedAuthCmd((prev) => (prev === cmd ? null : prev));
+      }, 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted webviews.
+    }
+  };
+
+  const renderErrorContent = (message: string) => {
+    const auth = parseCliAuthError(message);
+    if (!auth) return message;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 flex-1">{message}</span>
+        <button
+          type="button"
+          onClick={() => void copyAuthCmd(auth.loginCommand)}
+          className="shrink-0 rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-[11px] text-amber-900 hover:bg-amber-100"
+        >
+          {copiedAuthCmd === auth.loginCommand ? "Copied ✓" : `Copy \`${auth.loginCommand}\``}
+        </button>
+      </div>
+    );
+  };
   const mermaidId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
   const snippetLang = useMemo(
@@ -369,9 +404,47 @@ export function ExplainDrawer({
             )}
           </div>
           {selection && (
-            <p className="mt-0.5 truncate font-mono text-xs text-slate-500">
-              {selection.repoId}:{selection.filePath} (L{selection.startLine}–L{selection.endLine})
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <p className="truncate font-mono text-xs text-slate-500">
+                {selection.repoId}:{selection.filePath} (L{selection.startLine}–L{selection.endLine})
+              </p>
+              {repoRoot && isIdeHost() && (
+                <span className="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      invokeIdeCodeAction(
+                        repoRoot,
+                        selection.filePath,
+                        selection.startLine,
+                        "hover",
+                        selection.symbolName
+                      )
+                    }
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-100"
+                    title="Show native IDE documentation for this reviewed location"
+                  >
+                    IDE Hover
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      invokeIdeCodeAction(
+                        repoRoot,
+                        selection.filePath,
+                        selection.startLine,
+                        "definition",
+                        selection.symbolName
+                      )
+                    }
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-100"
+                    title="Go to the definition in the native IDE"
+                  >
+                    Go to Definition
+                  </button>
+                </span>
+              )}
+            </div>
           )}
         </div>
         <button
@@ -506,9 +579,13 @@ export function ExplainDrawer({
                     {turn.error && (
                       <div
                         role="alert"
-                        className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800"
+                        className={`rounded border px-2.5 py-1.5 text-xs ${
+                          parseCliAuthError(turn.error)
+                            ? "border-amber-200 bg-amber-50 text-amber-950"
+                            : "border-rose-200 bg-rose-50 text-rose-800"
+                        }`}
                       >
-                        {turn.error}
+                        {renderErrorContent(turn.error)}
                       </div>
                     )}
 
@@ -651,8 +728,15 @@ export function ExplainDrawer({
           )}
 
           {error && (
-            <div role="alert" className="rounded-md border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-              {error}
+            <div
+              role="alert"
+              className={`rounded-md border p-3 text-xs ${
+                parseCliAuthError(error)
+                  ? "border-amber-200 bg-amber-50 text-amber-950"
+                  : "border-rose-200 bg-rose-50 text-rose-800"
+              }`}
+            >
+              {renderErrorContent(error)}
             </div>
           )}
 

@@ -1,4 +1,5 @@
 import type { AnalysisProgress } from "../types/api";
+import type { ReviewContextItem } from "../types/start";
 import { HttpError } from "./api";
 
 export interface VsCodeApi {
@@ -8,6 +9,19 @@ export interface VsCodeApi {
 }
 
 export type IdeThemeKind = "light" | "dark";
+
+export interface IdeReviewNoteMarker {
+  noteId: string;
+  hunkId: string | null;
+  contentHash: string | null;
+  repoRoot: string;
+  relPath: string;
+  lineStart: number;
+  lineEnd: number | null;
+  body: string;
+  severity: string | null;
+  changed: boolean;
+}
 
 declare global {
   interface Window {
@@ -67,6 +81,33 @@ type HostThemeMessage = {
   theme: IdeThemeKind;
 };
 
+type HostContextMessage = {
+  type: "add-context";
+  item: ReviewContextItem;
+};
+
+export interface IdeContextForkRequest {
+  reviewId: string;
+  item: ReviewContextItem;
+}
+
+type HostContextForkMessage = {
+  type: "add-context-to-review";
+  request: IdeContextForkRequest;
+};
+
+export interface IdeFocusNote {
+  reviewId: string;
+  noteId: string;
+  hunkId: string | null;
+  contentHash: string | null;
+}
+
+type HostFocusNoteMessage = {
+  type: "focus-note";
+  note: IdeFocusNote;
+};
+
 type HostMessage =
   | ApiResponseMessage
   | SsePostEventMessage
@@ -75,7 +116,10 @@ type HostMessage =
   | SseGetMessage
   | SseGetErrorMessage
   | HostNavigateMessage
-  | HostThemeMessage;
+  | HostThemeMessage
+  | HostContextMessage
+  | HostContextForkMessage
+  | HostFocusNoteMessage;
 
 let cachedVsCodeApi: VsCodeApi | null | undefined;
 let nextRequestSeq = 1;
@@ -101,11 +145,27 @@ interface PendingGetSse {
   closed: boolean;
 }
 
+const MAX_QUEUED_IDE_MESSAGES = 50;
+
+function pushBounded<T>(queue: T[], item: T): void {
+  if (queue.length >= MAX_QUEUED_IDE_MESSAGES) {
+    queue.shift();
+  }
+  queue.push(item);
+}
+
 const pendingApiCalls = new Map<string, PendingApiCall>();
 const pendingPostSse = new Map<string, PendingPostSse<unknown>>();
 const pendingGetSse = new Map<string, PendingGetSse>();
 const navigateListeners = new Set<(path: string) => void>();
 const themeListeners = new Set<(theme: IdeThemeKind) => void>();
+const contextListeners = new Set<(item: ReviewContextItem) => void>();
+const contextForkListeners = new Set<(request: IdeContextForkRequest) => void>();
+const focusNoteListeners = new Set<(note: IdeFocusNote) => boolean | void>();
+const queuedNavigates: string[] = [];
+const queuedContextItems: ReviewContextItem[] = [];
+const queuedContextForks: IdeContextForkRequest[] = [];
+const queuedFocusNotes: IdeFocusNote[] = [];
 
 function nextId(prefix: string): string {
   const id = `${prefix}-${nextRequestSeq}`;
@@ -127,19 +187,79 @@ function parseApiError(status: number, bodyText: string): HttpError {
 }
 
 function handleHostMessage(event: MessageEvent<unknown>): void {
+  // Ignore messages sent by untrusted child frames when the browser reports a source.
+  if (
+    typeof window !== "undefined" &&
+    event.source !== null &&
+    event.source !== window &&
+    event.source !== window.parent
+  ) {
+    return;
+  }
   const msg = event.data as Partial<HostMessage> | null;
   if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
 
   if (msg.type === "navigate" && typeof msg.path === "string") {
-    for (const listener of navigateListeners) {
-      listener(msg.path);
-    }
+    if (navigateListeners.size === 0) pushBounded(queuedNavigates, msg.path);
+    else for (const listener of navigateListeners) listener(msg.path);
     return;
   }
 
   if (msg.type === "theme" && (msg.theme === "light" || msg.theme === "dark")) {
     for (const listener of themeListeners) {
       listener(msg.theme);
+    }
+    return;
+  }
+
+  if (
+    msg.type === "add-context" &&
+    typeof msg.item === "object" &&
+    msg.item !== null &&
+    typeof msg.item.name === "string" &&
+    typeof msg.item.content === "string"
+  ) {
+    if (contextListeners.size === 0) pushBounded(queuedContextItems, msg.item);
+    else for (const listener of contextListeners) listener(msg.item);
+    return;
+  }
+
+  if (
+    msg.type === "add-context-to-review" &&
+    typeof msg.request === "object" &&
+    msg.request !== null &&
+    typeof msg.request.reviewId === "string" &&
+    typeof msg.request.item === "object" &&
+    msg.request.item !== null &&
+    typeof msg.request.item.name === "string" &&
+    typeof msg.request.item.content === "string"
+  ) {
+    if (contextForkListeners.size === 0) pushBounded(queuedContextForks, msg.request);
+    else for (const listener of contextForkListeners) listener(msg.request);
+    return;
+  }
+
+  if (
+    msg.type === "focus-note" &&
+    typeof msg.note === "object" &&
+    msg.note !== null &&
+    typeof msg.note.reviewId === "string" &&
+    typeof msg.note.noteId === "string"
+  ) {
+    const note: IdeFocusNote = {
+      reviewId: msg.note.reviewId,
+      noteId: msg.note.noteId,
+      hunkId: typeof msg.note.hunkId === "string" ? msg.note.hunkId : null,
+      contentHash: typeof msg.note.contentHash === "string" ? msg.note.contentHash : null,
+    };
+    if (focusNoteListeners.size === 0) {
+      pushBounded(queuedFocusNotes, note);
+    } else {
+      let handled = false;
+      for (const listener of focusNoteListeners) {
+        if (listener(note) !== false) handled = true;
+      }
+      if (!handled) pushBounded(queuedFocusNotes, note);
     }
     return;
   }
@@ -269,6 +389,7 @@ function getVsCodeApi(): VsCodeApi | null {
   if (!listenerInstalled) {
     window.addEventListener("message", handleHostMessage);
     listenerInstalled = true;
+    cachedVsCodeApi.postMessage({ type: "webview-ready" });
   }
   return cachedVsCodeApi;
 }
@@ -281,6 +402,13 @@ export function resetIdeBridgeForTests(): void {
   pendingGetSse.clear();
   navigateListeners.clear();
   themeListeners.clear();
+  contextListeners.clear();
+  contextForkListeners.clear();
+  focusNoteListeners.clear();
+  queuedNavigates.splice(0);
+  queuedContextItems.splice(0);
+  queuedContextForks.splice(0);
+  queuedFocusNotes.splice(0);
   if (listenerInstalled && typeof window !== "undefined") {
     window.removeEventListener("message", handleHostMessage);
     listenerInstalled = false;
@@ -303,6 +431,7 @@ export function getInitialIdePath(): string | null {
 export function subscribeIdeNavigate(handler: (path: string) => void): () => void {
   getVsCodeApi();
   navigateListeners.add(handler);
+  for (const path of queuedNavigates.splice(0)) handler(path);
   return () => {
     navigateListeners.delete(handler);
   };
@@ -441,12 +570,53 @@ export function openInIdeEditor(repoRoot: string, relPath: string, line: number)
   return true;
 }
 
+/** Opens a reviewed location and invokes a native IDE code-intelligence action there. */
+export function invokeIdeCodeAction(
+  repoRoot: string,
+  relPath: string,
+  line: number,
+  action: "hover" | "definition",
+  symbolName?: string | null
+): boolean {
+  const api = getVsCodeApi();
+  if (!api) return false;
+  api.postMessage({ type: "code-action", repoRoot, relPath, line, action, symbolName });
+  return true;
+}
+
 /** Asks the host IDE to open its native SCM/diff view for `relPath` inside `repoRoot`. */
 export function openInIdeDiff(repoRoot: string, relPath: string, status?: string): boolean {
   const api = getVsCodeApi();
   if (!api) return false;
   api.postMessage({ type: "open-native-diff", repoRoot, relPath, status });
   return true;
+}
+
+export function onIdeContextItem(listener: (item: ReviewContextItem) => void): () => void {
+  getVsCodeApi();
+  contextListeners.add(listener);
+  for (const item of queuedContextItems.splice(0)) listener(item);
+  return () => contextListeners.delete(listener);
+}
+
+export function onIdeContextFork(
+  listener: (request: IdeContextForkRequest) => void
+): () => void {
+  getVsCodeApi();
+  contextForkListeners.add(listener);
+  for (const request of queuedContextForks.splice(0)) listener(request);
+  return () => contextForkListeners.delete(listener);
+}
+
+export function onIdeFocusNote(listener: (note: IdeFocusNote) => boolean | void): () => void {
+  getVsCodeApi();
+  focusNoteListeners.add(listener);
+  const remaining: IdeFocusNote[] = [];
+  for (const note of queuedFocusNotes.splice(0)) {
+    if (listener(note) === false) remaining.push(note);
+  }
+  for (const note of remaining) pushBounded(queuedFocusNotes, note);
+  return () => focusNoteListeners.delete(listener);
 }
 
 /** Reports current review progress to the host IDE status bar. */
@@ -458,4 +628,14 @@ export function notifyIdeReviewProgress(
   const api = getVsCodeApi();
   if (!api) return;
   api.postMessage({ type: "review-progress", reviewed, total, reviewId });
+}
+
+/** Publishes unresolved review-note locations for native editor markers. */
+export function notifyIdeReviewNotes(
+  reviewId: string,
+  markers: IdeReviewNoteMarker[]
+): void {
+  const api = getVsCodeApi();
+  if (!api) return;
+  api.postMessage({ type: "review-notes", reviewId, markers });
 }

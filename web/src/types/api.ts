@@ -257,11 +257,18 @@ export interface SessionResponse extends SessionState {
   active_model?: string | null;
   auto_provider: string | null;
   review_id: string;
+  verification_parent?: ReviewVersionLink | null;
+  verification_versions?: ReviewVersionLink[];
   title: string;
   revision: number;
   analysis_state: AnalysisState;
   exclude_globs?: string[];
   ignore_whitespace?: boolean;
+}
+
+export interface ReviewVersionLink {
+  review_id: string;
+  title: string;
 }
 
 export interface ModelInfo {

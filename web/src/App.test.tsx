@@ -1,8 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { HttpError, type HunkweaveApi } from "./lib/api";
+import { resetIdeBridgeForTests } from "./lib/ideBridge";
 import type { SessionResponse } from "./types/api";
+
+afterEach(() => {
+  delete window.acquireVsCodeApi;
+  vi.unstubAllGlobals();
+  resetIdeBridgeForTests();
+});
 
 function makeFixtureSession(): SessionResponse {
   return {
@@ -192,6 +199,25 @@ function makeMockApi(session: SessionResponse): HunkweaveApi {
   return {
     getSession: vi.fn().mockResolvedValue(session),
     refreshReview: vi.fn().mockResolvedValue({ revision: 1 }),
+    previewVerificationVersion: vi.fn().mockResolvedValue({
+      preview: {
+        repos: [],
+        send: {
+          handwritten_files: 1,
+          handwritten_lines: 4,
+          generated_files: 0,
+          bulk_files: 0,
+          sensitive_files: 0,
+        },
+        commit_subjects: 0,
+        spec_names: [],
+        pr_specs: 0,
+        fingerprint: "verification-fingerprint",
+      },
+      title: `${session.title} (verification)`,
+      strategy: session.active_strategy,
+    }),
+    startVerificationVersion: vi.fn().mockResolvedValue({ review_id: "rv-verification" }),
     getRevision: vi.fn().mockResolvedValue({ revision: session.revision }),
     streamAnalysis: vi.fn().mockReturnValue(() => {}),
     rerunAnalysis: vi.fn().mockResolvedValue({
@@ -297,6 +323,54 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     fireEvent.click(screen.getByTestId("chapter-nav-ch-2"));
     expect(screen.getByTestId("active-chapter-title")).toHaveTextContent("Route Mounting");
     expect(activeHunk()).toBe("h3");
+  });
+
+  it("publishes unresolved note locations to native IDE markers", async () => {
+    const posted: unknown[] = [];
+    window.acquireVsCodeApi = () => ({ postMessage: (message) => posted.push(message) });
+    resetIdeBridgeForTests();
+    render(<App api={makeMockApi(makeFixtureSession())} />);
+
+    await waitFor(() => {
+      expect(posted).toContainEqual({
+        type: "review-notes",
+        reviewId: "rv-1",
+        markers: [{
+          noteId: "note-changed-1",
+          hunkId: "h1",
+          contentHash: "old-hash",
+          repoRoot: "/tmp/backend",
+          relPath: "src/auth.rs",
+          lineStart: 12,
+          lineEnd: 14,
+          body: "Fix expiry edge case",
+          severity: "blocker",
+          changed: true,
+        }],
+      });
+    });
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        data: {
+          type: "focus-note",
+          note: {
+            reviewId: "rv-1",
+            noteId: "note-changed-1",
+            hunkId: "h2",
+            contentHash: "ch-hash-2",
+          },
+        },
+      }));
+    });
+    expect(await screen.findByText("Review Notes & Agent Fix Export")).toBeInTheDocument();
+    expect(activeHunk()).toBe("h2");
+    await waitFor(() => {
+      expect(document.querySelector('[data-note-id="note-changed-1"]')).toHaveFocus();
+    });
+
+    delete window.acquireVsCodeApi;
+    resetIdeBridgeForTests();
   });
 
   it("shows the first chapter and hunk in the same paint as the loaded cockpit", async () => {
@@ -585,6 +659,296 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(screen.getByRole("button", { name: /Notes & Export \(0\)/i })).toBeInTheDocument();
   });
 
+  it("starts a separate verification review from changed notes and preserves the source", async () => {
+    const api = makeMockApi(makeFixtureSession());
+    const onNavigateReview = vi.fn();
+    render(<App api={api} onNavigateReview={onNavigateReview} />);
+
+    await screen.findByTestId("coverage-counter");
+    fireEvent.click(screen.getByRole("button", { name: /Notes & Export \(1\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview verification" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start verification version" }));
+
+    await waitFor(() => {
+      expect(api.startVerificationVersion).toHaveBeenCalledWith("verification-fingerprint");
+      expect(onNavigateReview).toHaveBeenCalledWith("rv-verification");
+    });
+
+    expect(api.refreshReview).not.toHaveBeenCalled();
+    expect(api.rerunAnalysis).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Review Notes and Export" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Notes & Export \(1\)/i })).toBeInTheDocument();
+  });
+
+  it("copies a note-specific fix prompt for the selected agent and exposes verification afterward", async () => {
+    const session = makeFixtureSession();
+    session.notes = [session.changed_notes[0]];
+    session.changed_notes = [];
+    const api = makeMockApi(session);
+    render(<App api={api} />);
+
+    await screen.findByTestId("coverage-counter");
+    fireEvent.click(screen.getByRole("button", { name: /Notes & Export \(1\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy fix prompt" }));
+
+    await waitFor(() => {
+      expect(api.exportAgentPrompt).toHaveBeenCalledWith(["note-changed-1"]);
+    });
+    expect(screen.getByText("Focused Agent Fix Prompt · mock CLI")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Fix prompt");
+    expect(screen.getByRole("button", { name: "Preview verification" })).toBeInTheDocument();
+  });
+
+  it("navigates to and compares a linked verification review", async () => {
+    const source = makeFixtureSession();
+    source.verification_versions = [{ review_id: "rv-verification", title: "Verification" }];
+    source.changed_notes[0].body = "Original note text";
+    source.changed_notes[0].resolved = true;
+    source.ledger.files[0].hunks.push({
+      ...source.ledger.files[0].hunks[0],
+      id: "h-removed",
+      content_hash: "ch-hash-removed",
+      header: "@@ -80,2 +80,0 @@",
+      lines: ["-removed_line();"],
+    });
+    const verification = structuredClone(source);
+    verification.review_id = "rv-verification";
+    verification.title = "Verification";
+    verification.verification_parent = { review_id: source.review_id, title: source.title };
+    verification.verification_versions = [];
+    verification.ledger.files[0].hunks = verification.ledger.files[0].hunks.filter(
+      (hunk) => hunk.id !== "h-removed"
+    );
+    verification.ledger.files[0].hunks.push({
+      ...verification.ledger.files[0].hunks[0],
+      id: "h-new",
+      content_hash: "ch-hash-new",
+      header: "@@ -50,0 +51,2 @@",
+      lines: ["+added_line();"],
+    });
+    const changedNote = {
+      ...source.changed_notes[0],
+      body: "Verification note text",
+      resolved: false,
+      line_start: 22,
+      line_end: 24,
+      severity: "low",
+    };
+    verification.notes = [changedNote];
+    verification.changed_notes = [];
+    const fetchMock = vi.fn().mockImplementation((_input, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const resolved = JSON.parse(String(init.body)).resolved as boolean;
+        verification.notes = verification.notes.map((note) => ({ ...note, resolved }));
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ...changedNote, resolved }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => verification });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onNavigateReview = vi.fn();
+    const api = makeMockApi(source);
+    render(<App api={api} onNavigateReview={onNavigateReview} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "View verification" }));
+    expect(onNavigateReview).toHaveBeenCalledWith("rv-verification");
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+
+    expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    expect(screen.getByText("1 added · 1 removed · 3 unchanged")).toBeTruthy();
+    const updatedNote = screen.getByText("Updated · src/auth.rs:22").closest("li");
+    expect(updatedNote).toHaveTextContent("Original: Original note text");
+    expect(updatedNote).toHaveTextContent("Verification: Verification note text");
+    expect(updatedNote).toHaveTextContent("Original location: src/auth.rs:12-14");
+    expect(updatedNote).toHaveTextContent("Verification location: src/auth.rs:22-24");
+    expect(updatedNote).toHaveTextContent("Original severity: blocker");
+    expect(updatedNote).toHaveTextContent("Verification severity: low");
+    expect(screen.getAllByText("Matched by hunk ID")).toHaveLength(2);
+    const hunkChanges = screen.getByRole("region", { name: "Hunk changes" });
+    fireEvent.click(within(hunkChanges).getAllByText("Preview hunk")[0]);
+    expect(within(hunkChanges).getByText("+added_line();")).toBeInTheDocument();
+    fireEvent.click(within(hunkChanges).getAllByText("Preview hunk")[1]);
+    expect(within(hunkChanges).getByText("-removed_line();")).toBeInTheDocument();
+    fireEvent.click(within(hunkChanges).getByRole("button", { name: "Open in verification" }));
+    expect(onNavigateReview).toHaveBeenLastCalledWith("rv-verification", "h-new");
+    expect(screen.queryByRole("dialog", { name: "Verification comparison" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Hunk changes" })).getByRole("button", { name: "Open in original" }));
+    expect(onNavigateReview).toHaveBeenLastCalledWith("rv-verification", "h-new");
+    expect(screen.queryByRole("dialog", { name: "Verification comparison" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    const noteChanges = screen.getByRole("region", { name: "Note changes" });
+    fireEvent.click(within(noteChanges).getByRole("button", { name: "Open in verification" }));
+    expect(onNavigateReview).toHaveBeenLastCalledWith("rv-verification", "h1");
+    expect(screen.queryByRole("dialog", { name: "Verification comparison" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Note changes" })).getByRole("button", { name: "Open in original" }));
+    expect(activeHunk()).toBe("h1");
+    expect(screen.queryByRole("dialog", { name: "Verification comparison" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    const refreshedNoteChanges = screen.getByRole("region", { name: "Note changes" });
+    expect(within(refreshedNoteChanges).queryByText("Verified")).not.toBeInTheDocument();
+    verification.notes = verification.notes.map((note) => ({ ...note, resolved: true }));
+    fireEvent.click(within(refreshedNoteChanges).getByRole("button", { name: "Mark verified" }));
+
+    await waitFor(() => {
+      expect(api.updateNote).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/r/rv-verification/notes/note-changed-1",
+        expect.objectContaining({ method: "PATCH" })
+      );
+      expect(within(refreshedNoteChanges).getByText("Verified")).toBeTruthy();
+    });
+    fireEvent.click(within(refreshedNoteChanges).getByRole("button", { name: "Reopen" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/r/rv-verification/notes/note-changed-1",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ resolved: false }),
+        })
+      );
+      expect(within(refreshedNoteChanges).queryByText("Verified")).not.toBeInTheDocument();
+      expect(within(refreshedNoteChanges).getByRole("button", { name: "Mark verified" })).toBeInTheDocument();
+    });
+  });
+
+  it("marks notes in a verification review and navigates to removed hunks in the original", async () => {
+    const source = makeFixtureSession();
+    const removedHunk = {
+      ...source.ledger.files[0].hunks[0],
+      id: "h-removed",
+      content_hash: "ch-hash-removed",
+      header: "@@ -80,2 +80,0 @@",
+    };
+    source.ledger.files[0].hunks.push(removedHunk);
+    const verification = structuredClone(source);
+    verification.review_id = "rv-verification";
+    verification.title = "Verification";
+    verification.verification_parent = { review_id: source.review_id, title: source.title };
+    verification.ledger.files[0].hunks = verification.ledger.files[0].hunks.filter(
+      (hunk) => hunk.id !== "h-removed"
+    );
+    const fetchMock = vi.fn().mockImplementation((_input, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        const resolved = JSON.parse(String(init.body)).resolved as boolean;
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ...source.changed_notes[0], resolved }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => source });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onNavigateReview = vi.fn();
+    const api = makeMockApi(verification);
+    render(<App api={api} onNavigateReview={onNavigateReview} />);
+
+    await screen.findByTestId("coverage-counter");
+    fireEvent.click(screen.getByRole("button", { name: "View original" }));
+    expect(onNavigateReview).toHaveBeenCalledWith(source.review_id);
+    fireEvent.click(screen.getByRole("button", { name: "Compare original" }));
+    expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("region", { name: "Note changes" })).getByRole("button", { name: "Mark verified" }));
+    await waitFor(() => {
+      expect(api.updateNote).toHaveBeenCalledWith("note-changed-1", { resolved: true });
+      expect(screen.getByText("Verified")).toBeTruthy();
+    });
+    fireEvent.click(within(screen.getByRole("region", { name: "Hunk changes" })).getByRole("button", { name: "Open in original" }));
+
+    expect(onNavigateReview).toHaveBeenCalledWith(source.review_id, "h-removed");
+  });
+
+  it("marks verification notes in place when comparing from the verification review", async () => {
+    const source = makeFixtureSession();
+    const verification = structuredClone(source);
+    verification.review_id = "rv-verification";
+    verification.title = "Verification";
+    verification.verification_parent = { review_id: source.review_id, title: source.title };
+    const fetchMock = vi.fn().mockImplementation((_input, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ...verification.changed_notes[0], resolved: true }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => source });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = makeMockApi(verification);
+    render(<App api={api} />);
+
+    await screen.findByTestId("coverage-counter");
+    fireEvent.click(screen.getByRole("button", { name: "Compare original" }));
+    expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    const noteChanges = screen.getByRole("region", { name: "Note changes" });
+    fireEvent.click(within(noteChanges).getByRole("button", { name: "Mark verified" }));
+
+    await waitFor(() => {
+      expect(api.updateNote).toHaveBeenCalledWith("note-changed-1", { resolved: true });
+      expect(within(noteChanges).getByText("Verified")).toBeInTheDocument();
+    });
+  });
+
+  it("matches single-line notes and closes comparison modal on Escape without moving cockpit selection", async () => {
+    const source = makeFixtureSession();
+    source.changed_notes[0].line_start = source.ledger.files[0].hunks[0].new_start;
+    source.changed_notes[0].line_end = null;
+    source.changed_notes[0].content_hash = "old-hash";
+    source.changed_notes[0].hunk_id = "missing-hunk";
+    source.verification_versions = [{ review_id: "rv-verification", title: "Verification" }];
+    const verification = structuredClone(source);
+    verification.review_id = "rv-verification";
+    verification.title = "Verification";
+    verification.verification_parent = { review_id: source.review_id, title: source.title };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: true, json: async () => verification })
+    );
+    const api = makeMockApi(source);
+    render(<App api={api} />);
+
+    await screen.findByTestId("coverage-counter");
+    const beforeHunk = activeHunk();
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    const dialog = await screen.findByRole("dialog", { name: "Verification comparison" });
+    expect(within(dialog).getAllByText("Matched by line overlap")).toHaveLength(2);
+
+    fireEvent.keyDown(window, { key: "j" });
+    expect(activeHunk()).toBe(beforeHunk);
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    // Native <dialog> fires cancel/close; trigger cancel directly for JSDOM compatibility.
+    dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Verification comparison" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("opens the current diff location when a changed note's old hunk no longer exists", async () => {
+    const session = makeFixtureSession();
+    session.changed_notes[0].file_path = "src/routes.rs";
+    const api = makeMockApi(session);
+    render(<App api={api} />);
+
+    await screen.findByTestId("coverage-counter");
+    fireEvent.click(screen.getByRole("button", { name: /Notes & Export \(1\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: "backend:src/routes.rs:12" }));
+
+    expect(activeHunk()).toBe("h3");
+    expect(screen.queryByRole("dialog", { name: "Review Notes and Export" })).not.toBeInTheDocument();
+  });
+
   it("streams live model activity logs while analysis runs and updates plan on completion", async () => {
     const baseSession = makeFixtureSession();
     const finalPlan = baseSession.plan!;
@@ -727,6 +1091,14 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(document.querySelector('[data-hunk-id="h1"]')).toBeNull();
     expect(document.querySelector('[data-hunk-id="h2"]')).not.toBeNull();
     expect(screen.getByText(/1 reviewed hunk\(s\) hidden/)).toBeInTheDocument();
+  });
+
+  it("opens a review directly at the hunk carried in IDE navigation", async () => {
+    const api = makeMockApi(makeFixtureSession());
+    render(<App api={api} initialHunkId="h2" />);
+
+    await screen.findByTestId("coverage-counter");
+    expect(activeHunk()).toBe("h2");
   });
 
   it("offers a map-only view with a chapter summary and returns to the chosen chapter's diff", async () => {
@@ -1755,5 +2127,33 @@ describe("App per-review session", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("working-tree-changed-banner")).toBeNull()
     );
+  });
+
+  it("renders Copy login command, Retry, and Switch provider on CLI auth error", async () => {
+    const authMessage =
+      "agy requires authentication. Run `agy` in your terminal to sign in, then retry.";
+    const base = makeFixtureSession();
+    let emitProgress: ((progress: import("./types/api").AnalysisProgress) => void) | null = null;
+    const api = makeMockApi({ ...base, plan: null, analysis_state: "running" });
+    vi.mocked(api.streamAnalysis).mockImplementation((onProgress) => {
+      emitProgress = onProgress;
+      return vi.fn();
+    });
+
+    render(<App api={api} />);
+    await screen.findByTestId("coverage-counter");
+    await waitFor(() => expect(emitProgress).not.toBeNull());
+
+    act(() => {
+      emitProgress!({ Failed: authMessage });
+    });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(authMessage);
+    expect(within(alert).getByRole("button", { name: "Copy `agy`" })).toBeInTheDocument();
+    expect(within(alert).getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+
+    fireEvent.click(within(alert).getByRole("button", { name: "Switch provider" }));
+    expect(await screen.findByTestId("settings-drawer")).toBeInTheDocument();
   });
 });

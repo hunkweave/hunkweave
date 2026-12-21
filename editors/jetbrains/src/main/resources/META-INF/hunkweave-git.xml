@@ -1,3 +1,11 @@
 <idea-plugin>
-    <!-- Marker config for optional Git4Idea integration -->
+    <actions>
+        <action id="Hunkweave.ReviewStagedChanges"
+                class="dev.hunkweave.jetbrains.ReviewStagedChangesAction"
+                text="Review Staged Changes with Hunkweave"
+                description="Open an optional Hunkweave review of Git staged changes without blocking the commit">
+            <add-to-group group-id="ChangesViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="Git.Stage.Tree.Menu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>

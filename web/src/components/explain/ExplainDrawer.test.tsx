@@ -12,6 +12,7 @@ vi.mock("mermaid", () => ({
 
 import { ExplainDrawer } from "./ExplainDrawer";
 import type { ExplainPayload } from "../../types/api";
+import { resetIdeBridgeForTests } from "../../lib/ideBridge";
 
 describe("ExplainDrawer security and resize invariants", () => {
   const baseSelection = {
@@ -205,6 +206,7 @@ describe("ExplainDrawer security and resize invariants", () => {
     expect(screen.getByRole("button", { name: "Worked Example" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Diagram" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Interactive HTML" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "IDE Hover" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Diagram" }));
     expect(onModeChange).toHaveBeenCalledWith("diagram");
@@ -235,6 +237,49 @@ describe("ExplainDrawer security and resize invariants", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Explain with Diagram" }));
     expect(onRunExplain).toHaveBeenCalledWith("diagram");
+  });
+
+  it("offers native IDE code actions for the reviewed selection", () => {
+    const postMessage = vi.fn();
+    window.acquireVsCodeApi = () => ({ postMessage });
+    resetIdeBridgeForTests();
+
+    render(
+      <ExplainDrawer
+        open={true}
+        selection={baseSelection}
+        repoRoot="/workspace"
+        mode="auto"
+        loading={false}
+        error={null}
+        payload={null}
+        onModeChange={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "IDE Hover" }));
+    expect(postMessage).toHaveBeenLastCalledWith({
+      type: "code-action",
+      repoRoot: "/workspace",
+      relPath: "src/auth.rs",
+      line: 10,
+      action: "hover",
+      symbolName: "check_token",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Go to Definition" }));
+    expect(postMessage).toHaveBeenLastCalledWith({
+      type: "code-action",
+      repoRoot: "/workspace",
+      relPath: "src/auth.rs",
+      line: 10,
+      action: "definition",
+      symbolName: "check_token",
+    });
+
+    delete window.acquireVsCodeApi;
+    resetIdeBridgeForTests();
   });
 
   it("renders Mermaid SVG strictly inside a zero-capability sandbox='' iframe", async () => {

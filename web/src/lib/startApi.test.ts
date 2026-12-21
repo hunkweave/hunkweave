@@ -46,6 +46,9 @@ describe("createStartApi", () => {
     await api.listRecent();
     await api.closeReview("rv-1");
     await api.refreshReview("rv-1");
+    await api.listRecent("repo name");
+    await api.renameRecent("rv/1", "My review");
+    await api.deleteRecent("rv/1");
 
     expect(call(0)).toEqual({ url: "/api/repos", method: "POST", body: { path: "/x" } });
     expect(call(1)).toEqual({ url: "/api/repos/forget", method: "POST", body: { path: "/x" } });
@@ -57,6 +60,55 @@ describe("createStartApi", () => {
     expect(call(7)).toEqual({ url: "/api/recent", method: "GET", body: undefined });
     expect(call(8)).toEqual({ url: "/api/r/rv-1", method: "DELETE", body: undefined });
     expect(call(9)).toEqual({ url: "/api/r/rv-1/refresh", method: "POST", body: undefined });
+    expect(call(10)).toEqual({
+      url: "/api/recent?q=repo%20name",
+      method: "GET",
+      body: undefined,
+    });
+    expect(call(11)).toEqual({
+      url: "/api/recent/rv%2F1",
+      method: "PATCH",
+      body: { title: "My review" },
+    });
+    expect(call(12)).toEqual({
+      url: "/api/recent/rv%2F1",
+      method: "DELETE",
+      body: undefined,
+    });
+  });
+
+  it("loads and saves editor context drafts", async () => {
+    const api = createStartApi();
+    const items = [{ name: "src/lib.rs:1", content: "fn selected() {}" }];
+
+    await api.getContextDraft();
+    await api.saveContextDraft(items);
+
+    expect(call(0)).toEqual({ url: "/api/start/draft", method: "GET", body: undefined });
+    expect(call(1)).toEqual({
+      url: "/api/start/draft",
+      method: "PUT",
+      body: { context_items: items },
+    });
+  });
+
+  it("previews and starts a context fork from a review", async () => {
+    const api = createStartApi();
+    const items = [{ name: "src/lib.rs:1", content: "fn selected() {}" }];
+
+    await api.previewContextFork("rv/1", items);
+    await api.startContextFork("rv/1", items, "fingerprint");
+
+    expect(call(0)).toEqual({
+      url: "/api/r/rv%2F1/fork/preview",
+      method: "POST",
+      body: { context_items: items },
+    });
+    expect(call(1)).toEqual({
+      url: "/api/r/rv%2F1/fork",
+      method: "POST",
+      body: { context_items: items, fingerprint: "fingerprint" },
+    });
   });
 
   it("lookupPr posts the reference and the optional repository", async () => {

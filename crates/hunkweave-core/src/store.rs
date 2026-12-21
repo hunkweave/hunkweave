@@ -40,6 +40,14 @@ pub struct GroupRow {
     pub last_options_json: Option<String>,
 }
 
+/// One linked verification parent or child review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerificationLinkRow {
+    pub id: String,
+    pub title: Option<String>,
+    pub selection_json: String,
+}
+
 /// One review that can be resumed: it has a saved selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecentReviewRow {
@@ -139,16 +147,18 @@ impl StateStore {
         title: &str,
         selection_json: &str,
     ) -> Result<(), CoreError> {
+        let verification_parent_id = extract_verification_parent_id(selection_json);
         let conn = self.lock_conn()?;
         let now = now_unix_secs();
         conn.execute(
-            "INSERT INTO review_sessions (id, session_key, selection_json, title, last_opened_at)
-             VALUES (?1, ?1, ?2, ?3, ?4)
+            "INSERT INTO review_sessions (id, session_key, selection_json, title, verification_parent_id, last_opened_at)
+             VALUES (?1, ?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET
                  selection_json = excluded.selection_json,
                  title = excluded.title,
+                 verification_parent_id = excluded.verification_parent_id,
                  last_opened_at = excluded.last_opened_at",
-            params![id, selection_json, title, now],
+            params![id, selection_json, title, verification_parent_id, now],
         )
         .map_err(storage_err)?;
         Ok(())
@@ -159,6 +169,18 @@ impl StateStore {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT selection_json FROM review_sessions WHERE id = ?1",
+            params![id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map(Option::flatten)
+        .map_err(storage_err)
+    }
+
+    pub fn load_review_title(&self, id: &str) -> Result<Option<String>, CoreError> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT title FROM review_sessions WHERE id = ?1",
             params![id],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -345,24 +367,123 @@ impl StateStore {
             .prepare(
                 "SELECT id, title, selection_json, last_opened_at, progress_reviewed,
                         progress_total, open_notes
-                 FROM review_sessions WHERE selection_json IS NOT NULL
+                 FROM review_sessions
+                 WHERE selection_json IS NOT NULL
                  ORDER BY last_opened_at DESC, id ASC LIMIT ?1",
             )
             .map_err(storage_err)?;
-        stmt.query_map(params![limit as i64], |row| {
-            Ok(RecentReviewRow {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                selection_json: row.get(2)?,
-                last_opened_at: row.get(3)?,
-                progress_reviewed: row.get(4)?,
-                progress_total: row.get(5)?,
-                open_notes: row.get(6)?,
+        stmt.query_map(params![limit.min(i64::MAX as usize) as i64], row_to_recent_review)
+            .map_err(storage_err)?
+            .collect::<Result<_, _>>()
+            .map_err(storage_err)
+    }
+
+    /// Searches saved reviews by title, id, or structured selection metadata (repos, PRs, specs, context names, strategy).
+    pub fn search_recent_reviews(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RecentReviewRow>, CoreError> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() || limit == 0 {
+            return self.list_recent_reviews(limit);
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, title, selection_json, last_opened_at, progress_reviewed,
+                        progress_total, open_notes
+                 FROM review_sessions
+                 WHERE selection_json IS NOT NULL
+                 ORDER BY last_opened_at DESC, id ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map([], row_to_recent_review)
+            .map_err(storage_err)?;
+        let mut matches = Vec::new();
+        for row in rows {
+            let row = row.map_err(storage_err)?;
+            if recent_review_matches(&row, &needle) {
+                matches.push(row);
+                if matches.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(matches)
+    }
+
+    /// Loads the optional verification parent and chronologically ordered verification children
+    /// for `review_id` using the indexed `verification_parent_id` column.
+    pub fn load_verification_links(
+        &self,
+        review_id: &str,
+        parent_id: Option<&str>,
+    ) -> Result<(Option<VerificationLinkRow>, Vec<VerificationLinkRow>), CoreError> {
+        let conn = self.lock_conn()?;
+        let parent = match parent_id {
+            Some(pid) => conn
+                .query_row(
+                    "SELECT id, title, selection_json
+                     FROM review_sessions
+                     WHERE id = ?1 AND selection_json IS NOT NULL",
+                    params![pid],
+                    |row| {
+                        Ok(VerificationLinkRow {
+                            id: row.get(0)?,
+                            title: row.get(1)?,
+                            selection_json: row.get(2)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(storage_err)?,
+            None => None,
+        };
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, title, selection_json
+                 FROM review_sessions
+                 WHERE verification_parent_id = ?1 AND selection_json IS NOT NULL
+                 ORDER BY last_opened_at ASC, id ASC",
+            )
+            .map_err(storage_err)?;
+        let children = stmt
+            .query_map(params![review_id], |row| {
+                Ok(VerificationLinkRow {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    selection_json: row.get(2)?,
+                })
             })
-        })
-        .map_err(storage_err)?
-        .collect::<Result<_, _>>()
-        .map_err(storage_err)
+            .map_err(storage_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_err)?;
+        Ok((parent, children))
+    }
+
+    pub fn rename_recent_review(&self, id: &str, title: &str) -> Result<bool, CoreError> {
+        let conn = self.lock_conn()?;
+        let changed = conn
+            .execute(
+                "UPDATE review_sessions SET title = ?1
+                 WHERE id = ?2 AND selection_json IS NOT NULL",
+                params![title, id],
+            )
+            .map_err(storage_err)?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_recent_review(&self, id: &str) -> Result<bool, CoreError> {
+        let conn = self.lock_conn()?;
+        let deleted = conn
+            .execute(
+                "DELETE FROM review_sessions WHERE id = ?1 AND selection_json IS NOT NULL",
+                params![id],
+            )
+            .map_err(storage_err)?;
+        Ok(deleted > 0)
     }
 
     /// Persists the reviewed flag for a single hunk keyed globally by `content_hash`.
@@ -857,6 +978,14 @@ fn init_connection(conn: &Connection) -> Result<(), CoreError> {
     ensure_column(conn, "review_sessions", "progress_reviewed", "INTEGER")?;
     ensure_column(conn, "review_sessions", "progress_total", "INTEGER")?;
     ensure_column(conn, "review_sessions", "open_notes", "INTEGER")?;
+    ensure_column(conn, "review_sessions", "verification_parent_id", "TEXT")?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_review_sessions_verification_parent
+         ON review_sessions(verification_parent_id)",
+        [],
+    )
+    .map_err(storage_err)?;
+    backfill_verification_parent_ids(conn)?;
 
     Ok(())
 }
@@ -944,6 +1073,101 @@ fn next_note_id() -> String {
     hasher.update(&seq.to_le_bytes());
     let hex = hasher.finalize().to_hex();
     format!("note-{}", &hex[..16])
+}
+
+fn row_to_recent_review(row: &Row<'_>) -> rusqlite::Result<RecentReviewRow> {
+    Ok(RecentReviewRow {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        selection_json: row.get(2)?,
+        last_opened_at: row.get(3)?,
+        progress_reviewed: row.get(4)?,
+        progress_total: row.get(5)?,
+        open_notes: row.get(6)?,
+    })
+}
+
+fn extract_verification_parent_id(selection_json: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct ParentOnly {
+        verification_parent_id: Option<String>,
+    }
+    serde_json::from_str::<ParentOnly>(selection_json)
+        .ok()
+        .and_then(|v| v.verification_parent_id)
+        .filter(|s| !s.is_empty())
+}
+
+fn backfill_verification_parent_ids(conn: &Connection) -> Result<(), CoreError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, selection_json FROM review_sessions
+             WHERE verification_parent_id IS NULL
+               AND selection_json IS NOT NULL
+               AND instr(selection_json, 'verification_parent_id') > 0",
+        )
+        .map_err(storage_err)?;
+    let updates: Vec<(String, String)> = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+        .map_err(storage_err)?
+        .filter_map(|res| res.ok())
+        .filter_map(|(id, json)| extract_verification_parent_id(&json).map(|pid| (id, pid)))
+        .collect();
+    for (id, parent_id) in updates {
+        conn.execute(
+            "UPDATE review_sessions SET verification_parent_id = ?1 WHERE id = ?2",
+            params![parent_id, id],
+        )
+        .map_err(storage_err)?;
+    }
+    Ok(())
+}
+
+fn recent_review_matches(row: &RecentReviewRow, needle: &str) -> bool {
+    if row.id.to_lowercase().contains(needle) {
+        return true;
+    }
+    if row
+        .title
+        .as_deref()
+        .is_some_and(|title| title.to_lowercase().contains(needle))
+    {
+        return true;
+    }
+    let Ok(selection) = serde_json::from_str::<crate::selection::ReviewSelection>(&row.selection_json)
+    else {
+        return false;
+    };
+    if selection.strategy.to_lowercase().contains(needle) {
+        return true;
+    }
+    if selection
+        .title()
+        .to_lowercase()
+        .contains(needle)
+    {
+        return true;
+    }
+    if selection.repos.iter().any(|repo| {
+        repo.root.to_string_lossy().to_lowercase().contains(needle)
+            || repo
+                .pr_url
+                .as_deref()
+                .is_some_and(|url| url.to_lowercase().contains(needle))
+    }) {
+        return true;
+    }
+    if selection
+        .spec_paths
+        .iter()
+        .any(|p| p.to_string_lossy().to_lowercase().contains(needle))
+    {
+        return true;
+    }
+    selection
+        .context_items
+        .iter()
+        .any(|item| item.name.to_lowercase().contains(needle))
 }
 
 fn storage_err(err: rusqlite::Error) -> CoreError {

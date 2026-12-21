@@ -185,6 +185,18 @@ export class ServerTreeProvider implements vscode.TreeDataProvider<vscode.TreeIt
       "debug-restart",
       "hunkweave.restartServer"
     );
+    const startItem = new ActionTreeItem(
+      "Start Sidecar Server",
+      "Start Hunkweave after stopping it",
+      "play",
+      "hunkweave.startServer"
+    );
+    const stopItem = new ActionTreeItem(
+      "Stop Sidecar Server",
+      "Keep it stopped until started again",
+      "debug-stop",
+      "hunkweave.stopServer"
+    );
     const upgradeItem = new ActionTreeItem(
       "Check for CLI Updates",
       "Run hunkweave upgrade",
@@ -198,6 +210,6 @@ export class ServerTreeProvider implements vscode.TreeDataProvider<vscode.TreeIt
       "hunkweave.showLogs"
     );
 
-    return [statusItem, restartItem, upgradeItem, logsItem];
+    return [statusItem, startItem, stopItem, restartItem, upgradeItem, logsItem];
   }
 }

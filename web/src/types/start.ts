@@ -103,6 +103,12 @@ export interface StartRequest extends StartOptions {
   group_id: string | null;
   /** The fingerprint of the preview shown; required for an AI start. */
   fingerprint: string | null;
+  context_items?: ReviewContextItem[];
+}
+
+export interface ReviewContextItem {
+  name: string;
+  content: string;
 }
 
 /** What a preview depends on: analysis choices are shown by the client, not re-collected. */
@@ -110,6 +116,7 @@ export interface PreviewRequest {
   repos: StartRepo[];
   prs: string[];
   spec_paths: string[];
+  context_items?: ReviewContextItem[];
   exclude_globs?: string[];
 }
 
@@ -142,6 +149,12 @@ export interface StartPreview {
   pr_specs: number;
   fingerprint: string;
   files?: PreviewFileItem[];
+}
+
+export interface ForkContextPreview {
+  preview: StartPreview;
+  title: string;
+  strategy: string;
 }
 
 export interface PrPreview {

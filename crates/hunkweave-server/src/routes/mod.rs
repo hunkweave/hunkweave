@@ -19,9 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::review::Review;
 use crate::{AppState, ReviewLookupError};
 
-pub use cli_upgrade::{
-    CliUpgradeRequest, CliUpgradeResponse, check_cli_upgrade, run_cli_upgrade,
-};
+pub use cli_upgrade::{CliUpgradeRequest, CliUpgradeResponse, check_cli_upgrade, run_cli_upgrade};
 pub use files_and_spa::{
     FileContextQuery, FileContextResponse, get_file_context, static_spa_handler,
 };
@@ -160,6 +158,7 @@ impl From<AiError> for ApiError {
         match err {
             AiError::Config(msg) => Self::bad_request(msg),
             AiError::ProviderNotFound(msg) => Self::unavailable(msg),
+            err @ AiError::AuthRequired { .. } => Self::unavailable(err.to_string()),
             AiError::Analysis(msg) if msg.contains("sensitive") => Self::forbidden(msg),
             AiError::Analysis(msg) if msg.contains("not found") => Self::not_found(msg),
             other => Self::internal(other.to_string()),

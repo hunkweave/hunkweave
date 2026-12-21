@@ -133,6 +133,38 @@ impl CliKind {
             Self::Copilot => "copilot",
         }
     }
+
+    /// Returns the terminal command a user should run to authenticate this CLI.
+    pub(crate) fn login_command(self) -> &'static str {
+        match self {
+            Self::Agy => "agy",
+            Self::Claude => "claude login",
+            Self::Codex => "codex login",
+            Self::Copilot => "gh auth login",
+        }
+    }
+}
+
+/// Detects interactive authentication/login prompts emitted by supported AI CLIs.
+pub(crate) fn detect_auth_required_line(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    const PATTERNS: &[&str] = &[
+        "authentication required",
+        "please visit the url to log in",
+        "not logged in",
+        "please log in",
+        "please sign in",
+        "login required",
+        "run claude login",
+        "claude login",
+        "run codex login",
+        "codex login",
+        "gh auth login",
+    ];
+    PATTERNS.iter().any(|pattern| lower.contains(pattern))
 }
 
 /// `AiProvider` implementation piping prompts via stdin to local coding CLIs.
@@ -369,6 +401,11 @@ impl CliPassthroughProvider {
         let activity_hb = Arc::clone(&last_activity);
         let started_at = Instant::now();
 
+        let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<String>();
+        let auth_tx = Arc::new(std::sync::Mutex::new(Some(auth_tx)));
+        let auth_tx_stdout = Arc::clone(&auth_tx);
+        let auth_tx_stderr = Arc::clone(&auth_tx);
+
         let io_fut = async move {
             let write_fut = async move {
                 if let Some(mut stdin) = stdin_handle {
@@ -525,6 +562,12 @@ impl CliPassthroughProvider {
                                 }
                             }
                         } else {
+                            let trimmed = line.trim();
+                            if detect_auth_required_line(trimmed)
+                                && let Some(tx) = auth_tx_stdout.lock().ok().and_then(|mut g| g.take())
+                            {
+                                let _ = tx.send(trimmed.to_string());
+                            }
                             if let Some(cb) = &delta_stdout {
                                 cb(format!("{line}\n"));
                             }
@@ -556,6 +599,11 @@ impl CliPassthroughProvider {
                         .unwrap_or_else(Instant::now);
                     while let Some(line) = lines.next_line().await? {
                         let trimmed = line.trim();
+                        if detect_auth_required_line(trimmed)
+                            && let Some(tx) = auth_tx_stderr.lock().ok().and_then(|mut g| g.take())
+                        {
+                            let _ = tx.send(trimmed.to_string());
+                        }
                         if !trimmed.is_empty() && last_emit.elapsed() >= Duration::from_millis(400)
                         {
                             last_emit = Instant::now();
@@ -597,6 +645,13 @@ impl CliPassthroughProvider {
 
             let (write_res, stdout_res, stderr_res, status_res) = tokio::select! {
                 res = run_fut => res,
+                Ok(detail) = auth_rx => {
+                    return Err(AiError::AuthRequired {
+                        provider: cli_name.to_string(),
+                        login_command: cli_kind.login_command().to_string(),
+                        detail,
+                    });
+                }
                 _ = heartbeat_fut => unreachable!("heartbeat loop never terminates"),
             };
 
@@ -607,6 +662,18 @@ impl CliPassthroughProvider {
             let stderr = stderr_lines.join("\n").trim().to_string();
 
             if !status.success() {
+                if let Some(detail) = stderr
+                    .lines()
+                    .chain(stdout.lines())
+                    .map(str::trim)
+                    .find(|line| detect_auth_required_line(line))
+                {
+                    return Err(AiError::AuthRequired {
+                        provider: cli_name.to_string(),
+                        login_command: cli_kind.login_command().to_string(),
+                        detail: detail.to_string(),
+                    });
+                }
                 return Err(AiError::CliFailed {
                     command: bin_display,
                     status: status.code(),
@@ -621,10 +688,10 @@ impl CliPassthroughProvider {
         // Declared after the future so a cancelled call kills the group before the child is reaped.
         let mut group = ProcessGroupGuard { pgid: child_pid };
         let timeout_res = tokio::time::timeout(self.timeout, &mut io_fut).await;
-        if timeout_res.is_ok() {
-            group.disarm();
-        } else {
-            group.kill();
+        match &timeout_res {
+            Ok(Err(AiError::AuthRequired { .. })) => group.kill(),
+            Ok(_) => group.disarm(),
+            Err(_) => group.kill(),
         }
         drop(sandbox_dir);
 

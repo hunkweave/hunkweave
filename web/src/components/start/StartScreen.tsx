@@ -4,9 +4,11 @@ import { HttpError } from "../../lib/api";
 import { parseExcludeInput } from "../../lib/exclude";
 import type { FolderNode } from "../../lib/fileTree";
 import { startApi as defaultApi, type StartApi } from "../../lib/startApi";
+import { onIdeContextFork, onIdeContextItem } from "../../lib/ideBridge";
 import type { FileEntry } from "../../types/api";
 import type {
   GroupItem,
+  ForkContextPreview,
   PrPreview,
   PreviewFileItem,
   PreviewRequest,
@@ -15,6 +17,7 @@ import type {
   ScopeChoice,
   StartContext,
   StartOptions,
+  ReviewContextItem,
   StartRequest,
 } from "../../types/start";
 import { AnalysisOptionsPanel } from "./AnalysisOptionsPanel";
@@ -24,6 +27,7 @@ import { PullRequests } from "./PullRequests";
 import { RecentReviews } from "./RecentReviews";
 import { RepoRow, emptyRow, isIncludable, isPending, scopeKey, type RowState } from "./RepoRow";
 import { StartSettingsDrawer } from "./StartSettingsDrawer";
+import { Dialog } from "../ui/Dialog";
 import { IconSliders } from "../ui/Icons";
 import {
   initialAnalysis,
@@ -49,6 +53,8 @@ export function StartScreen({
   const [repos, setRepos] = useState<RepoSummary[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [recent, setRecent] = useState<RecentReviewItem[]>([]);
+  const recentQueryRef = useRef("");
+  const recentRequestRef = useRef(0);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [options, setOptions] = useState<StartOptions>({
     spec_paths: [],
@@ -57,6 +63,21 @@ export function StartScreen({
     provider: null,
     model: null,
   });
+  const [contextItems, setContextItems] = useState<ReviewContextItem[]>([]);
+  const [forkDialog, setForkDialog] = useState<{
+    reviewId: string;
+    items: ReviewContextItem[];
+    preview: ForkContextPreview | null;
+    error: string | null;
+    loading: boolean;
+    starting: boolean;
+    clearDraft: boolean;
+    requestId: number;
+  } | null>(null);
+  const forkPreviewRequestRef = useRef(0);
+  const [contextDraftLoaded, setContextDraftLoaded] = useState(false);
+  const [contextDraftError, setContextDraftError] = useState<string | null>(null);
+  const contextDraftSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [groupId, setGroupId] = useState<string | null>(null);
   const [newPath, setNewPath] = useState("");
   const [pathCheck, setPathCheck] = useState<PathCheck | null>(null);
@@ -120,19 +141,31 @@ export function StartScreen({
     [api, patchRow]
   );
 
-  const reloadRecent = useCallback(() => {
-    api.listRecent().then(setRecent, (err) => setLoadError(message(err)));
+  const loadRecent = useCallback((query: string) => {
+    recentQueryRef.current = query;
+    const requestId = ++recentRequestRef.current;
+    api.listRecent(query).then(
+      (items) => {
+        if (requestId === recentRequestRef.current) setRecent(items);
+      },
+      (err) => {
+        if (requestId === recentRequestRef.current) setStartError(message(err));
+      }
+    );
   }, [api]);
+
+  const reloadRecent = useCallback(() => loadRecent(recentQueryRef.current), [loadRecent]);
 
   useEffect(() => {
     let alive = true;
+    const recentRequestId = ++recentRequestRef.current;
     Promise.all([api.getContext(), api.listRepos(), api.listGroups(), api.listRecent()]).then(
       ([ctx, repoList, groupList, recentList]) => {
         if (!alive) return;
         setContext(ctx);
         setRepos(repoList);
         setGroups(groupList);
-        setRecent(recentList);
+        if (recentRequestId === recentRequestRef.current) setRecent(recentList);
         const initialExcludes = ctx.defaults.exclude_globs ?? [];
         setOptions({ ...ctx.defaults, ...initialAnalysis(ctx) });
         setSpecText(ctx.defaults.spec_paths.join(", "));
@@ -145,6 +178,60 @@ export function StartScreen({
       alive = false;
     };
   }, [api, selectRepo]);
+
+  const skipNextDraftSaveRef = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    api.getContextDraft().then(
+      (savedItems) => {
+        if (!alive) return;
+        skipNextDraftSaveRef.current = true;
+        setContextItems((current) => [...savedItems, ...current]);
+        setContextDraftLoaded(true);
+      },
+      (err) => {
+        if (!alive) return;
+        setContextDraftError(message(err));
+        setContextDraftLoaded(true);
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+
+  useEffect(() => {
+    if (!contextDraftLoaded) return;
+    if (skipNextDraftSaveRef.current) {
+      skipNextDraftSaveRef.current = false;
+      return;
+    }
+    let alive = true;
+    const snapshot = [...contextItems];
+    const timer = setTimeout(() => {
+      const save = contextDraftSaveQueueRef.current
+        .catch(() => undefined)
+        .then(() => api.saveContextDraft(snapshot))
+        .then(() => undefined);
+      contextDraftSaveQueueRef.current = save;
+      void save.then(
+        () => alive && setContextDraftError(null),
+        (err) => alive && setContextDraftError(message(err))
+      );
+    }, 300);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [api, contextDraftLoaded, contextItems]);
+
+  useEffect(
+    () => onIdeContextItem((item) => {
+      setContextItems((items) => [...items, item]);
+    }),
+    []
+  );
 
   // Live counts: one request per ticked repository whose scope changed, after a short pause.
   useEffect(() => {
@@ -191,7 +278,9 @@ export function StartScreen({
   );
   // Like a repository row, a PR with no changed files is left out.
   const prUrls = useMemo(() => prs.filter((p) => p.files > 0).map((p) => p.url), [prs]);
-  const hasTarget = prMode ? prUrls.length > 0 : included.length > 0;
+  const hasTarget = prMode
+    ? prUrls.length > 0
+    : included.length > 0 || options.spec_paths.length > 0 || contextItems.length > 0;
   const excludeGlobs = useMemo(() => parseExcludeInput(excludeText), [excludeText]);
   const targetPreviewKey = useMemo(
     () =>
@@ -199,14 +288,16 @@ export function StartScreen({
         repos: startRepos,
         prs: prUrls,
         spec_paths: options.spec_paths,
+        context_items: contextItems,
       }),
-    [startRepos, prUrls, options.spec_paths]
+    [startRepos, prUrls, options.spec_paths, contextItems]
   );
   // Only the collected data keys the preview; intent, provider and model are shown from local state.
   const previewKey = JSON.stringify({
     repos: startRepos,
     prs: prUrls,
     spec_paths: options.spec_paths,
+    ...(contextItems.length > 0 ? { context_items: contextItems } : {}),
     ...(excludeGlobs.length > 0 ? { exclude_globs: excludeGlobs } : {}),
   } satisfies PreviewRequest);
   // Consent covers exactly what the summary showed, so AI Start needs a preview of this exact selection.
@@ -251,13 +342,15 @@ export function StartScreen({
       // A PR run must not overwrite a group's remembered options.
       group_id: prMode ? null : groupId,
       fingerprint: isAi ? current?.data?.fingerprint ?? null : null,
+      ...(contextItems.length > 0 ? { context_items: contextItems } : {}),
     };
     if (excludeGlobs.length > 0) base.exclude_globs = excludeGlobs;
     else delete base.exclude_globs;
     return base;
-  }, [options, isAi, providerName, startRepos, prUrls, prMode, groupId, current, excludeGlobs]);
+  }, [options, isAi, providerName, startRepos, prUrls, prMode, groupId, current, excludeGlobs, contextItems]);
   const canStart =
     hasTarget &&
+    (contextDraftLoaded || contextDraftError !== null) &&
     !busy &&
     !failed &&
     !starting &&
@@ -323,7 +416,7 @@ export function StartScreen({
       const next: Record<string, RowState> = {};
       for (const [path, row] of Object.entries(prev)) next[path] = { ...row, selected: false };
       return next;
-    });
+  });
     group.repo_paths.forEach((path) => void selectRepo(path));
     const last = group.last_options;
     if (last) {
@@ -522,6 +615,16 @@ export function StartScreen({
     setStartError(null);
     try {
       const { review_id } = await api.start(request);
+      if (contextDraftLoaded) {
+        skipNextDraftSaveRef.current = true;
+        setContextItems([]);
+        try {
+          await contextDraftSaveQueueRef.current.catch(() => undefined);
+          await api.saveContextDraft([]);
+        } catch {
+          // Best-effort draft cleanup must not block opening the created review.
+        }
+      }
       navigate(reviewUrl(review_id));
     } catch (err) {
       // Another 409 (an analysis already running) is reported as it is.
@@ -533,6 +636,77 @@ export function StartScreen({
         setStartError(message(err));
       }
       setStarting(false);
+    }
+  };
+
+  const previewContextFork = useCallback(async (
+    reviewId: string,
+    items: ReviewContextItem[],
+    clearDraft: boolean
+  ) => {
+    if (items.length === 0) return;
+    const requestId = ++forkPreviewRequestRef.current;
+    setForkDialog({
+      reviewId,
+      items: [...items],
+      preview: null,
+      error: null,
+      loading: true,
+      starting: false,
+      clearDraft,
+      requestId,
+    });
+    try {
+      const preview = await api.previewContextFork(reviewId, items);
+      setForkDialog((current) =>
+        current?.requestId === requestId
+          ? { ...current, preview, loading: false }
+          : current
+      );
+    } catch (err) {
+      setForkDialog((current) =>
+        current?.requestId === requestId
+          ? { ...current, error: message(err), loading: false }
+          : current
+      );
+    }
+  }, [api]);
+
+  useEffect(
+    () => onIdeContextFork(({ reviewId, item }) => {
+      void previewContextFork(reviewId, [item], false);
+    }),
+    [previewContextFork]
+  );
+
+  const startContextFork = async () => {
+    const preview = forkDialog?.preview;
+    if (!forkDialog || !preview) return;
+    const current = forkDialog;
+    setForkDialog({ ...current, starting: true, error: null });
+    try {
+      const { review_id } = await api.startContextFork(
+        current.reviewId,
+        current.items,
+        preview.preview.fingerprint
+      );
+      if (current.clearDraft) {
+        skipNextDraftSaveRef.current = true;
+        setContextItems([]);
+        try {
+          await contextDraftSaveQueueRef.current.catch(() => undefined);
+          await api.saveContextDraft([]);
+        } catch {
+          // Best-effort draft cleanup must not block opening the created review version.
+        }
+      }
+      navigate(reviewUrl(review_id));
+    } catch (err) {
+      setForkDialog((dialog) =>
+        dialog?.requestId === current.requestId
+          ? { ...dialog, starting: false, error: message(err) }
+          : dialog
+      );
     }
   };
 
@@ -550,6 +724,26 @@ export function StartScreen({
     setStartError(null);
     try {
       await api.closeReview(id);
+      reloadRecent();
+    } catch (err) {
+      setStartError(message(err));
+    }
+  };
+
+  const renameRecent = async (id: string, title: string) => {
+    setStartError(null);
+    try {
+      await api.renameRecent(id, title);
+      reloadRecent();
+    } catch (err) {
+      setStartError(message(err));
+    }
+  };
+
+  const deleteRecent = async (id: string) => {
+    setStartError(null);
+    try {
+      await api.deleteRecent(id);
       reloadRecent();
     } catch (err) {
       setStartError(message(err));
@@ -634,24 +828,14 @@ export function StartScreen({
         </button>
       </header>
 
-      <div
-        className={`mx-auto w-full flex-1 space-y-5 px-6 py-5 ${
-          recent.length > 0 ? "max-w-7xl" : "max-w-4xl"
-        }`}
-      >
+      <div className="mx-auto w-full max-w-7xl flex-1 space-y-5 px-6 py-5">
         {loadError && (
           <div role="alert" className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
             {loadError}
           </div>
         )}
 
-        <div
-          className={
-            recent.length > 0
-              ? "grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]"
-              : "space-y-4"
-          }
-        >
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="min-w-0 space-y-4">
             <section
               aria-label="Repositories"
@@ -755,6 +939,36 @@ export function StartScreen({
               <PullRequests api={api} prs={prs} repos={repos} onAdd={addPr} onRemove={removePr} />
             </div>
 
+            {(contextItems.length > 0 || contextDraftError) && (
+              <section aria-label="Added context" className="space-y-2 rounded-lg border border-sky-200 bg-sky-50 p-4">
+                <h2 className="text-sm font-semibold text-slate-900">Added context</h2>
+                <p className="text-xs text-slate-600">Editor selections are captured from the current buffer, including unsaved edits.</p>
+                {contextDraftError && (
+                  <p role="alert" className="text-xs text-rose-700">
+                    Saved context could not be synchronized: {contextDraftError}
+                  </p>
+                )}
+                <ul className="space-y-2">
+                  {contextItems.map((item, index) => (
+                    <li key={`${item.name}-${index}`} className="rounded border border-sky-100 bg-white p-2">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="truncate font-mono text-xs text-slate-800">{item.name}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove context ${item.name}`}
+                          onClick={() => setContextItems((items) => items.filter((_, i) => i !== index))}
+                          className="text-xs text-slate-500 hover:text-rose-700"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-slate-600">{item.content}</pre>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             <AnalysisOptionsPanel
               context={context}
               options={options}
@@ -803,15 +1017,18 @@ export function StartScreen({
             </div>
           </div>
 
-          {recent.length > 0 && (
-            <aside className="min-w-0 lg:sticky lg:top-14">
-              <RecentReviews
-                items={recent}
-                onResume={(id) => void resume(id)}
-                onClose={(id) => void closeReview(id)}
-              />
-            </aside>
-          )}
+          <aside className="min-w-0 lg:sticky lg:top-14">
+            <RecentReviews
+              items={recent}
+              onResume={(id) => void resume(id)}
+              onClose={(id) => void closeReview(id)}
+              canForkWithContext={contextItems.length > 0}
+              onForkWithContext={(id) => void previewContextFork(id, contextItems, true)}
+              onSearch={loadRecent}
+              onRename={(id, title) => void renameRecent(id, title)}
+              onDelete={(id) => void deleteRecent(id)}
+            />
+          </aside>
         </div>
       </div>
 
@@ -843,6 +1060,76 @@ export function StartScreen({
           setInspectError(null);
         }}
       />
+
+      <Dialog
+        open={forkDialog !== null}
+        label="Create a review version with context"
+        onClose={() => {
+          if (!forkDialog?.starting) setForkDialog(null);
+        }}
+        className="w-full max-w-lg rounded-lg border border-slate-200 bg-white p-0 shadow-xl"
+      >
+        {forkDialog && (
+          <section
+            aria-labelledby="context-fork-title"
+            className="w-full space-y-4 bg-white p-5"
+          >
+            <div>
+              <h2 id="context-fork-title" className="text-base font-semibold text-slate-900">
+                Create a review version with context
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                This keeps the open review&apos;s exact diff snapshot. Working-tree changes made since it was collected will not be included.
+              </p>
+            </div>
+            {forkDialog.loading && <p className="text-sm text-slate-600">Preparing snapshot preview…</p>}
+            {forkDialog.error && <p role="alert" className="text-sm text-rose-700">{forkDialog.error}</p>}
+            {forkDialog.preview && (
+              <>
+                <p className="text-sm font-medium text-slate-800">{forkDialog.preview.title}</p>
+                <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                  <p>
+                    {forkDialog.preview.preview.send.handwritten_files} changed files ·{" "}
+                    {forkDialog.preview.preview.commit_subjects} commit subjects ·{" "}
+                    {forkDialog.preview.preview.spec_names.length} context items
+                  </p>
+                  <p className="mt-1">
+                    Strategy: {forkDialog.preview.strategy === "none" ? "offline" : forkDialog.preview.strategy}
+                  </p>
+                  <ul className="mt-2 max-h-32 list-disc space-y-1 overflow-auto pl-5">
+                    {forkDialog.items.map((item, index) => <li key={`${item.name}-${index}`}>{item.name}</li>)}
+                  </ul>
+                </div>
+                {forkDialog.preview.strategy !== "none" && (
+                  <p className="text-xs text-amber-800">Creating this version will send the previewed snapshot and context to the configured AI provider.</p>
+                )}
+              </>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={forkDialog.starting}
+                onClick={() => setForkDialog(null)}
+                className="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!forkDialog.preview || forkDialog.loading || forkDialog.starting}
+                onClick={() => void startContextFork()}
+                className="rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+              >
+                {forkDialog.starting
+                  ? "Creating…"
+                  : forkDialog.preview?.strategy === "none"
+                    ? "Create version"
+                    : "Create version & analyze"}
+              </button>
+            </div>
+          </section>
+        )}
+      </Dialog>
     </main>
   );
 }

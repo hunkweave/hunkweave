@@ -10,6 +10,7 @@
       <li><b>Ignore Whitespace &amp; Live Change Detection</b>: Filter whitespace-only edits (<code>-w</code>) anytime and get prompted to refresh when files change on disk.</li>
       <li><b>Quick Start Sidebar</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests directly for the active project.</li>
       <li><b>Native IDE Integration</b>: Jump straight to files/lines in the editor, open native diffs, and track progress in the status bar.</li>
+      <li><b>Review Note Markers</b>: See unresolved Hunkweave notes in the editor gutter and hover for their text; changed-note markers are labeled.</li>
     </ul>
     ]]></description>
 
@@ -22,6 +23,8 @@
             serviceImplementation="dev.hunkweave.jetbrains.HunkweaveSettings"/>
         <projectService
             serviceImplementation="dev.hunkweave.jetbrains.HunkweaveServerService"/>
+        <projectService
+            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveReviewNoteMarkers"/>
 
         <toolWindow
             id="Hunkweave"
@@ -42,4 +45,20 @@
             parentId="tools"
             instance="dev.hunkweave.jetbrains.HunkweaveConfigurable"/>
     </extensions>
+
+    <actions>
+        <action id="Hunkweave.AddFileContext"
+                class="dev.hunkweave.jetbrains.AddFileContextAction"
+                text="Add File as Hunkweave Context"
+                description="Choose saved file contents or the current editor buffer to add as context">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+        <action id="Hunkweave.AddSelectionContext"
+                class="dev.hunkweave.jetbrains.AddSelectionContextAction"
+                text="Add Selection as Hunkweave Context"
+                description="Add the current editor selection, including unsaved edits, to Hunkweave">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>

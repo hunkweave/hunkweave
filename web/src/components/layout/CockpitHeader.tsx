@@ -1,5 +1,5 @@
 import logoUrl from "../../assets/logo.png?inline";
-import type { SessionResponse } from "../../types/api";
+import type { ReviewVersionLink, SessionResponse } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
 import {
   IconGitBranch,
@@ -46,6 +46,10 @@ export interface CockpitHeaderProps {
   onStartOrContinueFocus?: () => void;
   onPauseFocus?: () => void;
   onNavigateHome?: () => void;
+  verificationParent?: ReviewVersionLink | null;
+  verificationVersions?: ReviewVersionLink[];
+  onNavigateReview?: (reviewId: string) => void;
+  onCompareVersion?: (reviewId: string) => void;
 }
 
 /** Compact single-row navigation bar, coverage progress, diff layout toggles, map toggle, and settings drawer trigger. */
@@ -80,7 +84,15 @@ export function CockpitHeader({
   onStartOrContinueFocus,
   onPauseFocus,
   onNavigateHome,
+  verificationParent,
+  verificationVersions = [],
+  onNavigateReview,
+  onCompareVersion,
 }: CockpitHeaderProps) {
+  const navigateReview = (reviewId: string) => {
+    if (onNavigateReview) onNavigateReview(reviewId);
+    else window.location.assign(`/r/${encodeURIComponent(reviewId)}`);
+  };
   return (
     <header className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 bg-white px-2.5 py-1.5 shadow-2xs">
       <div className="flex min-w-0 items-center gap-1.5">
@@ -142,6 +154,51 @@ export function CockpitHeader({
             </span>
           ))}
         </span>
+        {verificationParent && (
+          <button
+            type="button"
+            onClick={() => navigateReview(verificationParent.review_id)}
+            className="shrink-0 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
+            title={`Open original review: ${verificationParent.title}`}
+          >
+            View original
+          </button>
+        )}
+        {verificationVersions.map((version, idx) => {
+          const suffix = verificationVersions.length > 1 ? ` ${idx + 1}` : "";
+          return (
+            <span key={version.review_id} className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => navigateReview(version.review_id)}
+                className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
+                title={`Open verification review: ${version.title}`}
+              >
+                {`View verification${suffix}`}
+              </button>
+              {onCompareVersion && (
+                <button
+                  type="button"
+                  onClick={() => onCompareVersion(version.review_id)}
+                  className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
+                  title={`Compare with verification review: ${version.title}`}
+                >
+                  {`Compare${suffix}`}
+                </button>
+              )}
+            </span>
+          );
+        })}
+        {verificationParent && onCompareVersion && (
+          <button
+            type="button"
+            onClick={() => onCompareVersion(verificationParent.review_id)}
+            className="shrink-0 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
+            title={`Compare with original review: ${verificationParent.title}`}
+          >
+            Compare original
+          </button>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">

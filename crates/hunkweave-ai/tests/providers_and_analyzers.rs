@@ -2366,3 +2366,53 @@ done
     assert!(pool.close_session("persist-conv-1").await);
     assert!(!pool.close_session("persist-conv-1").await);
 }
+
+#[tokio::test]
+async fn agy_auth_prompt_fails_fast_without_waiting_for_timeout() {
+    let tmp = TempDir::new().unwrap();
+    let script = write_executable_script(
+        tmp.path(),
+        "fake_agy_auth.sh",
+        "#!/bin/sh\nprintf 'Authentication required. Please visit the URL to log in:\\nhttps://example.test/auth\\n' >&2\nsleep 60\n",
+    );
+    let provider = CliPassthroughProvider::new(CliKind::Agy, script.clone())
+        .with_timeout(Duration::from_secs(30));
+
+    let started = std::time::Instant::now();
+    let err = provider.complete_text("SYS", "USER").await.unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "expected fast fail, took {:?}",
+        started.elapsed()
+    );
+    match err {
+        AiError::AuthRequired {
+            provider,
+            login_command,
+            ..
+        } => {
+            assert_eq!(provider, "agy");
+            assert_eq!(login_command, "agy");
+        }
+        other => panic!("expected AuthRequired, got {other:?}"),
+    }
+
+    let pool = Arc::new(AgySessionPool::default());
+    let pooled = CliPassthroughProvider::new(CliKind::Agy, script)
+        .with_timeout(Duration::from_secs(30))
+        .with_session_pool(pool);
+    let started_pool = std::time::Instant::now();
+    let pool_err = pooled
+        .complete_text_stream_session("SYS", "hello", None, None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        started_pool.elapsed() < Duration::from_secs(3),
+        "expected fast fail from session pool, took {:?}",
+        started_pool.elapsed()
+    );
+    assert!(
+        matches!(pool_err, AiError::AuthRequired { .. }),
+        "expected AuthRequired from session pool, got {pool_err:?}"
+    );
+}

@@ -35,12 +35,18 @@ fn schema_covers_ide_entry_points() {
         "ReviewNoteDraft",
         "StartContext",
         "StartRequest",
+        "ForkContextRequest",
+        "ForkContextPreview",
+        "VerificationVersionRequest",
         "PreviewRequest",
         "StartPreview",
         "RepoDetail",
         "ProviderModels",
         "GroupItem",
         "RecentReviewItem",
+        "RenameRecentReviewRequest",
+        "RenameRecentReviewResponse",
+        "DeleteRecentReviewResponse",
         "OpenPr",
     ] {
         assert!(defs.contains_key(name), "missing {name}");

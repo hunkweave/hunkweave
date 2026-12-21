@@ -15,6 +15,9 @@ pub struct ReviewSelection {
     /// Synthetic spec texts that have no file (PR title and description).
     #[serde(default)]
     pub extra_specs: Vec<(String, String)>,
+    /// Developer-curated editor context captured before the review starts.
+    #[serde(default)]
+    pub context_items: Vec<ReviewContextItem>,
     #[serde(default)]
     pub session_name: Option<String>,
     pub strategy: String,
@@ -26,6 +29,16 @@ pub struct ReviewSelection {
     pub exclude_globs: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_whitespace: bool,
+    /// Source review for a separately collected verification review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_parent_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ReviewContextItem {
+    pub name: String,
+    pub content: String,
 }
 
 /// Trims, drops empty patterns, and deduplicates `raw` preserving order.
@@ -137,6 +150,15 @@ impl ReviewSelection {
         for name in extra {
             hash_part(&mut hasher, name);
         }
+        if !self.context_items.is_empty() {
+            let mut context_items = self.context_items.iter().collect::<Vec<_>>();
+            context_items.sort_by(|a, b| (&a.name, &a.content).cmp(&(&b.name, &b.content)));
+            hasher.update(&(context_items.len() as u64).to_le_bytes());
+            for item in context_items {
+                hash_part(&mut hasher, &item.name);
+                hash_part(&mut hasher, &item.content);
+            }
+        }
         hash_part(
             &mut hasher,
             self.session_name.as_deref().map(str::trim).unwrap_or(""),
@@ -156,9 +178,24 @@ impl ReviewSelection {
     }
 
     pub fn title(&self) -> String {
-        self.repos
+        let repo_title = self
+            .repos
             .iter()
             .map(|r| format!("{} {}", r.repo_id, scope_label(r)))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        if !repo_title.is_empty() {
+            return repo_title;
+        }
+        self.context_items
+            .iter()
+            .map(|item| item.name.as_str())
+            .chain(
+                self.spec_paths
+                    .iter()
+                    .filter_map(|path| path.file_name().and_then(|n| n.to_str())),
+            )
+            .take(3)
             .collect::<Vec<_>>()
             .join(" + ")
     }

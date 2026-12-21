@@ -24,6 +24,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class CliUpgradeResult(
+    val current_version: String = "",
+    val latest_version: String = "",
+    val target_tag: String = "",
+    val update_available: Boolean = false,
+    val upgraded: Boolean = false,
+    val binary_path: String = "",
+    val asset_name: String = "",
+    val message: String = ""
+)
+
 data class HeadlessHandshake(
     val api_version: Int = 1,
     val server_version: String = "",
@@ -56,6 +67,8 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     private val lock = Any()
     private var process: Process? = null
     private var inFlightStart: CompletableFuture<HeadlessHandshake>? = null
+    @Volatile
+    private var manuallyStopped = false
 
     @Volatile
     var status: ServerStatus = ServerStatus.Stopped()
@@ -71,6 +84,34 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     private val statusListeners = CopyOnWriteArrayList<(ServerStatus) -> Unit>()
     private val progressListeners = CopyOnWriteArrayList<(Triple<Int, Int, String>?) -> Unit>()
     private val reviewRefreshListeners = CopyOnWriteArrayList<() -> Unit>()
+    private val logListeners = CopyOnWriteArrayList<(String) -> Unit>()
+    private val logLock = Any()
+    private val logLines = ArrayDeque<String>()
+
+    fun addLogListener(listener: (String) -> Unit) {
+        logListeners.add(listener)
+    }
+
+    fun removeLogListener(listener: (String) -> Unit) {
+        logListeners.remove(listener)
+    }
+
+    fun appendLog(line: String) {
+        log.info(line)
+        synchronized(logLock) {
+            logLines.addLast(line)
+            while (logLines.size > MAX_LOG_LINES) {
+                logLines.removeFirst()
+            }
+        }
+        logListeners.forEach { it(line) }
+    }
+
+    fun getLogs(): String = synchronized(logLock) { logLines.joinToString("\n") }
+
+    fun clearLogs() {
+        synchronized(logLock) { logLines.clear() }
+    }
 
     fun addStatusListener(listener: (ServerStatus) -> Unit) {
         statusListeners.add(listener)
@@ -100,6 +141,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     }
 
     fun ensureRunning(): HeadlessHandshake {
+        check(!manuallyStopped) { "Hunkweave server was stopped. Start it from the Hunkweave tool window." }
         val current = status
         if (current is ServerStatus.Running && process?.isAlive == true) {
             return current.handshake
@@ -108,6 +150,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
         val future: CompletableFuture<HeadlessHandshake>
         val shouldStart: Boolean
         synchronized(lock) {
+            check(!manuallyStopped) { "Hunkweave server was stopped. Start it from the Hunkweave tool window." }
             val again = status
             if (again is ServerStatus.Running && process?.isAlive == true) {
                 return again.handshake
@@ -146,8 +189,81 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     }
 
     fun restart(): HeadlessHandshake {
+        manuallyStopped = false
         stopProcess()
         return ensureRunning()
+    }
+
+    fun start(): HeadlessHandshake {
+        manuallyStopped = false
+        return ensureRunning()
+    }
+
+    fun stop() {
+        manuallyStopped = true
+        appendLog("[sidecar] stopping server")
+        stopProcess()
+    }
+
+    fun checkForCliUpdates(): CliUpgradeResult = execCliUpgrade(checkOnly = true)
+
+    fun upgradeCli(): CliUpgradeResult = execCliUpgrade(checkOnly = false)
+
+    private fun execCliUpgrade(checkOnly: Boolean): CliUpgradeResult {
+        val pluginVersion = installedPluginVersion()
+        val configured = HunkweaveSettings.getInstance().state.binaryPath
+        val command = HunkweaveBinaryResolver.resolveBinary(
+            configuredPath = configured,
+            expectedVersion = pluginVersion
+        )?.command ?: "hunkweave"
+        val args = if (checkOnly) listOf(command, "upgrade", "--check", "--json")
+        else listOf(command, "upgrade", "--json")
+        appendLog("[upgrade] running ${args.joinToString(" ")}")
+
+        val proc = ProcessBuilder(args).start()
+        val stdoutBuf = StringBuilder()
+        val stderrBuf = StringBuilder()
+        val outThread = Thread({
+            proc.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                stdoutBuf.append(reader.readText())
+            }
+        }, "hunkweave-upgrade-stdout").apply { isDaemon = true; start() }
+        val errThread = Thread({
+            proc.errorStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                stderrBuf.append(reader.readText())
+            }
+        }, "hunkweave-upgrade-stderr").apply { isDaemon = true; start() }
+
+        val timeoutSecs = if (checkOnly) 25L else 120L
+        val finished = proc.waitFor(timeoutSecs, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            val msg = "Timed out after ${timeoutSecs}s running ${args.joinToString(" ")}"
+            appendLog("[upgrade] failed: $msg")
+            error(msg)
+        }
+        outThread.join(2_000)
+        errThread.join(2_000)
+
+        val stdout = stdoutBuf.toString().trim()
+        val stderr = stderrBuf.toString().trim()
+        if (stderr.isNotEmpty()) {
+            stderr.lineSequence().forEach { appendLog("[upgrade] $it") }
+        }
+        if (proc.exitValue() != 0) {
+            val detail = stderr.ifEmpty { stdout.ifEmpty { "exit code ${proc.exitValue()}" } }
+            if (detail.contains("unexpected argument '--json'")) {
+                val friendly =
+                    "The installed hunkweave CLI is older than this plugin and does not support `--json`. " +
+                        "Run `hunkweave upgrade` in your terminal or set Settings -> Tools -> Hunkweave -> Binary path."
+                appendLog("[upgrade] failed: $friendly")
+                error(friendly)
+            }
+            appendLog("[upgrade] failed: $detail")
+            error(detail)
+        }
+        return gson.fromJson(stdout, CliUpgradeResult::class.java)
+            ?: error("Could not parse JSON output from `hunkweave upgrade`: $stdout")
     }
 
     private fun installedPluginVersion(): String? =
@@ -196,17 +312,20 @@ class HunkweaveServerService(private val project: Project) : Disposable {
                 "--json",
                 "--exit-on-stdin-eof"
             )
-            val proc = pb.start()
+            appendLog("[sidecar] starting ${resolved.command} (source=${resolved.source})")
             synchronized(lock) {
+                check(!manuallyStopped) { "Hunkweave server was stopped while starting." }
+                val proc = pb.start()
                 process = proc
             }
+            val proc = synchronized(lock) { process } ?: error("Hunkweave process failed to start")
 
             val stderrReader = BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8))
             val stderrTail = CopyOnWriteArrayList<String>()
             Thread({
                 stderrReader.useLines { lines ->
                     lines.forEach { line ->
-                        log.info("[hunkweave] $line")
+                        appendLog("[server] $line")
                         stderrTail.add(line)
                         while (stderrTail.size > 20) stderrTail.removeAt(0)
                     }
@@ -238,21 +357,41 @@ class HunkweaveServerService(private val project: Project) : Disposable {
 
             Thread({
                 val code = runCatching { proc.waitFor() }.getOrElse { -1 }
-                synchronized(lock) {
+                val wasCurrentProcess = synchronized(lock) {
                     if (process === proc) {
                         process = null
+                        true
+                    } else {
+                        false
                     }
                 }
-                if (status is ServerStatus.Running) {
+                if (wasCurrentProcess && status is ServerStatus.Running) {
+                    appendLog("[sidecar] exited (code=$code)")
                     updateStatus(ServerStatus.Stopped("Sidecar exited (code=$code)"))
                 }
             }, "hunkweave-waiter").apply { isDaemon = true }.start()
 
+            val shouldAnnounceRunning = synchronized(lock) {
+                if (manuallyStopped || process !== proc) {
+                    if (process === proc) process = null
+                    false
+                } else {
+                    true
+                }
+            }
+            if (!shouldAnnounceRunning) {
+                runCatching { proc.destroyForcibly() }
+                error("Hunkweave server was stopped while starting.")
+            }
+            appendLog("[sidecar] ready at ${ready.base_url} (v${ready.server_version}, pid=${ready.pid})")
             updateStatus(ServerStatus.Running(ready, resolved.source))
             maybeWarnVersionDrift(ready, resolved.source, pluginVersion)
             return ready
         } catch (t: Throwable) {
-            updateStatus(ServerStatus.Stopped(t.message))
+            if (!manuallyStopped) {
+                appendLog("[error] ${t.message ?: t}")
+            }
+            updateStatus(ServerStatus.Stopped(if (manuallyStopped) null else t.message))
             throw t
         }
     }
@@ -396,6 +535,8 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     }
 
     companion object {
+        private const val MAX_LOG_LINES = 2000
+
         fun getInstance(project: Project): HunkweaveServerService =
             project.getService(HunkweaveServerService::class.java)
     }

@@ -889,6 +889,99 @@ fn recent_reviews_list_only_rows_with_a_selection_newest_first_with_progress() {
 }
 
 #[test]
+fn search_recent_reviews_and_verification_links_use_structured_fields_and_index() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("state.db");
+    let store = StateStore::open(&db_path).expect("open store");
+
+    let parent_json = serde_json::to_string(&hunkweave_core::selection::ReviewSelection {
+        repos: vec![hunkweave_core::git::RepoInput {
+            repo_id: "app".to_string(),
+            root: std::path::PathBuf::from("/tmp/app"),
+            scope: hunkweave_core::git::DiffScope::WorkingTree { staged_only: false },
+            branch_hint: None,
+            is_readonly_cache: false,
+            pr_url: None,
+            exclude_untracked: false,
+        }],
+        strategy: "none".to_string(),
+        context_items: vec![hunkweave_core::selection::ReviewContextItem {
+            name: "Spec notes".to_string(),
+            content: "remember auth".to_string(),
+        }],
+        ..Default::default()
+    })
+    .expect("serialize parent");
+    let child_json = serde_json::to_string(&hunkweave_core::selection::ReviewSelection {
+        strategy: "none".to_string(),
+        verification_parent_id: Some("rv-parent".to_string()),
+        ..Default::default()
+    })
+    .expect("serialize child");
+
+    store
+        .save_review_selection("rv-parent", "Default Title", &parent_json)
+        .expect("save parent");
+    assert!(store
+        .rename_recent_review("rv-parent", "Custom Title")
+        .expect("rename"));
+
+    store
+        .save_review_selection("rv-child-z", "Verify 1", &child_json)
+        .expect("save child z");
+    store
+        .save_review_selection("rv-child-a", "Verify 2", &child_json)
+        .expect("save child a");
+    {
+        let conn = Connection::open(&db_path).expect("raw sqlite connection");
+        conn.execute_batch(
+            "UPDATE review_sessions SET last_opened_at = 100 WHERE id = 'rv-child-z';
+             UPDATE review_sessions SET last_opened_at = 200 WHERE id = 'rv-child-a';",
+        )
+        .expect("set timestamps");
+    }
+
+    let (parent, children) = store
+        .load_verification_links("rv-parent", None)
+        .expect("load parent links");
+    assert!(parent.is_none());
+    let child_ids: Vec<_> = children.iter().map(|c| c.id.as_str()).collect();
+    // Chronological order, not alphabetical by id.
+    assert_eq!(child_ids, vec!["rv-child-z", "rv-child-a"]);
+
+    let (child_parent, _) = store
+        .load_verification_links("rv-child-z", Some("rv-parent"))
+        .expect("load child links");
+    assert_eq!(child_parent.expect("parent").title.as_deref(), Some("Custom Title"));
+
+    // Raw JSON keys like "repos" or ":" must not match search.
+    assert!(
+        store
+            .search_recent_reviews("repos", 10)
+            .expect("search repos")
+            .is_empty()
+    );
+    assert!(
+        store
+            .search_recent_reviews(":", 10)
+            .expect("search colon")
+            .is_empty()
+    );
+    // Structured metadata (context item name & custom title) still matches.
+    let by_context = store
+        .search_recent_reviews("Spec notes", 10)
+        .expect("search context");
+    assert_eq!(
+        by_context.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec!["rv-parent"]
+    );
+    let limited_none = store
+        .search_recent_reviews("none", 1)
+        .expect("search limited");
+    assert_eq!(limited_none.len(), 1);
+}
+
+#[test]
 fn new_columns_are_added_to_an_older_database() {
     let dir = TempDir::new().expect("tempdir");
     let db_path = dir.path().join("state.db");

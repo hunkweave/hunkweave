@@ -4,9 +4,11 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.CollectionListModel
@@ -16,12 +18,16 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
+import java.awt.FlowLayout
+import java.awt.Font
 import java.awt.GridLayout
+import java.awt.datatransfer.StringSelection
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.net.URLEncoder
 import javax.swing.JButton
 import javax.swing.JPanel
+import javax.swing.JTextArea
 
 data class RecentReviewItem(
     val id: String = "",
@@ -40,6 +46,15 @@ data class RecentReviewItem(
 
 class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
     private val gson = Gson()
+
+    companion object {
+        fun reviewStagedChanges(project: Project) {
+            HunkweaveToolWindowFactory().startProjectReview(
+                project,
+                mapOf("kind" to "uncommitted", "part" to "staged", "untracked" to false)
+            )
+        }
+    }
 
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val server = HunkweaveServerService.getInstance(project)
@@ -113,20 +128,82 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
                         val res = server.apiRequest("/api/recent")
                         if (res.ok) {
                             val type = object : TypeToken<List<RecentReviewItem>>() {}.type
-                            val items: List<RecentReviewItem> = gson.fromJson(res.bodyText, type)
+                            val items: List<RecentReviewItem> =
+                                gson.fromJson<List<RecentReviewItem>>(res.bodyText, type).orEmpty()
                             ApplicationManager.getApplication().invokeLater {
-                                recentModel.replaceAll(items)
+                                if (!project.isDisposed) recentModel.replaceAll(items)
                             }
                         }
                     }
                 }
+            } else {
+                ApplicationManager.getApplication().invokeLater {
+                    if (!project.isDisposed) recentModel.removeAll()
+                }
             }
         }
 
+        val logsArea = JTextArea(server.getLogs()).apply {
+            isEditable = false
+            font = Font(Font.MONOSPACED, Font.PLAIN, font.size)
+            lineWrap = false
+        }
+        val logListener: (String) -> Unit = { line ->
+            ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed) return@invokeLater
+                if (logsArea.text.isNotEmpty()) logsArea.append("\n")
+                logsArea.append(line)
+                logsArea.caretPosition = logsArea.document.length
+            }
+        }
+        server.addLogListener(logListener)
+        Disposer.register(toolWindow.disposable) {
+            server.removeLogListener(logListener)
+        }
+
+        val logsPanel = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+            border = JBUI.Borders.empty(8)
+            add(JBScrollPane(logsArea), BorderLayout.CENTER)
+            add(
+                JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+                    add(JButton("Copy").apply {
+                        addActionListener {
+                            CopyPasteManager.getInstance().setContents(StringSelection(logsArea.text))
+                        }
+                    })
+                    add(JButton("Clear").apply {
+                        addActionListener {
+                            server.clearLogs()
+                            logsArea.text = ""
+                        }
+                    })
+                },
+                BorderLayout.SOUTH
+            )
+        }
+        val reviewsContent = ContentFactory.getInstance().createContent(root, "Reviews", false)
+        val logsContent = ContentFactory.getInstance().createContent(logsPanel, "Logs", false)
+
         val footer = JPanel(BorderLayout(JBUI.scale(6), JBUI.scale(6))).apply {
             add(statusLabel, BorderLayout.CENTER)
-            val btns = JPanel(GridLayout(1, 2, JBUI.scale(4), 0)).apply {
+            val btns = JPanel(GridLayout(3, 2, JBUI.scale(4), JBUI.scale(4))).apply {
                 add(JButton("Refresh").apply { addActionListener { refreshRecent() } })
+                add(JButton("Start").apply {
+                    addActionListener {
+                        ApplicationManager.getApplication().executeOnPooledThread {
+                            runCatching { server.start() }
+                                .onFailure { showError(project, it) }
+                        }
+                    }
+                })
+                add(JButton("Stop").apply {
+                    addActionListener {
+                        ApplicationManager.getApplication().executeOnPooledThread {
+                            runCatching { server.stop() }
+                                .onFailure { showError(project, it) }
+                        }
+                    }
+                })
                 add(JButton("Restart").apply {
                     addActionListener {
                         ApplicationManager.getApplication().executeOnPooledThread {
@@ -135,19 +212,78 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
                         }
                     }
                 })
+                add(JButton("Check Updates").apply {
+                    addActionListener {
+                        ApplicationManager.getApplication().executeOnPooledThread {
+                            runCatching { server.checkForCliUpdates() }
+                                .onSuccess { result ->
+                                    ApplicationManager.getApplication().invokeLater {
+                                        if (project.isDisposed) return@invokeLater
+                                        if (!result.update_available) {
+                                            val version = result.current_version.ifBlank { "unknown" }
+                                            Messages.showInfoMessage(
+                                                project,
+                                                "Hunkweave CLI is up to date (v$version).",
+                                                "Hunkweave CLI Updates"
+                                            )
+                                            return@invokeLater
+                                        }
+                                        val choice = Messages.showYesNoDialog(
+                                            project,
+                                            "A newer Hunkweave CLI is available: v${result.latest_version} " +
+                                                "(current: v${result.current_version}).\n\nUpgrade now?",
+                                            "Hunkweave CLI Update Available",
+                                            "Upgrade",
+                                            "Later",
+                                            Messages.getQuestionIcon()
+                                        )
+                                        if (choice == Messages.YES) {
+                                            val wasRunning = server.status is ServerStatus.Running
+                                            ApplicationManager.getApplication().executeOnPooledThread {
+                                                runCatching { server.upgradeCli() }
+                                                    .onSuccess { upgraded ->
+                                                        if (wasRunning) {
+                                                            runCatching { server.restart() }
+                                                        }
+                                                        ApplicationManager.getApplication().invokeLater {
+                                                            if (project.isDisposed) return@invokeLater
+                                                            Messages.showInfoMessage(
+                                                                project,
+                                                                upgraded.message.ifBlank {
+                                                                    "Upgraded Hunkweave CLI to v${upgraded.latest_version}."
+                                                                },
+                                                                "Hunkweave CLI Upgraded"
+                                                            )
+                                                        }
+                                                    }
+                                                    .onFailure { showError(project, it) }
+                                            }
+                                        }
+                                    }
+                                }
+                                .onFailure { showError(project, it) }
+                        }
+                    }
+                })
+                add(JButton("Show Logs").apply {
+                    addActionListener {
+                        toolWindow.contentManager.setSelectedContent(logsContent)
+                    }
+                })
             }
             add(btns, BorderLayout.SOUTH)
         }
 
         server.addStatusListener { next ->
             ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed) return@invokeLater
                 statusLabel.text = when (next) {
                     is ServerStatus.Running -> "Server: v${next.handshake.server_version} (:${next.handshake.port})"
                     is ServerStatus.Starting -> "Server: Starting..."
-                    is ServerStatus.Stopped -> if (next.error != null) "Server: Error" else "Server: Stopped"
+                    is ServerStatus.Stopped -> next.error?.let { "Server: Error ($it)" } ?: "Server: Stopped"
                 }
             }
-            if (next is ServerStatus.Running) refreshRecent()
+            refreshRecent()
         }
         server.addReviewRefreshListener { refreshRecent() }
 
@@ -155,8 +291,8 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
         root.add(JBScrollPane(recentList), BorderLayout.CENTER)
         root.add(footer, BorderLayout.SOUTH)
 
-        val content = ContentFactory.getInstance().createContent(root, "", false)
-        toolWindow.contentManager.addContent(content)
+        toolWindow.contentManager.addContent(reviewsContent)
+        toolWindow.contentManager.addContent(logsContent)
     }
 
     private fun startProjectReview(project: Project, scope: Map<String, Any>) {

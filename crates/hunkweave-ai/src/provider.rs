@@ -41,6 +41,13 @@ pub enum AiError {
         stderr: String,
     },
 
+    #[error("{provider} requires authentication. Run `{login_command}` in your terminal to sign in, then retry.")]
+    AuthRequired {
+        provider: String,
+        login_command: String,
+        detail: String,
+    },
+
     #[error("{operation} timed out after {timeout_secs}s")]
     Timeout {
         operation: String,

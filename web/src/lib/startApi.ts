@@ -2,6 +2,7 @@ import { fetchProviderModels, requestJson } from "./api";
 import type { FileEntry } from "../types/api";
 import type {
   DiffSize,
+  ForkContextPreview,
   GroupItem,
   OpenPr,
   PrPreview,
@@ -15,6 +16,7 @@ import type {
   PreviewRequest,
   StartRepo,
   StartRequest,
+  ReviewContextItem,
 } from "../types/start";
 
 export interface StartApi {
@@ -30,7 +32,17 @@ export interface StartApi {
   deleteGroup(id: string): Promise<{ deleted: boolean }>;
   previewStart(req: PreviewRequest): Promise<StartPreview>;
   start(req: StartRequest): Promise<{ review_id: string }>;
-  listRecent(): Promise<RecentReviewItem[]>;
+  getContextDraft(): Promise<ReviewContextItem[]>;
+  saveContextDraft(contextItems: ReviewContextItem[]): Promise<ReviewContextItem[]>;
+  previewContextFork(id: string, contextItems: ReviewContextItem[]): Promise<ForkContextPreview>;
+  startContextFork(
+    id: string,
+    contextItems: ReviewContextItem[],
+    fingerprint: string
+  ): Promise<{ review_id: string }>;
+  listRecent(query?: string): Promise<RecentReviewItem[]>;
+  renameRecent(id: string, title: string): Promise<{ renamed: boolean }>;
+  deleteRecent(id: string): Promise<{ deleted: boolean }>;
   closeReview(id: string): Promise<{ closed: boolean }>;
   refreshReview(id: string): Promise<{ revision: number }>;
   lookupPr(pr: string, repoPath: string | null): Promise<PrPreview>;
@@ -67,7 +79,37 @@ export function createStartApi(): StartApi {
       requestJson<{ deleted: boolean }>(`/api/groups/${encodeURIComponent(id)}`, { method: "DELETE" }),
     previewStart: (req) => requestJson<StartPreview>("/api/start/preview", post(req)),
     start: (req) => requestJson<{ review_id: string }>("/api/start", post(req)),
-    listRecent: () => requestJson<RecentReviewItem[]>("/api/recent"),
+    getContextDraft: async () =>
+      (await requestJson<{ context_items: ReviewContextItem[] }>("/api/start/draft")).context_items,
+    saveContextDraft: async (contextItems) =>
+      (
+        await requestJson<{ context_items: ReviewContextItem[] }>("/api/start/draft", {
+          method: "PUT",
+          body: JSON.stringify({ context_items: contextItems }),
+        })
+      ).context_items,
+    previewContextFork: (id, contextItems) =>
+      requestJson<ForkContextPreview>(`${review(id)}/fork/preview`, {
+        method: "POST",
+        body: JSON.stringify({ context_items: contextItems }),
+      }),
+    startContextFork: (id, contextItems, fingerprint) =>
+      requestJson<{ review_id: string }>(`${review(id)}/fork`, {
+        method: "POST",
+        body: JSON.stringify({ context_items: contextItems, fingerprint }),
+      }),
+    listRecent: (query) =>
+      requestJson<RecentReviewItem[]>(query ? `/api/recent?q=${encodeURIComponent(query)}` : "/api/recent"),
+    renameRecent: (id, title) =>
+      requestJson<{ renamed: boolean }>(`/api/recent/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ title }),
+      }),
+    deleteRecent: (id) =>
+      requestJson<{ deleted: boolean }>(
+        `/api/recent/${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      ),
     closeReview: (id) => requestJson<{ closed: boolean }>(review(id), { method: "DELETE" }),
     refreshReview: (id) => requestJson<{ revision: number }>(`${review(id)}/refresh`, { method: "POST" }),
     lookupPr: (pr, repoPath) => requestJson<PrPreview>("/api/prs/lookup", post({ pr, repo_path: repoPath })),

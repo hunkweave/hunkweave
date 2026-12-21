@@ -3,17 +3,17 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::config::{Config, IgnoreMatcher};
 use crate::git::{
-    DiffScope, RawRepoDiff, RepoInput, collect_repo_diff_with_options,
+    DiffScope, RawFileDiff, RawHunk, RawRepoDiff, RepoInput, collect_repo_diff_with_options,
     compute_working_tree_fingerprint,
 };
 use crate::ledger::build_hunk_ledger;
 use crate::noise::is_sensitive_path;
-use crate::types::{CoreError, FileRole, HunkLedger, NoiseClass};
+use crate::types::{CoreError, FileRole, FileStatus, HunkLedger, NoiseClass};
 use thiserror::Error;
 
 /// Maximum bytes read for any local spec file sent into AI prompts (2 MiB).
@@ -320,6 +320,10 @@ pub fn collect_unfiltered_review_data(
         );
     }
 
+    if selection.repos.is_empty() && !selection.context_items.is_empty() {
+        diffs.push(build_context_only_repo_diff(&selection.context_items));
+    }
+
     let ledger = build_hunk_ledger(
         diffs,
         &ignores,
@@ -382,6 +386,14 @@ pub fn collect_unfiltered_review_data(
         spec_texts.push(("intent".to_string(), intent.to_string()));
     }
     spec_texts.extend(selection.extra_specs.iter().cloned());
+    if !selection.repos.is_empty() {
+        spec_texts.extend(
+            selection
+                .context_items
+                .iter()
+                .map(|item| (item.name.clone(), item.content.clone())),
+        );
+    }
 
     Ok(ReviewData {
         ledger,
@@ -390,6 +402,98 @@ pub fn collect_unfiltered_review_data(
         spec_texts,
         wt_fingerprint: compute_working_tree_fingerprint(&selection.repos),
     })
+}
+
+fn parse_context_item_path_and_line(name: &str) -> (String, usize) {
+    let trimmed = name.trim();
+    let without_prefix = trimmed
+        .strip_prefix("File (current buffer): ")
+        .or_else(|| trimmed.strip_prefix("File (saved file): "))
+        .or_else(|| trimmed.strip_prefix("File (saved): "))
+        .or_else(|| trimmed.strip_prefix("File: "))
+        .or_else(|| trimmed.strip_prefix("Selection: "))
+        .unwrap_or(trimmed);
+
+    if let Some((path, suffix)) = without_prefix.rsplit_once(':')
+        && !path.is_empty()
+        && !suffix.is_empty()
+        && suffix.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+    {
+        let start_line = suffix
+            .split('-')
+            .next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(1);
+        return (path.trim().to_string(), start_line);
+    }
+    (without_prefix.trim().to_string(), 1)
+}
+
+fn build_context_only_repo_diff(
+    context_items: &[crate::selection::ReviewContextItem],
+) -> RawRepoDiff {
+    let mut seen_paths: HashMap<String, usize> = HashMap::new();
+    let mut files = Vec::with_capacity(context_items.len());
+
+    for item in context_items {
+        let (base_path, start_line) = parse_context_item_path_and_line(&item.name);
+        let raw_path = if base_path.is_empty() {
+            "context.txt".to_string()
+        } else {
+            base_path
+        };
+        let count = seen_paths.entry(raw_path.clone()).or_insert(0);
+        *count += 1;
+        let rel_path = if *count == 1 {
+            raw_path
+        } else {
+            format!("{raw_path} ({count})")
+        };
+
+        let content_lines: Vec<&str> = item.content.lines().collect();
+        let line_count = content_lines.len();
+        let head_lines: Vec<String> = content_lines
+            .iter()
+            .take(20)
+            .map(|l| (*l).to_string())
+            .collect();
+        let diff_lines: Vec<String> = content_lines.iter().map(|l| format!("+{l}")).collect();
+        let hunk = RawHunk {
+            old_start: 0,
+            old_count: 0,
+            new_start: start_line,
+            new_count: line_count,
+            header: format!("@@ -0,0 +{start_line},{line_count} @@"),
+            context_hint: Some(item.name.clone()),
+            added_lines: line_count,
+            removed_lines: 0,
+            lines: diff_lines,
+        };
+        files.push(RawFileDiff {
+            rel_path,
+            old_path: None,
+            status: FileStatus::Added,
+            is_binary: false,
+            git_attr_generated: false,
+            head_lines,
+            head_line_count: Some(line_count),
+            added_lines: line_count,
+            removed_lines: 0,
+            hunks: vec![hunk],
+        });
+    }
+
+    RawRepoDiff {
+        repo_id: "context".to_string(),
+        root: PathBuf::new(),
+        branch: None,
+        range_label: "editor context".to_string(),
+        stream_key: "context".to_string(),
+        pr_url: None,
+        is_readonly_cache: true,
+        files,
+    }
 }
 
 /// Filters an already-collected [`ReviewData`] in memory using `exclude_globs` and categories.

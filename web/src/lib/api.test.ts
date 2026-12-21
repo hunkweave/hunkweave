@@ -35,12 +35,18 @@ describe("createHunkweaveApi", () => {
     await api.getSession();
     await api.setHunkStatus("h", true);
     await api.refreshReview();
+    await api.previewVerificationVersion();
+    await api.startVerificationVersion("fingerprint");
     await api.getRevision();
 
     expect(call(0)).toEqual({ url: "/api/r/rv-1/session", method: "GET" });
     expect(call(1)).toEqual({ url: "/api/r/rv-1/hunks/h/status", method: "PUT" });
     expect(call(2)).toEqual({ url: "/api/r/rv-1/refresh", method: "POST" });
-    expect(call(3)).toEqual({ url: "/api/r/rv-1/revision", method: "GET" });
+    expect(call(3)).toEqual({ url: "/api/r/rv-1/verify-version/preview", method: "POST" });
+    expect(call(4)).toEqual({ url: "/api/r/rv-1/verify-version", method: "POST" });
+    const [, startInit] = fetchMock.mock.calls[4] as [string, RequestInit];
+    expect(JSON.parse(startInit.body as string)).toEqual({ fingerprint: "fingerprint" });
+    expect(call(5)).toEqual({ url: "/api/r/rv-1/revision", method: "GET" });
   });
 
   it("the review id is URL-encoded in the prefix", async () => {

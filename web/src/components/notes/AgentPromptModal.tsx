@@ -1,17 +1,23 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReviewNote } from "../../types/api";
+import type { ForkContextPreview } from "../../types/start";
 import { Dialog } from "../ui/Dialog";
 
 export interface AgentPromptModalProps {
   open: boolean;
   notes: ReviewNote[];
   changedNotes: ReviewNote[];
+  focusNoteId?: string | null;
   onClose: () => void;
-  /** Jumps to the note's hunk; returns false when that code is no longer in the diff. */
+  /** Opens the note's current diff location or source file; returns false when unavailable. */
   onOpenNote?: (note: ReviewNote) => boolean;
   onToggleResolved: (noteId: string, resolved: boolean) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onResolveAll: () => Promise<void>;
+  onPreviewVerification?: () => Promise<ForkContextPreview>;
+  onStartVerification?: (fingerprint: string) => Promise<void>;
+  verifyDisabled?: boolean;
+  agentProvider?: string | null;
   onExportPrompt: (noteIds?: string[]) => Promise<string>;
   onExportMarkdown: () => Promise<string>;
 }
@@ -20,28 +26,54 @@ export function AgentPromptModal({
   open,
   notes,
   changedNotes,
+  focusNoteId = null,
   onClose,
   onOpenNote,
   onToggleResolved,
   onDeleteNote,
   onResolveAll,
+  onPreviewVerification,
+  onStartVerification,
+  verifyDisabled = false,
+  agentProvider = null,
   onExportPrompt,
   onExportMarkdown,
 }: AgentPromptModalProps) {
   const [exportedText, setExportedText] = useState<string | null>(null);
   const [exportKind, setExportKind] = useState<"prompt" | "markdown" | null>(null);
+  const [exportedNoteId, setExportedNoteId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const busy = exportBusy || previewBusy;
   const [error, setError] = useState<string | null>(null);
+  const [verificationPreview, setVerificationPreview] = useState<ForkContextPreview | null>(null);
+  const lastFocusedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setExportedText(null);
       setExportKind(null);
+      setExportedNoteId(null);
       setCopied(false);
       setError(null);
+      setVerificationPreview(null);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open) {
+      lastFocusedKeyRef.current = null;
+      return;
+    }
+    if (!focusNoteId || lastFocusedKeyRef.current === focusNoteId) return;
+    const target = [...document.querySelectorAll<HTMLElement>("[data-note-id]")]
+      .find((element) => element.dataset.noteId === focusNoteId);
+    if (!target) return;
+    lastFocusedKeyRef.current = focusNoteId;
+    target.scrollIntoView?.({ block: "center" });
+    target.focus();
+  }, [open, focusNoteId, notes, changedNotes]);
 
   if (!open) {
     return null;
@@ -60,6 +92,7 @@ export function AgentPromptModal({
   const clearExportPreview = () => {
     setExportedText(null);
     setExportKind(null);
+    setExportedNoteId(null);
     setCopied(false);
   };
 
@@ -93,6 +126,32 @@ export function AgentPromptModal({
     }
   };
 
+  const handlePreviewVerification = async () => {
+    if (!onPreviewVerification) return;
+    setPreviewBusy(true);
+    setError(null);
+    try {
+      setVerificationPreview(await onPreviewVerification());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to preview a verification version");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handleStartVerification = async () => {
+    if (!onStartVerification || !verificationPreview) return;
+    setPreviewBusy(true);
+    setError(null);
+    try {
+      await onStartVerification(verificationPreview.preview.fingerprint);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start a verification version");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
   const copyToClipboard = async (text: string) => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -105,23 +164,24 @@ export function AgentPromptModal({
     }
   };
 
-  const handleCopyAgentPrompt = async () => {
-    setBusy(true);
+  const handleCopyAgentPrompt = async (noteId?: string) => {
+    setExportBusy(true);
     setError(null);
     try {
-      const prompt = await onExportPrompt();
+      const prompt = await onExportPrompt(noteId ? [noteId] : undefined);
       setExportKind("prompt");
+      setExportedNoteId(noteId ?? null);
       setExportedText(prompt);
       await copyToClipboard(prompt);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to generate agent prompt");
     } finally {
-      setBusy(false);
+      setExportBusy(false);
     }
   };
 
   const handleExportMarkdown = async () => {
-    setBusy(true);
+    setExportBusy(true);
     setError(null);
     try {
       const md = await onExportMarkdown();
@@ -131,7 +191,7 @@ export function AgentPromptModal({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to export Markdown");
     } finally {
-      setBusy(false);
+      setExportBusy(false);
     }
   };
 
@@ -176,16 +236,47 @@ export function AgentPromptModal({
                 {changedNotes.map((note) => (
                   <div
                     key={note.id}
+                    data-note-id={note.id}
+                    tabIndex={-1}
                     className="flex items-start justify-between gap-3 rounded border border-amber-200 bg-white p-2.5 text-xs"
                   >
                     <div>
-                      <div className="font-mono text-[11px] text-amber-800">
-                        {note.repo_id ?? "repo"}:{note.file_path ?? "file"}
-                        {note.line_start ? `:${note.line_start}` : ""}
-                      </div>
+                      {onOpenNote && note.file_path ? (
+                        <button
+                          type="button"
+                          title="Open the current code for this note"
+                          onClick={() => {
+                            if (!onOpenNote(note)) {
+                              setError("Could not locate the current code for this note.");
+                            } else {
+                              setError(null);
+                            }
+                          }}
+                          className="font-mono text-[11px] text-amber-800 hover:underline"
+                        >
+                          {note.repo_id ?? "repo"}:{note.file_path}
+                          {note.line_start ? `:${note.line_start}` : ""}
+                        </button>
+                      ) : (
+                        <div className="font-mono text-[11px] text-amber-800">
+                          {note.repo_id ?? "repo"}:{note.file_path ?? "file"}
+                          {note.line_start ? `:${note.line_start}` : ""}
+                        </div>
+                      )}
                       <p className="mt-1 text-slate-800">{note.body}</p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
+                      {!note.resolved && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleCopyAgentPrompt(note.id)}
+                          title={`Copy a focused fix prompt for ${agentProvider ?? "your selected"} CLI`}
+                          className="text-sky-700 hover:underline disabled:opacity-50"
+                        >
+                          Copy fix prompt
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleToggleResolvedSafe(note.id, !note.resolved)}
@@ -203,6 +294,39 @@ export function AgentPromptModal({
                     </div>
                   </div>
                 ))}
+              </div>
+            </section>
+          )}
+
+          {verificationPreview && (
+            <section className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs">
+              <div className="font-semibold text-emerald-900">Separate verification review</div>
+              <p className="mt-1 text-slate-700">
+                {verificationPreview.title} · {verificationPreview.preview.send.handwritten_files} reviewable files ·{" "}
+                {verificationPreview.preview.send.generated_files} generated ·{" "}
+                {verificationPreview.preview.send.sensitive_files} sensitive ·{" "}
+                {verificationPreview.preview.send.handwritten_lines} reviewable changed lines
+              </p>
+              <p className="mt-1 text-[11px] text-slate-600">
+                Starting creates a new review from the current diff. This review and its original snapshot stay unchanged.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy || verifyDisabled}
+                  onClick={() => void handleStartVerification()}
+                  className="rounded bg-emerald-700 px-2.5 py-1 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  Start verification version
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setVerificationPreview(null)}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
               </div>
             </section>
           )}
@@ -232,6 +356,8 @@ export function AgentPromptModal({
                 {notes.map((note) => (
                   <div
                     key={note.id}
+                    data-note-id={note.id}
+                    tabIndex={-1}
                     className={`flex items-start justify-between gap-3 rounded border p-2.5 text-xs ${
                       note.resolved
                         ? "border-slate-200 bg-slate-50 text-slate-500"
@@ -263,6 +389,17 @@ export function AgentPromptModal({
                       <p className="mt-1 whitespace-pre-wrap">{note.body}</p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
+                      {!note.resolved && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleCopyAgentPrompt(note.id)}
+                          title={`Copy a focused fix prompt for ${agentProvider ?? "your selected"} CLI`}
+                          className="text-sky-700 hover:underline disabled:opacity-50"
+                        >
+                          Copy fix prompt
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleToggleResolvedSafe(note.id, !note.resolved)}
@@ -288,7 +425,9 @@ export function AgentPromptModal({
             <section className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold uppercase tracking-wide text-slate-500">
-                  {exportKind === "prompt" ? "Agent Fix Prompt" : "Markdown Review Export"}
+                  {exportKind === "prompt"
+                    ? `${exportedNoteId ? "Focused " : ""}Agent Fix Prompt${agentProvider ? ` · ${agentProvider} CLI` : ""}`
+                    : "Markdown Review Export"}
                 </span>
                 {copied && (
                   <span className="font-medium text-emerald-700">Copied to clipboard ✓</span>
@@ -300,6 +439,11 @@ export function AgentPromptModal({
                 value={exportedText}
                 className="w-full rounded border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-900"
               />
+              {exportKind === "prompt" && (
+                <p className="text-[11px] text-slate-600">
+                  Paste this prompt into the selected CLI in the repository. After applying the fix, return here and preview verification against the current diff.
+                </p>
+              )}
             </section>
           )}
         </div>
@@ -313,13 +457,24 @@ export function AgentPromptModal({
           >
             Export Markdown Review
           </button>
+          {unresolvedTotalCount > 0 && onPreviewVerification && onStartVerification && !verificationPreview && (
+            <button
+              type="button"
+              disabled={busy || verifyDisabled}
+              onClick={() => void handlePreviewVerification()}
+              title="When fixes are ready, preview a separate review of the current working diff"
+              className="rounded border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              {previewBusy ? "Preparing preview…" : "Preview verification"}
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
-            onClick={handleCopyAgentPrompt}
+            onClick={() => void handleCopyAgentPrompt()}
             className="rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
           >
-            Copy Agent Fix Prompt
+            {agentProvider ? `Copy All Fix Notes for ${agentProvider} CLI` : "Copy Agent Fix Prompt"}
           </button>
         </div>
       </div>

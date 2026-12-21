@@ -12,7 +12,7 @@ use futures::stream::Stream;
 use hunkweave_ai::analyzer::{AnalysisMetrics, AnalysisProgress, StrategyKind};
 use hunkweave_ai::provider::{AiProvider, ProviderChoice};
 use hunkweave_core::git::compute_working_tree_fingerprint;
-use hunkweave_core::selection::normalize_exclude_globs;
+use hunkweave_core::selection::{ReviewSelection, normalize_exclude_globs};
 use hunkweave_core::store::LoadedNotes;
 use hunkweave_core::types::{AnalyzeOptions, CoreError, HunkLedger, ReviewPlan, SessionState};
 use hunkweave_core::verifier::VerificationReport;
@@ -34,6 +34,8 @@ pub struct SessionResponse {
     #[serde(default)]
     pub active_model: Option<String>,
     pub review_id: String,
+    pub verification_parent: Option<ReviewVersionLink>,
+    pub verification_versions: Vec<ReviewVersionLink>,
     pub title: String,
     pub revision: u64,
     pub analysis_state: &'static str,
@@ -43,6 +45,12 @@ pub struct SessionResponse {
     pub exclude_globs: Vec<String>,
     #[serde(default)]
     pub ignore_whitespace: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewVersionLink {
+    pub review_id: String,
+    pub title: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -102,6 +110,26 @@ pub async fn get_session(ReopenCtx(review): ReopenCtx) -> Result<Json<SessionRes
     let auto_provider =
         crate::start::auto_provider(&crate::start::detect_providers(&review.base_config).await);
     let selection = review.selection();
+    let (parent_row, child_rows) = review
+        .store
+        .load_verification_links(&review.id, selection.verification_parent_id.as_deref())?;
+    let link_from_row = |row: hunkweave_core::store::VerificationLinkRow| {
+        let title = row
+            .title
+            .filter(|t| !t.trim().is_empty())
+            .or_else(|| {
+                serde_json::from_str::<ReviewSelection>(&row.selection_json)
+                    .ok()
+                    .map(|s| s.title())
+            })
+            .unwrap_or_else(|| row.id.clone());
+        ReviewVersionLink {
+            review_id: row.id,
+            title,
+        }
+    };
+    let verification_parent = parent_row.map(link_from_row);
+    let verification_versions = child_rows.into_iter().map(link_from_row).collect();
     let response = SessionResponse {
         session: SessionState {
             session_id: review.id.clone(),
@@ -116,7 +144,9 @@ pub async fn get_session(ReopenCtx(review): ReopenCtx) -> Result<Json<SessionRes
         active_provider: review.active_provider_name.read().await.clone(),
         active_model: review.active_model_name.read().await.clone(),
         review_id: review.id.clone(),
-        title: review.title.clone(),
+        verification_parent,
+        verification_versions,
+        title: review.title(),
         revision: review.revision.load(Ordering::SeqCst),
         analysis_state: review.analysis_state().await,
         auto_provider,
@@ -247,7 +277,7 @@ pub async fn list_reviews(State(state): State<Arc<AppState>>) -> Json<Vec<Review
     for review in state.reviews.list() {
         items.push(ReviewListItem {
             id: review.id.clone(),
-            title: review.title.clone(),
+            title: review.title(),
             revision: review.revision.load(Ordering::SeqCst),
             analysis_state: review.analysis_state().await,
         });

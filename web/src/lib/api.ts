@@ -24,6 +24,7 @@ import type {
   SessionResponse,
   UpdateNoteRequest,
 } from "../types/api";
+import type { ForkContextPreview } from "../types/start";
 import {
   idePostSseStream,
   ideRequestJson,
@@ -34,6 +35,8 @@ import {
 export interface HunkweaveApi {
   getSession(): Promise<SessionResponse>;
   refreshReview(opts?: { ignore_whitespace?: boolean }): Promise<{ revision: number }>;
+  previewVerificationVersion(): Promise<ForkContextPreview>;
+  startVerificationVersion(fingerprint: string): Promise<{ review_id: string }>;
   getRevision(): Promise<{ revision: number }>;
   watchReview?: () => Promise<{ revision: number; changed: boolean }>;
   streamAnalysis(
@@ -181,6 +184,10 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
   return (await response.json()) as T;
 }
 
+export function fetchReviewSession(reviewId: string): Promise<SessionResponse> {
+  return requestJson<SessionResponse>(`/api/r/${encodeURIComponent(reviewId)}/session`);
+}
+
 async function postSseStream<TReq, TRes>(
   url: string,
   req: TReq,
@@ -317,6 +324,20 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
           ? { method: "POST", body: JSON.stringify(opts) }
           : { method: "POST" }
       );
+    },
+
+    previewVerificationVersion() {
+      return requestJson<ForkContextPreview>(u("/verify-version/preview"), {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+    },
+
+    startVerificationVersion(fingerprint) {
+      return requestJson<{ review_id: string }>(u("/verify-version"), {
+        method: "POST",
+        body: JSON.stringify({ fingerprint }),
+      });
     },
 
     getRevision() {

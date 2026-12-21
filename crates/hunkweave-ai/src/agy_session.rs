@@ -11,8 +11,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 use crate::cli_adapter::{
-    ProcessGroupGuard, SESSION_MARKER_ENV, extract_valid_session_id, is_valid_session_id,
-    value_as_message,
+    CliKind, ProcessGroupGuard, SESSION_MARKER_ENV, detect_auth_required_line,
+    extract_valid_session_id, is_valid_session_id, value_as_message,
 };
 use crate::provider::{AiError, AiTextResponse, AiUsage, ProgressCallback, TextDeltaCallback};
 
@@ -28,6 +28,8 @@ pub struct PersistentAgySession {
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
     stderr_tail: Arc<StdMutex<String>>,
+    auth_error: Arc<StdMutex<Option<String>>>,
+    auth_notify: Arc<tokio::sync::Notify>,
     _sandbox_dir: Option<tempfile::TempDir>,
     group: ProcessGroupGuard,
     model: Option<String>,
@@ -104,11 +106,24 @@ impl PersistentAgySession {
         let stderr = child.stderr.take();
 
         let stderr_tail = Arc::new(StdMutex::new(String::new()));
+        let auth_error = Arc::new(StdMutex::new(None));
+        let auth_notify = Arc::new(tokio::sync::Notify::new());
         if let Some(stderr) = stderr {
             let tail_buf = Arc::clone(&stderr_tail);
+            let auth_buf = Arc::clone(&auth_error);
+            let notify = Arc::clone(&auth_notify);
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    let trimmed = line.trim();
+                    if detect_auth_required_line(trimmed) {
+                        if let Ok(mut guard) = auth_buf.lock()
+                            && guard.is_none()
+                        {
+                            *guard = Some(trimmed.to_string());
+                        }
+                        notify.notify_waiters();
+                    }
                     if let Ok(mut guard) = tail_buf.lock() {
                         if !guard.is_empty() {
                             guard.push('\n');
@@ -133,6 +148,8 @@ impl PersistentAgySession {
             stdin,
             stdout: BufReader::new(stdout).lines(),
             stderr_tail,
+            auth_error,
+            auth_notify,
             _sandbox_dir: sandbox_dir,
             group: ProcessGroupGuard::new(pgid),
             model,
@@ -152,12 +169,24 @@ impl PersistentAgySession {
             .unwrap_or_default()
     }
 
+    fn take_auth_error(&self) -> Option<AiError> {
+        let detail = self.auth_error.lock().ok()?.clone()?;
+        Some(AiError::AuthRequired {
+            provider: CliKind::Agy.as_str().to_string(),
+            login_command: CliKind::Agy.login_command().to_string(),
+            detail,
+        })
+    }
+
     async fn send_turn(
         &mut self,
         payload: &str,
         on_progress: Option<ProgressCallback>,
         on_delta: Option<TextDeltaCallback>,
     ) -> Result<AiTextResponse, AiError> {
+        if let Some(err) = self.take_auth_error() {
+            return Err(err);
+        }
         let mut wire = serde_json::to_string(&serde_json::json!({
             "event": "user",
             "message": { "content": payload }
@@ -190,7 +219,19 @@ impl PersistentAgySession {
             let mut last_tool_msg = String::new();
 
             loop {
-                match self.stdout.next_line().await? {
+                if let Some(err) = self.take_auth_error() {
+                    return Err(err);
+                }
+                let next_line = tokio::select! {
+                    line = self.stdout.next_line() => line?,
+                    _ = self.auth_notify.notified() => {
+                        if let Some(err) = self.take_auth_error() {
+                            return Err(err);
+                        }
+                        continue;
+                    }
+                };
+                match next_line {
                     Some(raw_line) => {
                         let trimmed = raw_line.trim();
                         if trimmed.is_empty() {
@@ -368,6 +409,9 @@ impl PersistentAgySession {
                                 session_id: self.conversation_id.clone(),
                             });
                         }
+                        if let Some(err) = self.take_auth_error() {
+                            return Err(err);
+                        }
                         let exit_status =
                             self.child.try_wait().ok().flatten().and_then(|s| s.code());
                         let stderr = error_msg.unwrap_or_else(|| {
@@ -378,6 +422,17 @@ impl PersistentAgySession {
                                 snap
                             }
                         });
+                        if let Some(detail) = stderr
+                            .lines()
+                            .map(str::trim)
+                            .find(|line| detect_auth_required_line(line))
+                        {
+                            return Err(AiError::AuthRequired {
+                                provider: CliKind::Agy.as_str().to_string(),
+                                login_command: CliKind::Agy.login_command().to_string(),
+                                detail: detail.to_string(),
+                            });
+                        }
                         return Err(AiError::CliFailed {
                             command: self.command_display.clone(),
                             status: exit_status,

@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 
 use crate::routes::{CliUpgradeRequest, CliUpgradeResponse, RefreshRequest, WatchResponse};
 use crate::start::{
-    DeleteGroupResponse, ForgetResponse, GroupBody, GroupItem, PathBody, PrBody, PrPreview,
-    PreviewFileDiffRequest, PreviewFileDiffResponse, PreviewRequest, ProviderModelsQuery,
-    RecentReviewItem, RepoDetail, RepoScopeBody, RepoSummary, StartContext, StartPreview,
-    StartRequest, StartResponse,
+    ContextDraftRequest, ContextDraftResponse, DeleteGroupResponse, DeleteRecentReviewResponse,
+    ForgetResponse, ForkContextPreview, ForkContextRequest, GroupBody, GroupItem, PathBody, PrBody,
+    PrPreview, PreviewFileDiffRequest, PreviewFileDiffResponse, PreviewRequest,
+    ProviderModelsQuery, RecentReviewItem, RecentReviewsQuery, RenameRecentReviewRequest,
+    RenameRecentReviewResponse, RepoDetail, RepoScopeBody, RepoSummary, StartContext, StartPreview,
+    StartRequest, StartResponse, VerificationVersionRequest,
 };
 
 fn entry<T: JsonSchema>(
@@ -50,6 +52,8 @@ pub fn api_schema() -> Value {
 
     // Start flow: `GET /api/start/context`, repos, previews, PRs, groups, recent.
     entry::<StartContext>(g, e, "StartContext");
+    entry::<ContextDraftRequest>(g, e, "ContextDraftRequest");
+    entry::<ContextDraftResponse>(g, e, "ContextDraftResponse");
     entry::<ProviderModels>(g, e, "ProviderModels");
     entry::<ProviderModelsQuery>(g, e, "ProviderModelsQuery");
     entry::<PathBody>(g, e, "PathBody");
@@ -63,6 +67,9 @@ pub fn api_schema() -> Value {
     entry::<PreviewFileDiffResponse>(g, e, "PreviewFileDiffResponse");
     entry::<StartRequest>(g, e, "StartRequest");
     entry::<StartResponse>(g, e, "StartResponse");
+    entry::<ForkContextRequest>(g, e, "ForkContextRequest");
+    entry::<ForkContextPreview>(g, e, "ForkContextPreview");
+    entry::<VerificationVersionRequest>(g, e, "VerificationVersionRequest");
     entry::<PrBody>(g, e, "PrBody");
     entry::<PrPreview>(g, e, "PrPreview");
     entry::<OpenPr>(g, e, "OpenPr");
@@ -70,6 +77,10 @@ pub fn api_schema() -> Value {
     entry::<GroupItem>(g, e, "GroupItem");
     entry::<DeleteGroupResponse>(g, e, "DeleteGroupResponse");
     entry::<RecentReviewItem>(g, e, "RecentReviewItem");
+    entry::<RecentReviewsQuery>(g, e, "RecentReviewsQuery");
+    entry::<RenameRecentReviewRequest>(g, e, "RenameRecentReviewRequest");
+    entry::<RenameRecentReviewResponse>(g, e, "RenameRecentReviewResponse");
+    entry::<DeleteRecentReviewResponse>(g, e, "DeleteRecentReviewResponse");
 
     let mut defs = generator.take_definitions(true);
     for (name, schema) in entries {

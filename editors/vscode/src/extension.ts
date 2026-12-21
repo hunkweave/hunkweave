@@ -25,6 +25,12 @@ interface StartPreviewResponse {
   fingerprint: string;
 }
 
+interface RecentReviewContextTarget {
+  id: string;
+  title: string;
+  open: boolean;
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Hunkweave");
   const extVersion = (context.extension.packageJSON as { version?: string } | undefined)?.version;
@@ -43,10 +49,8 @@ export function activate(context: vscode.ExtensionContext): void {
     () => reviewsProvider.refresh()
   );
 
-  server.onDidChangeStatus((state) => {
-    if (state.status === "running") {
-      reviewsProvider.refresh();
-    }
+  server.onDidChangeStatus(() => {
+    reviewsProvider.refresh();
   });
 
   context.subscriptions.push(
@@ -60,6 +64,12 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("hunkweave.openStart", async () => {
       await runWithErrorBanner(() => cockpit.open("/"));
     }),
+    vscode.commands.registerCommand("hunkweave.addFileContext", async (resource?: vscode.Uri) => {
+      await runWithErrorBanner(() => addFileContext(server, cockpit, resource));
+    }),
+    vscode.commands.registerCommand("hunkweave.addSelectionContext", async () => {
+      await runWithErrorBanner(() => addSelectionContext(server, cockpit));
+    }),
     vscode.commands.registerCommand("hunkweave.openReview", async (reviewId?: string) => {
       if (!reviewId) {
         await runWithErrorBanner(() => cockpit.open("/"));
@@ -69,6 +79,20 @@ export function activate(context: vscode.ExtensionContext): void {
         cockpit.open(`/r/${encodeURIComponent(reviewId)}`)
       );
     }),
+    vscode.commands.registerCommand(
+      "hunkweave.openNote",
+      async (
+        reviewId?: string,
+        noteId?: string,
+        hunkId?: string | null,
+        contentHash?: string | null
+      ) => {
+        if (!reviewId || !noteId) return;
+        await runWithErrorBanner(() =>
+          cockpit.openNoteInReview(reviewId, noteId, hunkId ?? null, contentHash ?? null)
+        );
+      }
+    ),
     vscode.commands.registerCommand("hunkweave.reviewWorkingTree", async () => {
       await runWithErrorBanner(() =>
         startWorkspaceReview(server, cockpit, reviewsProvider, { kind: "working_tree" })
@@ -118,6 +142,18 @@ export function activate(context: vscode.ExtensionContext): void {
         void vscode.window.showInformationMessage("Hunkweave sidecar server restarted.");
       });
     }),
+    vscode.commands.registerCommand("hunkweave.startServer", async () => {
+      await runWithErrorBanner(async () => {
+        await server.start();
+        reviewsProvider.refresh();
+        void vscode.window.showInformationMessage("Hunkweave sidecar server started.");
+      });
+    }),
+    vscode.commands.registerCommand("hunkweave.stopServer", async () => {
+      await server.stop();
+      reviewsProvider.refresh();
+      void vscode.window.showInformationMessage("Hunkweave sidecar server stopped.");
+    }),
     vscode.commands.registerCommand("hunkweave.upgradeCli", async () => {
       await runWithErrorBanner(async () => {
         const checkResult = await vscode.window.withProgress(
@@ -164,6 +200,105 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("hunkweave.showLogs", () => {
       output.show(true);
     })
+  );
+}
+
+async function addFileContext(
+  server: HunkweaveServerManager,
+  cockpit: CockpitPanelManager,
+  resource?: vscode.Uri
+): Promise<void> {
+  const uri = resource ?? vscode.window.activeTextEditor?.document.uri;
+  if (!uri) {
+    void vscode.window.showWarningMessage("Open a file before adding it as Hunkweave context.");
+    return;
+  }
+  const source = await vscode.window.showQuickPick(
+    [
+      { label: "Saved file", description: "Read from disk; excludes unsaved editor changes" },
+      { label: "Current buffer", description: "Includes unsaved editor changes" },
+    ],
+    { title: "Hunkweave: Add File as Context", placeHolder: "Choose which file contents to include" }
+  );
+  if (!source) return;
+
+  let content: string;
+  if (source.label === "Saved file") {
+    const bytes = await vscode.workspace.fs.readFile(uri);
+    content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } else {
+    const document = await vscode.workspace.openTextDocument(uri);
+    content = document.getText();
+  }
+  if (!content.trim()) {
+    void vscode.window.showWarningMessage("The selected file is empty; no context was added.");
+    return;
+  }
+  const name = vscode.workspace.asRelativePath(uri, false) || uri.fsPath;
+  await addContextToChosenTarget(server, cockpit, { name: `File: ${name}`, content });
+}
+
+async function addSelectionContext(
+  server: HunkweaveServerManager,
+  cockpit: CockpitPanelManager
+): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.selection.isEmpty) {
+    void vscode.window.showWarningMessage("Select some code before adding Hunkweave context.");
+    return;
+  }
+  const content = editor.document.getText(editor.selection);
+  if (!content.trim()) {
+    void vscode.window.showWarningMessage("The selection is empty; no context was added.");
+    return;
+  }
+  const startLine = editor.selection.start.line + 1;
+  const endLine = Math.max(startLine, editor.selection.end.line + (editor.selection.end.character > 0 ? 1 : 0));
+  const file = vscode.workspace.asRelativePath(editor.document.uri, false) || editor.document.uri.fsPath;
+  const name = `${file}:${startLine}-${endLine}`;
+  await addContextToChosenTarget(server, cockpit, { name: `Selection: ${name}`, content });
+}
+
+async function addContextToChosenTarget(
+  server: HunkweaveServerManager,
+  cockpit: CockpitPanelManager,
+  item: { name: string; content: string }
+): Promise<void> {
+  const destination = await vscode.window.showQuickPick(
+    [
+      { label: "New review", description: "Add to the Start Screen context", targetType: "new" as const },
+      { label: "Existing review…", description: "Preview a separate context version", targetType: "existing" as const },
+    ],
+    { title: "Hunkweave: Choose Context Destination", placeHolder: "Choose where to add this context" }
+  );
+  if (!destination) return;
+  if (destination.targetType === "new") {
+    await cockpit.addContextToNewReview(item);
+    void vscode.window.showInformationMessage(`Added ${item.name} to the Hunkweave Start Screen context.`);
+    return;
+  }
+
+  const response = await server.apiRequest("/api/recent");
+  if (!response.ok) throw new Error(`Could not load recent Hunkweave reviews (HTTP ${response.status}).`);
+  const recent = JSON.parse(response.bodyText) as RecentReviewContextTarget[];
+  if (!Array.isArray(recent)) throw new Error("Hunkweave returned an invalid recent review list.");
+  const openReviews = recent.filter((review) => review.open);
+  if (openReviews.length === 0) {
+    void vscode.window.showInformationMessage("There are no open reviews to add context to.");
+    return;
+  }
+  const selected = await vscode.window.showQuickPick(
+    openReviews.map((review) => ({
+      label: review.title || review.id,
+      description: review.id,
+      reviewId: review.id,
+    })),
+    { title: "Hunkweave: Choose Review", placeHolder: "A separate review version will be created" }
+  );
+  if (!selected) return;
+  await cockpit.addContextToReview(selected.reviewId, item);
+  void vscode.window.showInformationMessage(
+    `Previewing a new context version for ${selected.label}. The existing review will remain unchanged.`
   );
 }
 

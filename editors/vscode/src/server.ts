@@ -42,6 +42,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
   private startPromise: Promise<HeadlessHandshake> | null = null;
   private state: ServerState = { status: "stopped" };
   private disposed = false;
+  private manuallyStopped = false;
   private warnedVersionDrift = false;
   private readonly onDidChangeStatusEmitter = new vscode.EventEmitter<ServerState>();
   readonly onDidChangeStatus = this.onDidChangeStatusEmitter.event;
@@ -65,6 +66,9 @@ export class HunkweaveServerManager implements vscode.Disposable {
     if (this.disposed) {
       throw new Error("Hunkweave extension is shutting down");
     }
+    if (this.manuallyStopped) {
+      throw new Error("Hunkweave server was stopped. Start it from the Hunkweave Server view.");
+    }
     if (this.state.status === "running") {
       return this.state.handshake;
     }
@@ -77,9 +81,36 @@ export class HunkweaveServerManager implements vscode.Disposable {
     return this.startPromise;
   }
 
+  async start(): Promise<HeadlessHandshake> {
+    if (this.startPromise) {
+      await this.startPromise.catch(() => undefined);
+    }
+    this.manuallyStopped = false;
+    return this.ensureRunning();
+  }
+
+  async stop(): Promise<void> {
+    this.manuallyStopped = true;
+    const pendingStart = this.startPromise;
+    await this.stopProcess();
+    if (pendingStart) {
+      await pendingStart.catch(() => undefined);
+    }
+    if (!this.disposed) {
+      this.setState({ status: "stopped" });
+    }
+  }
+
   async restart(): Promise<HeadlessHandshake> {
     this.warnedVersionDrift = false;
-    this.stopProcess();
+    this.manuallyStopped = true;
+    const pendingStart = this.startPromise;
+    await this.stopProcess();
+    if (pendingStart) {
+      await pendingStart.catch(() => undefined);
+    }
+    this.startPromise = null;
+    this.manuallyStopped = false;
     return this.ensureRunning();
   }
 
@@ -117,6 +148,12 @@ export class HunkweaveServerManager implements vscode.Disposable {
         execErr.stderr?.trim() ||
         execErr.stdout?.trim() ||
         (err instanceof Error ? err.message : String(err));
+      if (detail.includes("unexpected argument '--json'")) {
+        const friendly =
+          "The installed hunkweave CLI is older than this extension and does not support `--json`. Run `hunkweave upgrade` in your terminal or set `hunkweave.binaryPath` to your newer binary.";
+        this.output.appendLine(`[upgrade] failed: ${friendly}`);
+        throw new Error(friendly);
+      }
       this.output.appendLine(`[upgrade] failed: ${detail}`);
       throw new Error(detail);
     }
@@ -130,6 +167,9 @@ export class HunkweaveServerManager implements vscode.Disposable {
       configuredPath,
       extensionPath: this.extensionPath,
     });
+    if (this.manuallyStopped || this.disposed) {
+      throw new Error("Hunkweave server was stopped while starting");
+    }
 
     this.output.appendLine(
       `[sidecar] starting ${resolved.command} (source=${resolved.source})`
@@ -164,7 +204,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
         if (settled) return;
         settled = true;
         rl.close();
-        this.stopProcess();
+        void this.stopProcess();
         const errMsg = "Timed out waiting for hunkweave sidecar handshake";
         this.setState({ status: "stopped", error: errMsg });
         reject(new Error(errMsg));
@@ -175,6 +215,14 @@ export class HunkweaveServerManager implements vscode.Disposable {
         const handshake = parseHandshakeLine(line);
         if (!handshake) {
           this.output.appendLine(`[stdout] ${line}`);
+          return;
+        }
+        if (this.manuallyStopped) {
+          settled = true;
+          clearTimeout(timer);
+          rl.close();
+          void this.stopProcess();
+          reject(new Error("Hunkweave server was stopped while starting"));
           return;
         }
         settled = true;
@@ -216,10 +264,14 @@ export class HunkweaveServerManager implements vscode.Disposable {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          this.setState({ status: "stopped", error: msg });
-          reject(new Error(msg));
+          const error = this.manuallyStopped ? undefined : msg;
+          this.setState({ status: "stopped", error });
+          reject(new Error(error ?? "Hunkweave server was stopped"));
         } else {
-          this.setState({ status: "stopped", error: this.disposed ? undefined : msg });
+          this.setState({
+            status: "stopped",
+            error: this.disposed || this.manuallyStopped ? undefined : msg,
+          });
         }
       });
     });
@@ -352,25 +404,61 @@ export class HunkweaveServerManager implements vscode.Disposable {
     }
   }
 
-  private stopProcess(): void {
+  private async stopProcess(): Promise<void> {
     const child = this.child;
     this.child = null;
     if (!child) return;
-    try {
-      child.stdin.end();
-    } catch {
-      // Ignore already-closed stdin.
-    }
-    setTimeout(() => {
-      if (!child.killed) {
-        child.kill();
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    await new Promise<void>((resolve) => {
+      let done = false;
+      let termTimer: NodeJS.Timeout;
+      let killTimer: NodeJS.Timeout | undefined;
+      let forceResolveTimer: NodeJS.Timeout | undefined;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(termTimer);
+        if (killTimer) clearTimeout(killTimer);
+        if (forceResolveTimer) clearTimeout(forceResolveTimer);
+        child.removeListener("exit", finish);
+        resolve();
+      };
+      child.once("exit", finish);
+      termTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill("SIGTERM");
+          } catch {
+            // Process may already have exited.
+          }
+          killTimer = setTimeout(() => {
+            if (child.exitCode === null && child.signalCode === null) {
+              try {
+                child.kill("SIGKILL");
+              } catch {
+                // Process may already have exited.
+              }
+              forceResolveTimer = setTimeout(finish, 1_000);
+            } else {
+              finish();
+            }
+          }, 2_000);
+        } else {
+          finish();
+        }
+      }, 500);
+      if (child.exitCode !== null || child.signalCode !== null) finish();
+      try {
+        child.stdin.end();
+      } catch {
+        // Ignore already-closed stdin.
       }
-    }, 500);
+    });
   }
 
   dispose(): void {
     this.disposed = true;
-    this.stopProcess();
+    void this.stopProcess();
     this.onDidChangeStatusEmitter.dispose();
   }
 }

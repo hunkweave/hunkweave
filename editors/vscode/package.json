@@ -2,7 +2,7 @@
   "name": "hunkweave",
   "displayName": "Hunkweave",
   "description": "Story-driven local code review cockpit inside VS Code, Cursor, and Windsurf",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "hunkweave",
   "author": {
     "name": "Mohamed Samir",
@@ -78,6 +78,14 @@
         "icon": "$(rocket)"
       },
       {
+        "command": "hunkweave.addFileContext",
+        "title": "Hunkweave: Add File as Context"
+      },
+      {
+        "command": "hunkweave.addSelectionContext",
+        "title": "Hunkweave: Add Selection as Context"
+      },
+      {
         "command": "hunkweave.reviewWorkingTree",
         "title": "Hunkweave: Review Working Tree",
         "icon": "$(git-compare)"
@@ -102,6 +110,10 @@
         "title": "Hunkweave: Open Review"
       },
       {
+        "command": "hunkweave.openNote",
+        "title": "Hunkweave: Open Review Note"
+      },
+      {
         "command": "hunkweave.refreshSidebar",
         "title": "Hunkweave: Refresh Reviews",
         "icon": "$(refresh)"
@@ -110,6 +122,16 @@
         "command": "hunkweave.restartServer",
         "title": "Hunkweave: Restart Sidecar Server",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "hunkweave.startServer",
+        "title": "Hunkweave: Start Sidecar Server",
+        "icon": "$(play)"
+      },
+      {
+        "command": "hunkweave.stopServer",
+        "title": "Hunkweave: Stop Sidecar Server",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "hunkweave.upgradeCli",
@@ -123,6 +145,31 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "hunkweave.openNote",
+          "when": "false"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "hunkweave.addFileContext",
+          "when": "resourceScheme == file || resourceScheme == vscode-remote",
+          "group": "hunkweave@1"
+        },
+        {
+          "command": "hunkweave.addSelectionContext",
+          "when": "editorTextFocus && editorHasSelection",
+          "group": "hunkweave@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "hunkweave.addFileContext",
+          "when": "!explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
+          "group": "hunkweave@1"
+        }
+      ],
       "view/title": [
         {
           "command": "hunkweave.refreshSidebar",
@@ -135,9 +182,26 @@
           "group": "navigation"
         },
         {
-          "command": "hunkweave.showLogs",
+          "command": "hunkweave.startServer",
+          "when": "view == hunkweave.server",
+          "group": "navigation@1"
+        },
+        {
+          "command": "hunkweave.stopServer",
           "when": "view == hunkweave.server",
           "group": "navigation@2"
+        },
+        {
+          "command": "hunkweave.showLogs",
+          "when": "view == hunkweave.server",
+          "group": "navigation@3"
+        }
+      ],
+      "scm/title": [
+        {
+          "command": "hunkweave.reviewStaged",
+          "when": "scmProvider == git",
+          "group": "navigation"
         }
       ]
     },

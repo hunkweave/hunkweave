@@ -646,12 +646,14 @@ async fn launch_review_server(
             .collect(),
         intent: review.intent.clone(),
         extra_specs: extra_specs_for_selection,
+        context_items: Vec::new(),
         session_name: review.session.clone(),
         strategy: strategy.to_string(),
         provider: provider.as_ref().map(|p| p.name().to_string()),
         model: effective_model.clone(),
         exclude_globs: normalize_exclude_globs(&review.exclude),
         ignore_whitespace: false,
+        verification_parent_id: None,
     };
     let review_id = selection.review_id();
     let store = Arc::new(StateStore::open_default()?);

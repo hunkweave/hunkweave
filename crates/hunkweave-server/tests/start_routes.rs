@@ -178,6 +178,116 @@ async fn start_context_reports_defaults_providers_and_last_choice() {
 }
 
 #[tokio::test]
+async fn context_only_reviews_preview_and_start_without_git_changes() {
+    let env = Env::new().await;
+    let context_items = json!([
+        {"name": "src/lib.rs:4-6", "content": "fn selected() {\n    assert!(true);\n}"}
+    ]);
+
+    let (preview_status, preview) = env
+        .post(
+            "/api/start/preview",
+            json!({
+                "repos": [],
+                "prs": [],
+                "spec_paths": [],
+                "context_items": context_items,
+                "exclude_globs": []
+            }),
+        )
+        .await;
+    assert_eq!(preview_status, 200, "{preview}");
+    assert_eq!(preview["spec_names"], json!(["src/lib.rs:4-6"]));
+    assert_eq!(preview["send"]["handwritten_files"], json!(1));
+    let fingerprint = preview["fingerprint"].as_str().expect("fingerprint");
+
+    let (start_status, started) = env
+        .post(
+            "/api/start",
+            json!({
+                "repos": [],
+                "prs": [],
+                "strategy": "none",
+                "context_items": context_items,
+                "fingerprint": fingerprint
+            }),
+        )
+        .await;
+    assert_eq!(start_status, 200, "{started}");
+    let review_id = started["review_id"].as_str().expect("review id");
+    let (session_status, session) = env.get(&format!("/api/r/{review_id}/session")).await;
+    assert_eq!(session_status, 200, "{session}");
+    assert!(
+        session["title"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("src/lib.rs:4-6")
+    );
+    let files = session["ledger"]["files"].as_array().expect("files array");
+    assert_eq!(files.len(), 1, "{session}");
+    assert_eq!(files[0]["rel_path"], json!("src/lib.rs"));
+    assert_eq!(files[0]["added_lines"], json!(3));
+    assert_eq!(files[0]["hunks"][0]["new_start"], json!(4));
+
+    // Multiple context items produce multiple reviewable files/hunks.
+    let multi_items = json!([
+        {"name": "File (current buffer): /repo/src/a.ts", "content": "export const a = 1;\n"},
+        {"name": "Selection: /repo/src/b.ts:10-11", "content": "export const b = 2;\nexport const c = 3;\n"}
+    ]);
+    let (mp_status, mp) = env
+        .post(
+            "/api/start/preview",
+            json!({ "repos": [], "prs": [], "context_items": multi_items }),
+        )
+        .await;
+    assert_eq!(mp_status, 200, "{mp}");
+    assert_eq!(mp["send"]["handwritten_files"], json!(2));
+    let (ms_status, ms) = env
+        .post(
+            "/api/start",
+            json!({
+                "repos": [],
+                "prs": [],
+                "strategy": "none",
+                "context_items": multi_items,
+                "fingerprint": mp["fingerprint"]
+            }),
+        )
+        .await;
+    assert_eq!(ms_status, 200, "{ms}");
+    let (_, ms_session) = env
+        .get(&format!("/api/r/{}/session", ms["review_id"].as_str().unwrap()))
+        .await;
+    assert_eq!(ms_session["ledger"]["files"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn editor_context_draft_is_saved_and_validated() {
+    let env = Env::new().await;
+    let context_items = json!([
+        {"name": "src/lib.rs:4-6", "content": "fn selected() {}"}
+    ]);
+
+    let (save_status, saved) = env
+        .put("/api/start/draft", json!({"context_items": context_items}))
+        .await;
+    assert_eq!(save_status, 200, "{saved}");
+    assert_eq!(saved["context_items"][0]["name"], "src/lib.rs:4-6");
+
+    let (load_status, loaded) = env.get("/api/start/draft").await;
+    assert_eq!(load_status, 200, "{loaded}");
+    assert_eq!(loaded["context_items"], context_items);
+
+    let (invalid_status, invalid) = env
+        .put(
+            "/api/start/draft",
+            json!({"context_items": [{"name": "binary", "content": "bad\0content"}]}),
+        )
+        .await;
+    assert_eq!(invalid_status, 400, "{invalid}");
+}
+
+#[tokio::test]
 async fn add_repo_canonicalizes_remembers_and_returns_metadata() {
     let env = Env::new().await;
     let repo = clean_repo(&env.path("addrepo"));
@@ -1313,6 +1423,67 @@ async fn recent_lists_saved_reviews_with_progress_and_open_flag() {
 }
 
 #[tokio::test]
+async fn recent_reviews_can_be_searched_renamed_and_deleted() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("managed-repo"));
+    let (start_status, started) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    assert_eq!(start_status, 200, "{started}");
+    let id = started["review_id"].as_str().expect("review id");
+
+    let (rename_status, renamed) = env
+        .send(
+            reqwest::Method::PATCH,
+            &format!("/api/recent/{id}"),
+            Some(json!({"title": "  Release audit  "})),
+            true,
+        )
+        .await;
+    assert_eq!(rename_status, 200, "{renamed}");
+    assert_eq!(renamed["renamed"], json!(true));
+    let (_, live_session) = env.get(&format!("/api/r/{id}/session")).await;
+    assert_eq!(live_session["title"], json!("Release audit"));
+    let (close_status, _) = env.delete(&format!("/api/r/{id}")).await;
+    assert_eq!(close_status, 200);
+    let (reopen_status, reopened_session) = env.get(&format!("/api/r/{id}/session")).await;
+    assert_eq!(reopen_status, 200, "{reopened_session}");
+    assert_eq!(reopened_session["title"], json!("Release audit"));
+
+    let (title_search_status, title_results) = env.get("/api/recent?q=release").await;
+    assert_eq!(title_search_status, 200, "{title_results}");
+    assert_eq!(title_results.as_array().unwrap().len(), 1);
+    assert_eq!(title_results[0]["title"], json!("Release audit"));
+    let (repo_search_status, repo_results) = env.get("/api/recent?q=managed-repo").await;
+    assert_eq!(repo_search_status, 200, "{repo_results}");
+    assert_eq!(repo_results.as_array().unwrap().len(), 1);
+    let (_, no_results) = env.get("/api/recent?q=does-not-exist").await;
+    assert!(no_results.as_array().unwrap().is_empty());
+
+    let (invalid_title_status, _) = env
+        .send(
+            reqwest::Method::PATCH,
+            &format!("/api/recent/{id}"),
+            Some(json!({"title": "   "})),
+            true,
+        )
+        .await;
+    assert_eq!(invalid_title_status, 400);
+
+    let (delete_status, deleted) = env.delete(&format!("/api/recent/{id}")).await;
+    assert_eq!(delete_status, 200, "{deleted}");
+    assert_eq!(deleted["deleted"], json!(true));
+    let (recent_status, recent) = env.get("/api/recent").await;
+    assert_eq!(recent_status, 200, "{recent}");
+    assert!(recent.as_array().unwrap().is_empty());
+    let (session_status, _) = env.get(&format!("/api/r/{id}/session")).await;
+    assert_eq!(session_status, 404);
+}
+
+#[tokio::test]
 async fn session_reports_the_auto_provider() {
     let dir = TempDir::new().expect("tempdir");
     let fake = FakeClaude::new(&dir.path().join("bin"), false);
@@ -1464,7 +1635,7 @@ async fn progress_lines_are_prefixed_with_the_review_title() {
         .unwrap();
     let lines = lines.lock().unwrap().clone();
     assert_eq!(lines.len(), 1, "{lines:?}");
-    let prefix = format!("[{}] Analysis complete", review.title);
+    let prefix = format!("[{}] Analysis complete", review.title());
     assert!(lines[0].starts_with(&prefix), "{lines:?}");
 }
 
@@ -1984,6 +2155,217 @@ async fn git_probe_routes_are_bounded_by_probe_jobs_semaphore() {
 }
 
 #[tokio::test]
+async fn context_fork_uses_the_open_review_snapshot_after_working_tree_changes() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("forkrepo"));
+    let (status, started) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let source_id = started["review_id"].as_str().expect("source id");
+    let (_, source_before) = env.get(&format!("/api/r/{source_id}/session")).await;
+    let source_ledger = source_before["ledger"].clone();
+
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn a() {}\npub fn b() {}\npub fn changed_after_review() {}\n",
+    )
+    .expect("change working tree");
+
+    let context_items = json!([{"name": "selection", "content": "Review this function."}]);
+    let (preview_status, preview) = env
+        .post(
+            &format!("/api/r/{source_id}/fork/preview"),
+            json!({"context_items": context_items}),
+        )
+        .await;
+    assert_eq!(preview_status, 200, "{preview}");
+    assert_eq!(preview["preview"]["repos"][0]["files"], json!(1));
+    assert_eq!(
+        preview["preview"]["send"]["handwritten_files"],
+        json!(source_ledger["files"].as_array().unwrap().len())
+    );
+    assert_eq!(preview["title"], json!("forkrepo uncommitted (+1 context)"));
+
+    let (fork_status, fork) = env
+        .post(
+            &format!("/api/r/{source_id}/fork"),
+            json!({
+                "context_items": context_items,
+                "fingerprint": preview["preview"]["fingerprint"]
+            }),
+        )
+        .await;
+    assert_eq!(fork_status, 200, "{fork}");
+    let fork_id = fork["review_id"].as_str().expect("fork id");
+    assert_ne!(fork_id, source_id);
+
+    let (source_status, source_after) = env.get(&format!("/api/r/{source_id}/session")).await;
+    let (fork_session_status, fork_session) = env.get(&format!("/api/r/{fork_id}/session")).await;
+    assert_eq!(source_status, 200, "{source_after}");
+    assert_eq!(fork_session_status, 200, "{fork_session}");
+    assert_eq!(source_after["ledger"], source_ledger);
+    assert_eq!(fork_session["ledger"], source_ledger);
+
+    let (_, recent) = env.get("/api/recent").await;
+    assert!(recent.as_array().unwrap().iter().any(|review| {
+        review["id"] == json!(fork_id)
+            && review["title"] == json!("forkrepo uncommitted (+1 context)")
+    }));
+}
+
+#[tokio::test]
+async fn context_fork_rejects_a_preview_after_the_source_review_is_refreshed() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("stale-fork-repo"));
+    let (status, started) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let source_id = started["review_id"].as_str().expect("source id");
+    let context_items = json!([{"name": "selection", "content": "Review this function."}]);
+    let (preview_status, preview) = env
+        .post(
+            &format!("/api/r/{source_id}/fork/preview"),
+            json!({"context_items": context_items}),
+        )
+        .await;
+    assert_eq!(preview_status, 200, "{preview}");
+
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn a() {}\npub fn refreshed() {}\n",
+    )
+    .expect("change working tree");
+    let (refresh_status, refresh) = env
+        .post(&format!("/api/r/{source_id}/refresh"), json!({}))
+        .await;
+    assert_eq!(refresh_status, 200, "{refresh}");
+
+    let (fork_status, error) = env
+        .post(
+            &format!("/api/r/{source_id}/fork"),
+            json!({
+                "context_items": context_items,
+                "fingerprint": preview["preview"]["fingerprint"]
+            }),
+        )
+        .await;
+    assert_eq!(fork_status, 409, "{error}");
+    assert_eq!(
+        error["error"],
+        json!("the review snapshot changed since preview")
+    );
+}
+
+#[tokio::test]
+async fn verification_version_uses_a_fresh_snapshot_without_mutating_the_source_review() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("verification-repo"));
+    let (status, started) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let source_id = started["review_id"].as_str().expect("source id");
+    let (_, source_before) = env.get(&format!("/api/r/{source_id}/session")).await;
+    let source_ledger = source_before["ledger"].clone();
+
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn a() {}\npub fn b() {}\npub fn verification_change() {}\n",
+    )
+    .expect("change working tree");
+
+    let route = format!("/api/r/{source_id}/verify-version");
+    let (preview_status, preview) = env.post(&format!("{route}/preview"), json!({})).await;
+    assert_eq!(preview_status, 200, "{preview}");
+    assert!(
+        preview["title"]
+            .as_str()
+            .is_some_and(|title| title.starts_with("verification-repo uncommitted (verification ")),
+        "{preview}"
+    );
+    assert_eq!(preview["preview"]["repos"][0]["files"], json!(1));
+    assert_ne!(preview["preview"]["fingerprint"], json!(""));
+
+    let (start_status, verification) = env
+        .post(
+            &route,
+            json!({"fingerprint": preview["preview"]["fingerprint"]}),
+        )
+        .await;
+    assert_eq!(start_status, 200, "{verification}");
+    let verification_id = verification["review_id"].as_str().expect("verification id");
+    assert_ne!(verification_id, source_id);
+
+    let (source_status, source_after) = env.get(&format!("/api/r/{source_id}/session")).await;
+    let (verification_status, verification_session) =
+        env.get(&format!("/api/r/{verification_id}/session")).await;
+    assert_eq!(source_status, 200, "{source_after}");
+    assert_eq!(verification_status, 200, "{verification_session}");
+    assert_eq!(source_after["ledger"], source_ledger);
+    assert_ne!(verification_session["ledger"], source_ledger);
+    assert!(
+        verification_session["ledger"]
+            .to_string()
+            .contains("verification_change"),
+        "{verification_session}"
+    );
+    assert_eq!(verification_session["analysis_state"], json!("complete"));
+    assert_eq!(
+        verification_session["verification_parent"]["review_id"],
+        json!(source_id)
+    );
+    assert_eq!(
+        source_after["verification_versions"][0]["review_id"],
+        json!(verification_id)
+    );
+}
+
+#[tokio::test]
+async fn verification_version_rejects_a_diff_that_changed_after_preview() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("stale-verification-repo"));
+    let (status, started) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let source_id = started["review_id"].as_str().expect("source id");
+    let route = format!("/api/r/{source_id}/verify-version");
+    let (preview_status, preview) = env.post(&format!("{route}/preview"), json!({})).await;
+    assert_eq!(preview_status, 200, "{preview}");
+
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn a() {}\npub fn changed_after_preview() {}\n",
+    )
+    .expect("change working tree");
+    let (start_status, error) = env
+        .post(
+            &route,
+            json!({"fingerprint": preview["preview"]["fingerprint"]}),
+        )
+        .await;
+    assert_eq!(start_status, 409, "{error}");
+    assert_eq!(
+        error["error"],
+        json!("the working diff changed since verification preview")
+    );
+}
+
+#[tokio::test]
 async fn watch_detects_working_tree_changes_and_refresh_toggles_ignore_whitespace() {
     let env = Env::new().await;
     let raw_repo = env.path("watch-repo");
@@ -2041,4 +2423,163 @@ async fn watch_detects_working_tree_changes_and_refresh_toggles_ignore_whitespac
     let (w2_status, w2_body) = env.get(&format!("/api/r/{id}/watch")).await;
     assert_eq!(w2_status, 200);
     assert_eq!(w2_body["changed"], json!(true));
+}
+
+#[tokio::test]
+async fn context_draft_accepts_payloads_over_2_mib_and_rejects_sensitive_names() {
+    let env = Env::new().await;
+    // Two ~1.5 MiB items exceed Axum's default 2 MiB body limit but are under the 8 MiB context cap.
+    let chunk = "a".repeat(1_500_000);
+    let (status, body) = env
+        .put(
+            "/api/start/draft",
+            json!({
+                "context_items": [
+                    { "name": "notes-1.md", "content": chunk },
+                    { "name": "notes-2.md", "content": chunk }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{}", body["error"]);
+    assert_eq!(body["context_items"].as_array().unwrap().len(), 2);
+
+    let (bad_status, bad_body) = env
+        .put(
+            "/api/start/draft",
+            json!({
+                "context_items": [
+                    { "name": "File (current buffer): /repo/.env:1-2", "content": "SECRET=1" }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(bad_status, 400, "{bad_body}");
+}
+
+#[tokio::test]
+async fn whitespace_spec_paths_are_rejected_and_restart_preserves_custom_title() {
+    let env = Env::new().await;
+    let (ws_status, ws_body) = env
+        .post(
+            "/api/start/preview",
+            json!({
+                "repos": [],
+                "prs": [],
+                "spec_paths": ["   "]
+            }),
+        )
+        .await;
+    assert_eq!(ws_status, 400, "{ws_body}");
+
+    let (start_status, started) = env
+        .post(
+            "/api/start",
+            json!({
+                "repos": [],
+                "prs": [],
+                "context_items": [{ "name": "Design note", "content": "check edge cases" }],
+                "strategy": "none"
+            }),
+        )
+        .await;
+    assert_eq!(start_status, 200, "{started}");
+    let id = started["review_id"].as_str().unwrap().to_string();
+
+    let (rename_status, _) = env
+        .send(
+            reqwest::Method::PATCH,
+            &format!("/api/recent/{id}"),
+            Some(json!({ "title": "My Renamed Review" })),
+            true,
+        )
+        .await;
+    assert_eq!(rename_status, 200);
+
+    // Re-starting the same selection must preserve the renamed title in memory and SQLite.
+    let (restart_status, restarted) = env
+        .post(
+            "/api/start",
+            json!({
+                "repos": [],
+                "prs": [],
+                "context_items": [{ "name": "Design note", "content": "check edge cases" }],
+                "strategy": "none"
+            }),
+        )
+        .await;
+    assert_eq!(restart_status, 200, "{restarted}");
+    assert_eq!(restarted["review_id"], json!(id));
+
+    let (_, session) = env.get(&format!("/api/r/{id}/session")).await;
+    assert_eq!(session["title"], json!("My Renamed Review"));
+    let stored_title = env.state.store.load_review_title(&id).unwrap();
+    assert_eq!(stored_title.as_deref(), Some("My Renamed Review"));
+}
+
+#[tokio::test]
+async fn context_fork_of_verification_review_clears_verification_parent_id() {
+    let env = Env::new().await;
+    let raw_repo = env.path("fork-verify-repo");
+    init_repo(&raw_repo);
+    fs::create_dir_all(raw_repo.join("src")).unwrap();
+    commit_file(&raw_repo, "src/lib.rs", "pub fn a() {}\n", "initial");
+    let repo = fs::canonicalize(&raw_repo).expect("canonicalize");
+    fs::write(repo.join("src/lib.rs"), "pub fn a() {}\npub fn b() {}\n").unwrap();
+
+    let (s1, started) = env
+        .post(
+            "/api/start",
+            json!({ "repos": [uncommitted(&repo)], "strategy": "none" }),
+        )
+        .await;
+    assert_eq!(s1, 200, "{started}");
+    let parent_id = started["review_id"].as_str().unwrap().to_string();
+
+    fs::write(repo.join("src/lib.rs"), "pub fn a() {}\npub fn c() {}\n").unwrap();
+    let (_, v_preview) = env
+        .post(&format!("/api/r/{parent_id}/verify-version/preview"), json!({}))
+        .await;
+    let (vs, v_started) = env
+        .post(
+            &format!("/api/r/{parent_id}/verify-version"),
+            json!({ "fingerprint": v_preview["preview"]["fingerprint"] }),
+        )
+        .await;
+    assert_eq!(vs, 200, "{v_started}");
+    let verify_id = v_started["review_id"].as_str().unwrap().to_string();
+
+    let fork_items = json!([{ "name": "Extra note", "content": "context" }]);
+    let (fp_status, fp) = env
+        .post(
+            &format!("/api/r/{verify_id}/fork/preview"),
+            json!({ "context_items": fork_items }),
+        )
+        .await;
+    assert_eq!(fp_status, 200, "{fp}");
+    assert!(!fp["preview"]["files"].as_array().unwrap().is_empty());
+
+    let (fs_status, forked) = env
+        .post(
+            &format!("/api/r/{verify_id}/fork"),
+            json!({
+                "context_items": fork_items,
+                "fingerprint": fp["preview"]["fingerprint"]
+            }),
+        )
+        .await;
+    assert_eq!(fs_status, 200, "{forked}");
+    let fork_id = forked["review_id"].as_str().unwrap().to_string();
+
+    let (_, fork_session) = env.get(&format!("/api/r/{fork_id}/session")).await;
+    assert!(fork_session["verification_parent"].is_null());
+
+    let (_, parent_session) = env.get(&format!("/api/r/{parent_id}/session")).await;
+    let children: Vec<&str> = parent_session["verification_versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["review_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(children, vec![verify_id.as_str()]);
 }
