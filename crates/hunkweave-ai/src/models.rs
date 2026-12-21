@@ -1185,6 +1185,7 @@ model = 'o4-mini'
         assert!(!is_valid_model_id(&"a".repeat(129)));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn discover_provider_models_fails_fast_on_auth_prompt() {
         let dir = tempfile::tempdir().unwrap();

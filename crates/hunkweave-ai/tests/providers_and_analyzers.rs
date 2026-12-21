@@ -2367,6 +2367,7 @@ done
     assert!(!pool.close_session("persist-conv-1").await);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn agy_auth_prompt_fails_fast_without_waiting_for_timeout() {
     let tmp = TempDir::new().unwrap();
