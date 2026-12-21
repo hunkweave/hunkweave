@@ -1201,8 +1201,10 @@ model = 'o4-mini'
             perms.set_mode(0o755);
             std::fs::set_permissions(&agy_bin, perms).unwrap();
         }
-        let mut cfg = Config::default();
-        cfg.agy_bin = agy_bin.to_string_lossy().to_string();
+        let cfg = Config {
+            agy_bin: agy_bin.to_string_lossy().to_string(),
+            ..Config::default()
+        };
 
         let started = std::time::Instant::now();
         let resp = discover_provider_models(CliKind::Agy, &cfg).await;
