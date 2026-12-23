@@ -132,7 +132,7 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
                     .filterIsInstance<HunkweaveCockpitVirtualFile>()
                     .firstOrNull { it.tabKey == "start" }
                     ?: HunkweaveCockpitVirtualFile("/")
-                val editors = fem.openFile(startFile, true)
+                val editors = fem.openFile(startFile)
                     .filterIsInstance<HunkweaveCockpitFileEditor>()
                 editors.forEach { it.addContextItem(name, content) }
             }
@@ -145,7 +145,7 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
                     .filterIsInstance<HunkweaveCockpitVirtualFile>()
                     .firstOrNull { it.tabKey == "start" }
                     ?: HunkweaveCockpitVirtualFile("/")
-                fem.openFile(startFile, true)
+                fem.openFile(startFile)
                     .filterIsInstance<HunkweaveCockpitFileEditor>()
                     .forEach { it.addContextToReview(reviewId, name, content) }
             }
@@ -176,7 +176,7 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
                         }
                 } else {
                     val file = HunkweaveCockpitVirtualFile(routePath)
-                    fem.openFile(file, true)
+                    fem.openFile(file)
                         .filterIsInstance<HunkweaveCockpitFileEditor>()
                         .forEach {
                             if (focusNoteId != null) {

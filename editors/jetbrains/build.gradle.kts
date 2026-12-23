@@ -30,6 +30,9 @@ dependencies {
 
 kotlin {
     jvmToolchain(21)
+    compilerOptions {
+        allWarningsAsErrors.set(true)
+    }
 }
 
 val syncWeb by tasks.registering {
@@ -173,6 +176,12 @@ intellijPlatform {
         ideaVersion {
             sinceBuild = "243"
             untilBuild = provider { null }
+        }
+    }
+
+    pluginVerification {
+        ides {
+            recommended()
         }
     }
 

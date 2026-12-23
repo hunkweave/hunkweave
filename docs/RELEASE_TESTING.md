@@ -24,7 +24,8 @@ pnpm --dir editors/vscode check
 pnpm --dir editors/vscode test
 
 # JetBrains plugin
-gradle -p editors/jetbrains test
+gradle -p editors/jetbrains test compileKotlin
+gradle -p editors/jetbrains verifyPlugin
 ```
 
 *(Note: if `gradle` cannot resolve dependencies offline, run without `--offline` when connected.)*

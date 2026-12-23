@@ -10,6 +10,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.changes.ChangeListManager
@@ -473,7 +474,11 @@ class HunkweaveCockpitPanel(
                 return@invokeLater
             }
             val descriptor = OpenFileDescriptor(project, vFile, maxOf(0, line - 1), 0)
-            val editor = FileEditorManager.getInstance(project).openTextEditor(descriptor, true)
+            val editor = FileEditorManager.getInstance(project)
+                .openEditor(descriptor, true)
+                .filterIsInstance<TextEditor>()
+                .firstOrNull()
+                ?.editor
                 ?: return@invokeLater
             val document = editor.document
             if (document.lineCount == 0) return@invokeLater
