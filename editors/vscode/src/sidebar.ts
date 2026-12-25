@@ -77,6 +77,10 @@ export class ReviewsTreeProvider implements vscode.TreeDataProvider<vscode.TreeI
     this.emitter.fire(undefined);
   }
 
+  dispose(): void {
+    this.emitter.dispose();
+  }
+
   getTreeItem(element: vscode.TreeItem): vscode.TreeItem {
     return element;
   }
@@ -142,12 +146,19 @@ export class ServerTreeProvider implements vscode.TreeDataProvider<vscode.TreeIt
   private readonly emitter = new vscode.EventEmitter<vscode.TreeItem | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
 
+  private readonly statusSub: vscode.Disposable;
+
   constructor(private readonly server: HunkweaveServerManager) {
-    server.onDidChangeStatus(() => this.refresh());
+    this.statusSub = server.onDidChangeStatus(() => this.refresh());
   }
 
   refresh(): void {
     this.emitter.fire(undefined);
+  }
+
+  dispose(): void {
+    this.statusSub.dispose();
+    this.emitter.dispose();
   }
 
   getTreeItem(element: vscode.TreeItem): vscode.TreeItem {

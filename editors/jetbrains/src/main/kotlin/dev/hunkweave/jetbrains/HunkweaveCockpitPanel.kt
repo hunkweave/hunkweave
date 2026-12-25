@@ -713,8 +713,16 @@ class HunkweaveCockpitPanel(
         }
     }
 
+    /** Resolves local paths plus `jar://` / `jrt://` library sources (`...!/...` paths). */
+    private fun findVirtualFileByAbsolutePath(absPath: String): VirtualFile? {
+        LocalFileSystem.getInstance().findFileByPath(absPath)?.let { return it }
+        if (!absPath.contains("!/")) return null
+        val manager = com.intellij.openapi.vfs.VirtualFileManager.getInstance()
+        return manager.findFileByUrl("jar://$absPath") ?: manager.findFileByUrl("jrt://$absPath")
+    }
+
     private fun openAbsoluteFileIfProjectOrLibrary(absPath: String, line: Int, column: Int = 1) {
-        val vFile = LocalFileSystem.getInstance().findFileByPath(absPath) ?: run {
+        val vFile = findVirtualFileByAbsolutePath(absPath) ?: run {
             log.warn("Could not find file for navigation: $absPath")
             return
         }

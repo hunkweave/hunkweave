@@ -119,12 +119,14 @@ object HunkweaveBinaryResolver {
     )
 
     private fun parseSemver(raw: String): ParsedSemver? {
-        val clean = raw.trim().removePrefix("v")
-        val match = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z-]*\.?(\d+))?$""").find(clean) ?: return null
+        val clean = raw.trim().removePrefix("v").substringBefore('+')
+        val match = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$""").find(clean) ?: return null
         val major = match.groupValues[1].toIntOrNull() ?: return null
         val minor = match.groupValues[2].toIntOrNull() ?: return null
         val patch = match.groupValues[3].toIntOrNull() ?: return null
-        val pre = match.groupValues[4].takeIf { it.isNotEmpty() }?.toIntOrNull()
+        // Any prerelease sorts before the release; order prereleases by their trailing number.
+        val pre = match.groupValues[4].takeIf { it.isNotEmpty() }
+            ?.let { Regex("""(\d+)$""").find(it)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
         return ParsedSemver(major, minor, patch, pre)
     }
 

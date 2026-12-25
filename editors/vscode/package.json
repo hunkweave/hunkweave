@@ -142,6 +142,18 @@
         "command": "hunkweave.showLogs",
         "title": "Hunkweave: Show Output Logs",
         "icon": "$(output)"
+      },
+      {
+        "command": "hunkweave.explainSelection",
+        "title": "Hunkweave: Explain Selection"
+      },
+      {
+        "command": "hunkweave.addReviewNote",
+        "title": "Hunkweave: Add Review Note Here"
+      },
+      {
+        "command": "hunkweave.walkthroughFile",
+        "title": "Hunkweave: Walk Through This File"
       }
     ],
     "menus": {
@@ -149,6 +161,18 @@
         {
           "command": "hunkweave.openNote",
           "when": "false"
+        },
+        {
+          "command": "hunkweave.explainSelection",
+          "when": "hunkweave.reviewOpen"
+        },
+        {
+          "command": "hunkweave.addReviewNote",
+          "when": "hunkweave.reviewOpen"
+        },
+        {
+          "command": "hunkweave.walkthroughFile",
+          "when": "hunkweave.reviewOpen"
         }
       ],
       "editor/context": [
@@ -161,6 +185,21 @@
           "command": "hunkweave.addSelectionContext",
           "when": "editorTextFocus && editorHasSelection",
           "group": "hunkweave@2"
+        },
+        {
+          "command": "hunkweave.explainSelection",
+          "when": "editorTextFocus && hunkweave.reviewOpen && resourceScheme == file",
+          "group": "hunkweave@3"
+        },
+        {
+          "command": "hunkweave.addReviewNote",
+          "when": "editorTextFocus && hunkweave.reviewOpen && resourceScheme == file",
+          "group": "hunkweave@4"
+        },
+        {
+          "command": "hunkweave.walkthroughFile",
+          "when": "editorTextFocus && hunkweave.reviewOpen && resourceScheme == file",
+          "group": "hunkweave@5"
         }
       ],
       "explorer/context": [

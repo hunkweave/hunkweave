@@ -31,10 +31,13 @@ interface RecentReviewContextTarget {
   open: boolean;
 }
 
+let activeServer: HunkweaveServerManager | null = null;
+
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel("Hunkweave");
   const extVersion = (context.extension.packageJSON as { version?: string } | undefined)?.version;
   const server = new HunkweaveServerManager(context.extensionPath, output, extVersion);
+  activeServer = server;
   const statusBar = new HunkweaveStatusBar();
 
   const actionsProvider = new ActionsTreeProvider();
@@ -49,11 +52,17 @@ export function activate(context: vscode.ExtensionContext): void {
     () => reviewsProvider.refresh()
   );
 
-  server.onDidChangeStatus(() => {
-    reviewsProvider.refresh();
-  });
+  const syncReviewOpenContext = (): void => {
+    void vscode.commands.executeCommand("setContext", "hunkweave.reviewOpen", cockpit.hasOpenReview());
+  };
+  cockpit.onDidChangeOpenReviews(syncReviewOpenContext);
 
   context.subscriptions.push(
+    server.onDidChangeStatus(() => {
+      reviewsProvider.refresh();
+    }),
+    reviewsProvider,
+    serverProvider,
     output,
     server,
     statusBar,
@@ -213,8 +222,53 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("hunkweave.showLogs", () => {
       output.show(true);
-    })
+    }),
+    vscode.commands.registerCommand("hunkweave.explainSelection", () =>
+      dispatchEditorAction(cockpit, "explain")
+    ),
+    vscode.commands.registerCommand("hunkweave.addReviewNote", () =>
+      dispatchEditorAction(cockpit, "note")
+    ),
+    vscode.commands.registerCommand("hunkweave.walkthroughFile", () =>
+      dispatchEditorAction(cockpit, "walkthrough")
+    )
   );
+}
+
+async function dispatchEditorAction(
+  cockpit: CockpitPanelManager,
+  action: "explain" | "note" | "walkthrough"
+): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.document.uri.scheme !== "file") {
+    void vscode.window.showWarningMessage("Open a file in the editor first.");
+    return;
+  }
+  const doc = editor.document;
+  const sel = editor.selection;
+  let startLine: number;
+  let endLine: number;
+  let selectedText: string;
+  if (!sel.isEmpty) {
+    startLine = sel.start.line + 1;
+    endLine = sel.end.character === 0 && sel.end.line > sel.start.line ? sel.end.line : sel.end.line + 1;
+    selectedText = doc.getText(sel);
+  } else {
+    const line = Math.min(sel.active.line, Math.max(0, doc.lineCount - 1));
+    startLine = line + 1;
+    endLine = startLine;
+    selectedText = doc.lineCount > 0 ? doc.lineAt(line).text : "";
+  }
+  const sent = await cockpit.dispatchNativeEditorAction({
+    action,
+    absPath: doc.uri.fsPath,
+    startLine,
+    endLine,
+    selectedText,
+  });
+  if (!sent) {
+    void vscode.window.showInformationMessage("Open a Hunkweave review tab first.");
+  }
 }
 
 async function addFileContext(
@@ -316,8 +370,11 @@ async function addContextToChosenTarget(
   );
 }
 
-export function deactivate(): void {
-  // Subscriptions registered on context handle server & panel teardown cleanly.
+export async function deactivate(): Promise<void> {
+  // Await the sidecar shutdown so VS Code does not exit with an orphaned child process.
+  const server = activeServer;
+  activeServer = null;
+  await server?.shutdown();
 }
 
 async function resolveStartAnalysisDefaults(

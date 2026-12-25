@@ -69,4 +69,11 @@ describe("version comparison helpers", () => {
     expect(isServerOlderThan("0.1.1", "0.1.0")).toBe(false);
     expect(isServerOlderThan("0.1.0", "0.1.0-alpha.6")).toBe(false);
   });
+
+  it("ignores +build metadata and handles prereleases without a trailing number", () => {
+    expect(isServerOlderThan("0.1.0+abc123", "0.1.0")).toBe(false);
+    expect(isServerOlderThan("0.0.9+abc123", "0.1.0")).toBe(true);
+    expect(isServerOlderThan("0.2.0-beta", "0.2.0")).toBe(true);
+    expect(isServerOlderThan("0.2.0", "0.2.0-beta.2")).toBe(false);
+  });
 });

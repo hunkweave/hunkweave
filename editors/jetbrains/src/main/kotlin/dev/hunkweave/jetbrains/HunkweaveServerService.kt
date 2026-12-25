@@ -117,6 +117,15 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     private val logLines = ArrayDeque<String>()
     private val knownRepoRoots = ConcurrentHashMap.newKeySet<Path>()
 
+    /** Repository roots to review for this project: every VCS root (multi-root aware), else the project base path. */
+    fun reviewRoots(): List<String> {
+        val vcs = runCatching {
+            ProjectLevelVcsManager.getInstance(project).allVcsRoots.map { it.path.path }
+        }.getOrDefault(emptyList()).filter { it.isNotBlank() }.distinct()
+        if (vcs.isNotEmpty()) return vcs
+        return listOfNotNull(project.basePath?.takeIf { it.isNotBlank() })
+    }
+
     /** Returns open project/VCS roots plus repo roots observed from trusted sidecar responses. */
     fun allowedRepoRoots(): Set<Path> {
         val roots = linkedSetOf<Path>()

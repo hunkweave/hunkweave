@@ -49,7 +49,7 @@ class HunkweaveCockpitVirtualFile(
 }
 
 class HunkweaveCockpitFileEditor(
-    project: Project,
+    private val project: Project,
     private val vFile: HunkweaveCockpitVirtualFile
 ) : UserDataHolderBase(), FileEditor {
     private val panel = HunkweaveCockpitPanel(project, vFile.routePath)
@@ -98,6 +98,13 @@ class HunkweaveCockpitFileEditor(
 
     override fun dispose() {
         // `panel` is registered as a child in `init`; the Disposer tears it down.
+        // Once the last review tab is gone, clear the stale "N/M hunks" status bar text.
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed) return@invokeLater
+            if (HunkweaveCockpitEditorProvider.findOpenReviewFile(project) == null) {
+                HunkweaveServerService.getInstance(project).notifyReviewProgress(0, 0, "")
+            }
+        }
     }
 }
 

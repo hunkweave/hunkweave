@@ -29,7 +29,7 @@ type WebviewInboundMessage =
   | {
       type: "ide-intel-request";
       id: string;
-      method: "capabilities" | "folding" | "hover" | "definition" | "diagnostics" | "references";
+      method: "capabilities" | "folding" | "hover" | "hoverLink" | "definition" | "diagnostics" | "references";
       params?: Record<string, unknown>;
     }
   | {
@@ -40,6 +40,7 @@ type WebviewInboundMessage =
       action: "hover" | "definition";
       symbolName?: string | null;
     }
+  | { type: "open-external-url"; url: string }
   | { type: "open-native-diff"; repoRoot: string; relPath: string; status?: string }
   | { type: "review-progress"; reviewed: number; total: number; reviewId: string }
   | {
@@ -79,6 +80,12 @@ export class CockpitPanelManager implements vscode.Disposable {
   private readonly pendingNoteFocus = new Map<vscode.WebviewPanel, FocusReviewNote>();
   private readonly noteMarkersByReviewId = new Map<string, ReviewNoteMarker[]>();
   private activePanelKey: string | null = null;
+  private readonly disposedPanels = new WeakSet<vscode.WebviewPanel>();
+  private readonly openReviewsEmitter = new vscode.EventEmitter<void>();
+  /** Fires when a review tab is opened or closed (drives the `hunkweave.reviewOpen` context key). */
+  readonly onDidChangeOpenReviews = this.openReviewsEmitter.event;
+  /** Absolute paths returned by language servers (library/SDK sources) that the webview may open for a short time. */
+  private readonly lspPathAllowlist = new Map<string, number>();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -110,7 +117,7 @@ export class CockpitPanelManager implements vscode.Disposable {
       if (existing) {
         existing.reveal(vscode.ViewColumn.Active);
         this.activatePanel(key);
-        await existing.webview.postMessage({ type: "navigate", path: initialPath });
+        await this.post(existing, { type: "navigate", path: initialPath });
       }
       return;
     }
@@ -133,7 +140,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     if (existingPanel) {
       existingPanel.reveal(vscode.ViewColumn.Active);
       this.activatePanel(key);
-      await existingPanel.webview.postMessage({ type: "navigate", path: initialPath });
+      await this.post(existingPanel, { type: "navigate", path: initialPath });
       return;
     }
 
@@ -174,18 +181,24 @@ export class CockpitPanelManager implements vscode.Disposable {
 
     this.themeSub ??= vscode.window.onDidChangeActiveColorTheme((colorTheme) => {
       for (const openPanel of this.panels.values()) {
-        void openPanel.webview.postMessage({
+        void this.post(openPanel, {
           type: "theme",
           theme: resolveColorThemeKind(colorTheme.kind),
         });
       }
     });
 
-    panel.webview.onDidReceiveMessage((raw) => {
-      void this.handleMessage(panel, raw as WebviewInboundMessage);
+    panel.webview.onDidReceiveMessage((raw: unknown) => {
+      const msg = parseInboundMessage(raw);
+      if (!msg) {
+        this.output.appendLine("[webview] dropped malformed message");
+        return;
+      }
+      void this.handleMessage(panel, msg);
     });
 
     panel.onDidDispose(() => {
+      this.disposedPanels.add(panel);
       this.abortPanelStreams(panel);
       this.readyPanels.delete(panel);
       this.pendingContext.delete(panel);
@@ -196,9 +209,14 @@ export class CockpitPanelManager implements vscode.Disposable {
         if (this.activePanelKey === key) this.activatePanel(null);
         if (key.startsWith("review:")) this.noteMarkersByReviewId.delete(key.slice("review:".length));
       }
+      if (![...this.panels.keys()].some((k) => k.startsWith("review:"))) {
+        this.statusBar.clear();
+      }
+      this.openReviewsEmitter.fire();
     });
 
     this.panels.set(key, panel);
+    this.openReviewsEmitter.fire();
     this.activatePanel(key);
     panel.onDidChangeViewState(({ webviewPanel }) => {
       if (webviewPanel.active) this.activatePanel(key);
@@ -210,7 +228,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     const panel = this.panels.get("start");
     if (!panel) throw new Error("Hunkweave Start Screen did not open");
     if (this.readyPanels.has(panel)) {
-      await panel.webview.postMessage({ type: "add-context", item });
+      await this.post(panel, { type: "add-context", item });
       return;
     }
     const pending = this.pendingContext.get(panel) ?? [];
@@ -227,7 +245,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     if (!panel) throw new Error("Hunkweave Start Screen did not open");
     const request = { reviewId, item };
     if (this.readyPanels.has(panel)) {
-      await panel.webview.postMessage({ type: "add-context-to-review", request });
+      await this.post(panel, { type: "add-context-to-review", request });
       return;
     }
     const pending = this.pendingContextForks.get(panel) ?? [];
@@ -254,7 +272,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     if (!targetPanel) throw new Error("Hunkweave review tab did not open");
     const target = { reviewId, noteId, hunkId, contentHash };
     if (this.readyPanels.has(targetPanel)) {
-      await targetPanel.webview.postMessage({ type: "focus-note", note: target });
+      await this.post(targetPanel, { type: "focus-note", note: target });
     } else {
       this.pendingNoteFocus.set(targetPanel, target);
     }
@@ -272,17 +290,17 @@ export class CockpitPanelManager implements vscode.Disposable {
         const pending = this.pendingContext.get(panel) ?? [];
         this.pendingContext.delete(panel);
         for (const item of pending) {
-          await panel.webview.postMessage({ type: "add-context", item });
+          await this.post(panel, { type: "add-context", item });
         }
         const pendingForks = this.pendingContextForks.get(panel) ?? [];
         this.pendingContextForks.delete(panel);
         for (const request of pendingForks) {
-          await panel.webview.postMessage({ type: "add-context-to-review", request });
+          await this.post(panel, { type: "add-context-to-review", request });
         }
         const note = this.pendingNoteFocus.get(panel);
         if (note) {
           this.pendingNoteFocus.delete(panel);
-          await panel.webview.postMessage({ type: "focus-note", note });
+          await this.post(panel, { type: "focus-note", note });
         }
         break;
       }
@@ -297,7 +315,7 @@ export class CockpitPanelManager implements vscode.Disposable {
           if (msg.method && msg.method !== "GET" && msg.url.startsWith("/api/")) {
             this.onReviewListChanged();
           }
-          await panel.webview.postMessage({
+          await this.post(panel, {
             type: "api-response",
             id: msg.id,
             ok: result.ok,
@@ -305,7 +323,7 @@ export class CockpitPanelManager implements vscode.Disposable {
             bodyText: result.bodyText,
           });
         } catch (err) {
-          await panel.webview.postMessage({
+          await this.post(panel, {
             type: "api-response",
             id: msg.id,
             ok: false,
@@ -319,21 +337,22 @@ export class CockpitPanelManager implements vscode.Disposable {
       case "sse-get-start": {
         const controller = new AbortController();
         const panelStreams = this.getPanelStreams(panel);
+        panelStreams.get(msg.id)?.abort();
         panelStreams.set(msg.id, controller);
         void this.server
           .openGetSse(
             msg.url,
             controller.signal,
             (data) => {
-              void panel.webview.postMessage({
+              void this.post(panel, {
                 type: "sse-get-message",
                 id: msg.id,
                 data,
               });
             },
             (error) => {
-              panelStreams.delete(msg.id);
-              void panel.webview.postMessage({
+              this.releaseStream(panelStreams, msg.id, controller);
+              void this.post(panel, {
                 type: "sse-get-error",
                 id: msg.id,
                 error,
@@ -341,7 +360,7 @@ export class CockpitPanelManager implements vscode.Disposable {
             }
           )
           .finally(() => {
-            panelStreams.delete(msg.id);
+            this.releaseStream(panelStreams, msg.id, controller);
           });
         break;
       }
@@ -349,6 +368,7 @@ export class CockpitPanelManager implements vscode.Disposable {
       case "sse-post-start": {
         const controller = new AbortController();
         const panelStreams = this.getPanelStreams(panel);
+        panelStreams.get(msg.id)?.abort();
         panelStreams.set(msg.id, controller);
         void this.server
           .openPostSse(
@@ -356,7 +376,7 @@ export class CockpitPanelManager implements vscode.Disposable {
             msg.body ?? "{}",
             controller.signal,
             (event, data) => {
-              void panel.webview.postMessage({
+              void this.post(panel, {
                 type: "sse-post-event",
                 id: msg.id,
                 event,
@@ -364,15 +384,15 @@ export class CockpitPanelManager implements vscode.Disposable {
               });
             },
             () => {
-              panelStreams.delete(msg.id);
-              void panel.webview.postMessage({
+              this.releaseStream(panelStreams, msg.id, controller);
+              void this.post(panel, {
                 type: "sse-post-done",
                 id: msg.id,
               });
             },
             (error, status) => {
-              panelStreams.delete(msg.id);
-              void panel.webview.postMessage({
+              this.releaseStream(panelStreams, msg.id, controller);
+              void this.post(panel, {
                 type: "sse-post-error",
                 id: msg.id,
                 status,
@@ -381,7 +401,7 @@ export class CockpitPanelManager implements vscode.Disposable {
             }
           )
           .finally(() => {
-            panelStreams.delete(msg.id);
+            this.releaseStream(panelStreams, msg.id, controller);
           });
         break;
       }
@@ -416,6 +436,17 @@ export class CockpitPanelManager implements vscode.Disposable {
         break;
       }
 
+      case "open-external-url": {
+        if (/^https?:\/\//i.test(msg.url)) {
+          try {
+            await vscode.env.openExternal(vscode.Uri.parse(msg.url, true));
+          } catch (err) {
+            this.output.appendLine(`[open-external-url] failed: ${String(err)}`);
+          }
+        }
+        break;
+      }
+
       case "open-native-diff": {
         await this.openNativeDiff(msg.repoRoot, msg.relPath);
         break;
@@ -435,6 +466,24 @@ export class CockpitPanelManager implements vscode.Disposable {
         break;
       }
     }
+  }
+
+  /** Posts to a webview, ignoring panels that were disposed (avoids "Webview is disposed" rejections). */
+  private async post(panel: vscode.WebviewPanel, message: unknown): Promise<void> {
+    if (this.disposedPanels.has(panel)) return;
+    try {
+      await panel.webview.postMessage(message);
+    } catch {
+      // Panel was disposed between the check and the post.
+    }
+  }
+
+  private releaseStream(
+    streams: Map<string, AbortController>,
+    id: string,
+    controller: AbortController
+  ): void {
+    if (streams.get(id) === controller) streams.delete(id);
   }
 
   private activatePanel(key: string | null): void {
@@ -525,7 +574,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     const inWorkspace = (vscode.workspace.workspaceFolders ?? []).some((folder) =>
       isWithinDirectory(path.resolve(folder.uri.fsPath), resolved)
     );
-    if (!inWorkspace) {
+    if (!inWorkspace && !this.isLspAllowedPath(resolved)) {
       this.output.appendLine(`[open-abs-file] refusing path outside workspace: ${resolved}`);
       return;
     }
@@ -542,6 +591,46 @@ export class CockpitPanelManager implements vscode.Disposable {
     }
   }
 
+  /** Forwards a native editor context-menu action to the active (or first open) review tab. */
+  async dispatchNativeEditorAction(action: {
+    action: "explain" | "note" | "walkthrough";
+    absPath: string;
+    startLine: number;
+    endLine: number;
+    selectedText: string;
+  }): Promise<boolean> {
+    const reviewKey =
+      this.activePanelKey?.startsWith("review:") === true
+        ? this.activePanelKey
+        : [...this.panels.keys()].find((k) => k.startsWith("review:"));
+    const panel = reviewKey ? this.panels.get(reviewKey) : undefined;
+    if (!panel || !reviewKey) return false;
+    panel.reveal(undefined, true);
+    await this.post(panel, { type: "native-editor-action", ...action });
+    return true;
+  }
+
+  hasOpenReview(): boolean {
+    return [...this.panels.keys()].some((k) => k.startsWith("review:"));
+  }
+
+  private allowLspPath(absPath: string): void {
+    const now = Date.now();
+    for (const [key, expiry] of this.lspPathAllowlist) {
+      if (expiry <= now) this.lspPathAllowlist.delete(key);
+    }
+    if (this.lspPathAllowlist.size >= 500) {
+      const oldest = this.lspPathAllowlist.keys().next().value;
+      if (oldest !== undefined) this.lspPathAllowlist.delete(oldest);
+    }
+    this.lspPathAllowlist.set(path.resolve(absPath), now + 10 * 60_000);
+  }
+
+  private isLspAllowedPath(absPath: string): boolean {
+    const expiry = this.lspPathAllowlist.get(path.resolve(absPath));
+    return expiry !== undefined && expiry > Date.now();
+  }
+
   private async handleIntelRequest(
     panel: vscode.WebviewPanel,
     msg: Extract<WebviewInboundMessage, { type: "ide-intel-request" }>
@@ -550,7 +639,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     const str = (k: string): string => (typeof params[k] === "string" ? (params[k] as string) : "");
     const num = (k: string): number => (typeof params[k] === "number" ? (params[k] as number) : 1);
     const reply = (ok: boolean, payload?: unknown, error?: string) => {
-      void panel.webview.postMessage({
+      void this.post(panel, {
         type: "ide-intel-response",
         id: msg.id,
         ok,
@@ -608,20 +697,27 @@ export class CockpitPanelManager implements vscode.Disposable {
             "vscode.executeFoldingRangeProvider",
             uri
           )) ?? [];
+        const foldDoc = await vscode.workspace.openTextDocument(uri);
+        const symbolsByStartLine = await collectSymbolKinds(uri);
         const mapped = ranges
           .filter((r) => r.end > r.start)
-          .map((r) => ({
-            start_line: r.start + 1,
-            end_line: r.end + 1,
-            kind:
-              r.kind === vscode.FoldingRangeKind.Imports
-                ? "imports"
-                : r.kind === vscode.FoldingRangeKind.Comment
-                ? "comment"
-                : r.kind === vscode.FoldingRangeKind.Region
-                ? "region"
-                : "block",
-          }));
+          .map((r) => {
+            const header = r.start < foldDoc.lineCount ? foldDoc.lineAt(r.start).text.trim() : "";
+            const symbol = symbolsByStartLine.get(r.start);
+            let kind: string;
+            let label: string | null = null;
+            if (r.kind === vscode.FoldingRangeKind.Imports) kind = "imports";
+            else if (r.kind === vscode.FoldingRangeKind.Comment) kind = "comment";
+            else if (r.kind === vscode.FoldingRangeKind.Region) kind = "region";
+            else if (symbol) {
+              kind = symbol.kind;
+              label = symbol.name;
+            } else if (CONTROL_FLOW_RE.test(header)) {
+              kind = "control";
+              label = header.slice(0, 120);
+            } else kind = "block";
+            return { start_line: r.start + 1, end_line: r.end + 1, kind, label };
+          });
         reply(true, { ranges: mapped, source: "ide" });
         return;
       }
@@ -630,6 +726,12 @@ export class CockpitPanelManager implements vscode.Disposable {
       const lineIdx = Math.max(0, Math.min(num("line") - 1, Math.max(0, doc.lineCount - 1)));
       const colIdx = Math.max(0, num("column") - 1);
       const pos = new vscode.Position(lineIdx, colIdx);
+
+      if (msg.method === "hoverLink") {
+        // Doc-link navigation inside hover popups is a JetBrains-only concept; fail fast instead of timing out.
+        reply(false, undefined, "hoverLink is not supported in VS Code");
+        return;
+      }
 
       if (msg.method === "hover") {
         const hovers =
@@ -648,10 +750,47 @@ export class CockpitPanelManager implements vscode.Disposable {
             }
           }
         }
+        const docsMarkdown = parts.join("\n\n").trim() || null;
         const wordRange = doc.getWordRangeAtPosition(pos);
+        const externalUrls = extractHttpUrls(docsMarkdown ?? "");
+        let sourceTarget: {
+          repoRelPath: string | null;
+          absPath: string;
+          line: number;
+          column: number;
+        } | null = null;
+        try {
+          const defs =
+            (await vscode.commands.executeCommand<Array<vscode.Location | vscode.LocationLink>>(
+              "vscode.executeDefinitionProvider",
+              uri,
+              pos
+            )) ?? [];
+          const first = defs[0];
+          if (first) {
+            const targetUri = "targetUri" in first ? first.targetUri : first.uri;
+            const sel = locationSelection(first);
+            if (targetUri.scheme === "file") {
+              const targetAbs = path.resolve(targetUri.fsPath);
+              if (!isWithinDirectory(path.resolve(repoRoot), targetAbs)) this.allowLspPath(targetAbs);
+              sourceTarget = {
+                repoRelPath: isWithinDirectory(path.resolve(repoRoot), targetAbs)
+                  ? path.relative(path.resolve(repoRoot), targetAbs)
+                  : null,
+                absPath: targetAbs,
+                line: sel.start.line + 1,
+                column: sel.start.character + 1,
+              };
+            }
+          }
+        } catch {
+          sourceTarget = null;
+        }
         reply(true, {
-          docsMarkdown: parts.join("\n\n").trim() || null,
+          docsMarkdown,
           symbolName: wordRange ? doc.getText(wordRange) : null,
+          externalUrls,
+          sourceTarget,
         });
         return;
       }
@@ -669,27 +808,26 @@ export class CockpitPanelManager implements vscode.Disposable {
         for (const d of defs) {
           if (targets.length >= 10) break;
           const targetUri = "targetUri" in d ? d.targetUri : d.uri;
-          const targetRange = "targetSelectionRange" in d && d.targetSelectionRange
-            ? d.targetSelectionRange
-            : "targetRange" in d
-            ? d.targetRange
-            : d.range;
+          const selection = locationSelection(d);
+          const fullRange = "targetRange" in d && d.targetRange ? d.targetRange : selection;
           const targetAbs = path.resolve(targetUri.fsPath);
-          const key = `${targetAbs}:${targetRange.start.line}`;
+          const key = `${targetAbs}:${selection.start.line}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          const repoRelPath = isWithinDirectory(rootNorm, targetAbs)
-            ? path.relative(rootNorm, targetAbs)
-            : null;
+          const inRepo = isWithinDirectory(rootNorm, targetAbs);
+          if (!inRepo && targetUri.scheme === "file") this.allowLspPath(targetAbs);
+          const repoRelPath = inRepo ? path.relative(rootNorm, targetAbs) : null;
           let previewLines: string[] = [];
           let previewTruncated = false;
-          const previewStartLine = Math.max(1, targetRange.start.line);
+          let symbolName: string | null = null;
+          const startIdx = Math.max(0, Math.min(fullRange.start.line, selection.start.line));
           try {
             const targetDoc = await vscode.workspace.openTextDocument(targetUri);
-            const startIdx = Math.max(0, previewStartLine - 1);
+            const word = targetDoc.getWordRangeAtPosition(selection.start);
+            symbolName = word ? targetDoc.getText(word) : null;
             const rawEndIdx = Math.min(
               targetDoc.lineCount - 1,
-              Math.max(targetRange.end.line, startIdx + 14)
+              Math.max(fullRange.end.line, startIdx + 14)
             );
             const maxEndIdx = Math.min(targetDoc.lineCount - 1, startIdx + 119);
             const endIdx = Math.min(rawEndIdx, maxEndIdx);
@@ -703,9 +841,10 @@ export class CockpitPanelManager implements vscode.Disposable {
           targets.push({
             repoRelPath,
             absPath: targetAbs,
-            line: targetRange.start.line + 1,
-            column: targetRange.start.character + 1,
-            previewStartLine,
+            line: selection.start.line + 1,
+            column: selection.start.character + 1,
+            symbolName,
+            previewStartLine: startIdx + 1,
             previewLines,
             previewTruncated,
           });
@@ -731,9 +870,9 @@ export class CockpitPanelManager implements vscode.Disposable {
           const key = `${refAbs}:${r.range.start.line}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          const repoRelPath = isWithinDirectory(rootNorm, refAbs)
-            ? path.relative(rootNorm, refAbs)
-            : null;
+          const refInRepo = isWithinDirectory(rootNorm, refAbs);
+          if (!refInRepo && r.uri.scheme === "file") this.allowLspPath(refAbs);
+          const repoRelPath = refInRepo ? path.relative(rootNorm, refAbs) : null;
           let snippet = "";
           try {
             const refDoc = await vscode.workspace.openTextDocument(r.uri);
@@ -754,7 +893,10 @@ export class CockpitPanelManager implements vscode.Disposable {
           references,
           truncated,
         });
+        return;
       }
+
+      reply(false, undefined, `Unsupported IDE intelligence method: ${String(msg.method)}`);
     } catch (err) {
       reply(false, undefined, err instanceof Error ? err.message : String(err));
     }
@@ -839,6 +981,7 @@ export class CockpitPanelManager implements vscode.Disposable {
   dispose(): void {
     this.themeSub?.dispose();
     this.themeSub = null;
+    this.openReviewsEmitter.dispose();
     this.visibleEditorsSub.dispose();
     this.noteDecoration.dispose();
     for (const panel of this.panels.values()) panel.dispose();
@@ -931,5 +1074,128 @@ export function cockpitTabKey(routePath: string): string {
     return `review:${decodeURIComponent(match[1])}`;
   } catch {
     return `review:${match[1]}`;
+  }
+}
+
+const CONTROL_FLOW_RE = /^(\}\s*)?(if|else|for|while|loop|match|switch|try|catch|finally|do|when|foreach)\b/;
+
+function locationSelection(loc: vscode.Location | vscode.LocationLink): vscode.Range {
+  if ("targetSelectionRange" in loc && loc.targetSelectionRange) return loc.targetSelectionRange;
+  if ("targetRange" in loc) return loc.targetRange;
+  return loc.range;
+}
+
+/** Extracts unique http(s) links (markdown or bare) from hover text. */
+export function extractHttpUrls(markdown: string): string[] {
+  const urls = new Set<string>();
+  for (const m of markdown.matchAll(/https?:\/\/[^\s)<>"'\]]+/g)) {
+    urls.add(m[0].replace(/[.,;:]+$/, ""));
+    if (urls.size >= 8) break;
+  }
+  return [...urls];
+}
+
+/** Maps start line (0-based) -> symbol kind bucket and name from the document symbol provider. */
+async function collectSymbolKinds(
+  uri: vscode.Uri
+): Promise<Map<number, { kind: "function" | "class"; name: string }>> {
+  const out = new Map<number, { kind: "function" | "class"; name: string }>();
+  let symbols: Array<vscode.DocumentSymbol | vscode.SymbolInformation> = [];
+  try {
+    symbols =
+      (await vscode.commands.executeCommand<Array<vscode.DocumentSymbol | vscode.SymbolInformation>>(
+        "vscode.executeDocumentSymbolProvider",
+        uri
+      )) ?? [];
+  } catch {
+    return out;
+  }
+  const bucket = (k: vscode.SymbolKind): "function" | "class" | null => {
+    switch (k) {
+      case vscode.SymbolKind.Function:
+      case vscode.SymbolKind.Method:
+      case vscode.SymbolKind.Constructor:
+        return "function";
+      case vscode.SymbolKind.Class:
+      case vscode.SymbolKind.Struct:
+      case vscode.SymbolKind.Interface:
+      case vscode.SymbolKind.Enum:
+      case vscode.SymbolKind.Module:
+      case vscode.SymbolKind.Namespace:
+        return "class";
+      default:
+        return null;
+    }
+  };
+  const visit = (items: Array<vscode.DocumentSymbol | vscode.SymbolInformation>): void => {
+    for (const item of items) {
+      const kind = bucket(item.kind);
+      const range = "range" in item ? item.range : item.location.range;
+      if (kind && !out.has(range.start.line)) out.set(range.start.line, { kind, name: item.name });
+      if ("children" in item && item.children.length > 0) visit(item.children);
+    }
+  };
+  visit(symbols);
+  return out;
+}
+
+const INTEL_METHODS = new Set([
+  "capabilities",
+  "folding",
+  "hover",
+  "hoverLink",
+  "definition",
+  "diagnostics",
+  "references",
+]);
+
+/** Structurally validates an untrusted webview message; returns null if malformed. */
+export function parseInboundMessage(raw: unknown): WebviewInboundMessage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  const str = (k: string): boolean => typeof m[k] === "string";
+  const optNum = (k: string): boolean => m[k] === undefined || typeof m[k] === "number";
+  const optStr = (k: string): boolean => m[k] === undefined || m[k] === null || typeof m[k] === "string";
+  const ok = (): WebviewInboundMessage => raw as WebviewInboundMessage;
+  switch (m.type) {
+    case "webview-ready":
+      return ok();
+    case "api-request":
+      return str("id") && str("url") && optStr("method") && optStr("body") ? ok() : null;
+    case "sse-get-start":
+      return str("id") && str("url") ? ok() : null;
+    case "sse-post-start":
+      return str("id") && str("url") && optStr("body") ? ok() : null;
+    case "sse-abort":
+      return str("id") ? ok() : null;
+    case "open-file":
+      return str("repoRoot") && str("relPath") && optNum("line") && optNum("column") ? ok() : null;
+    case "open-abs-file":
+      return str("absPath") && optNum("line") && optNum("column") ? ok() : null;
+    case "ide-intel-request":
+      return str("id") &&
+        typeof m.method === "string" &&
+        INTEL_METHODS.has(m.method) &&
+        (m.params === undefined || (typeof m.params === "object" && m.params !== null))
+        ? ok()
+        : null;
+    case "code-action":
+      return str("repoRoot") &&
+        str("relPath") &&
+        typeof m.line === "number" &&
+        (m.action === "hover" || m.action === "definition") &&
+        optStr("symbolName")
+        ? ok()
+        : null;
+    case "open-external-url":
+      return str("url") ? ok() : null;
+    case "open-native-diff":
+      return str("repoRoot") && str("relPath") ? ok() : null;
+    case "review-progress":
+      return typeof m.reviewed === "number" && typeof m.total === "number" && str("reviewId") ? ok() : null;
+    case "review-notes":
+      return str("reviewId") && Array.isArray(m.markers) ? ok() : null;
+    default:
+      return null;
   }
 }

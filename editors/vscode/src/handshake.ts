@@ -59,14 +59,15 @@ interface ParsedSemver {
 }
 
 function parseSemver(raw: string): ParsedSemver | null {
-  const clean = raw.trim().replace(/^v/, "");
-  const m = /^(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z-]*\.?(\d+))?$/.exec(clean);
+  const clean = raw.trim().replace(/^v/, "").replace(/\+.*$/, "");
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(clean);
   if (!m) return null;
   return {
     major: Number(m[1]),
     minor: Number(m[2]),
     patch: Number(m[3]),
-    preNumber: m[4] !== undefined ? Number(m[4]) : null,
+    // Any prerelease sorts before the release; order prereleases by their trailing number.
+    preNumber: m[4] !== undefined ? Number(/(\d+)$/.exec(m[4])?.[1] ?? 0) : null,
   };
 }
 

@@ -11,6 +11,7 @@ import {
 } from "./handshake.js";
 
 const execFileAsync = promisify(execFile);
+const API_REQUEST_TIMEOUT_MS = 120_000;
 
 export type ServerState =
   | { status: "stopped"; error?: string }
@@ -144,6 +145,11 @@ export class HunkweaveServerManager implements vscode.Disposable {
       }
       return JSON.parse(stdout.trim()) as CliUpgradeResult;
     } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        const friendly = `Could not find "${resolved.command}". Set \`hunkweave.binaryPath\` or install hunkweave on PATH, then retry the upgrade.`;
+        this.output.appendLine(`[upgrade] failed: ${friendly}`);
+        throw new Error(friendly);
+      }
       const execErr = err as Error & { stderr?: string; stdout?: string };
       const detail =
         execErr.stderr?.trim() ||
@@ -365,6 +371,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
       method,
       headers,
       body,
+      signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS),
     });
     const bodyText = await response.text();
     if (response.ok) {
@@ -505,9 +512,14 @@ export class HunkweaveServerManager implements vscode.Disposable {
     });
   }
 
-  dispose(): void {
+  /** Stops the sidecar and resolves once the child has exited (used by `deactivate`). */
+  async shutdown(): Promise<void> {
     this.disposed = true;
-    void this.stopProcess();
+    await this.stopProcess();
+  }
+
+  dispose(): void {
+    void this.shutdown();
     this.onDidChangeStatusEmitter.dispose();
   }
 }

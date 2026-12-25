@@ -307,15 +307,15 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
     }
 
     private fun startProjectReview(project: Project, scope: Map<String, Any>) {
-        val basePath = project.basePath
-        if (basePath.isNullOrBlank()) {
+        val roots = HunkweaveServerService.getInstance(project).reviewRoots()
+        if (roots.isEmpty()) {
             HunkweaveCockpitEditorProvider.openOrNavigate(project, "/")
             return
         }
         ApplicationManager.getApplication().executeOnPooledThread {
             runCatching {
                 val server = HunkweaveServerService.getInstance(project)
-                val repos = listOf(mapOf("path" to basePath, "scope" to scope))
+                val repos = roots.map { root -> mapOf("path" to root, "scope" to scope) }
                 launchWithPreview(project, server, repos, emptyList())
             }.onFailure { showError(project, it) }
         }
@@ -328,7 +328,7 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
                 val lookupRes = server.apiRequest(
                     "/api/prs/lookup",
                     "POST",
-                    gson.toJson(mapOf("pr" to prTarget, "repo_path" to project.basePath))
+                    gson.toJson(mapOf("pr" to prTarget, "repo_path" to (HunkweaveServerService.getInstance(project).reviewRoots().firstOrNull() ?: project.basePath)))
                 )
                 if (!lookupRes.ok) error(extractError(lookupRes.bodyText, lookupRes.status))
                 val url = JsonParser.parseString(lookupRes.bodyText).asJsonObject.get("url").asString

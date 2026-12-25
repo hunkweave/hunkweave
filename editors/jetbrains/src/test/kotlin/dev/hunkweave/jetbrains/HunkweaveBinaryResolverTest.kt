@@ -50,6 +50,8 @@ class HunkweaveBinaryResolverTest {
         assertTrue(HunkweaveBinaryResolver.isServerOlderThan("0.1.0-alpha.4", "0.1.0-alpha.6"))
         assertTrue(HunkweaveBinaryResolver.isServerOlderThan("0.1.0-alpha.6", "0.1.0"))
         assertTrue(!HunkweaveBinaryResolver.isServerOlderThan("0.1.0", "0.1.0"))
+        assertTrue(!HunkweaveBinaryResolver.isServerOlderThan("0.1.0+abc123", "0.1.0"))
+        assertTrue(HunkweaveBinaryResolver.isServerOlderThan("0.2.0-beta", "0.2.0"))
         assertTrue(!HunkweaveBinaryResolver.isServerOlderThan("0.1.1", "0.1.0"))
         assertTrue(!HunkweaveBinaryResolver.isServerOlderThan("0.1.0", "0.1.0-alpha.6"))
     }

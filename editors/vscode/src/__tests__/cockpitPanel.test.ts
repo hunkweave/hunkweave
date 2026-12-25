@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("vscode", () => ({}));
 
-import { cockpitTabKey, resolveRepoPath } from "../cockpitPanel";
+import { cockpitTabKey, extractHttpUrls, parseInboundMessage, resolveRepoPath } from "../cockpitPanel";
 import { resolveSidecarApiUrl } from "../server";
 
 describe("cockpitPanel pure helpers", () => {
@@ -60,5 +60,29 @@ describe("cockpitPanel pure helpers", () => {
     expect(() => resolveSidecarApiUrl(base, "/health")).toThrow();
     expect(() => resolveSidecarApiUrl(base, "/api/..\\evil")).toThrow();
     expect(() => resolveSidecarApiUrl(base, "/api/test\nX-Evil: 1")).toThrow();
+  });
+});
+
+describe("webview message validation", () => {
+  it("accepts well-formed messages and rejects malformed ones", () => {
+    expect(parseInboundMessage({ type: "webview-ready" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "api-request", id: "1", url: "/api/x" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "api-request", id: 1, url: "/api/x" })).toBeNull();
+    expect(parseInboundMessage({ type: "open-file", repoRoot: "/r", relPath: "a", line: "3" })).toBeNull();
+    expect(parseInboundMessage({ type: "ide-intel-request", id: "i", method: "nope" })).toBeNull();
+    expect(parseInboundMessage({ type: "ide-intel-request", id: "i", method: "hover", params: {} })).not.toBeNull();
+    expect(parseInboundMessage({ type: "open-external-url", url: "https://x.dev" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "review-notes", reviewId: "r", markers: "x" })).toBeNull();
+    expect(parseInboundMessage({ type: "unknown" })).toBeNull();
+    expect(parseInboundMessage(null)).toBeNull();
+    expect(parseInboundMessage("str")).toBeNull();
+  });
+
+  it("extracts unique http(s) links from hover markdown", () => {
+    const md = "See [docs](https://doc.rust-lang.org/std/primitive.f64.html) and https://example.com/a.\n[again](https://example.com/a)";
+    expect(extractHttpUrls(md)).toEqual([
+      "https://doc.rust-lang.org/std/primitive.f64.html",
+      "https://example.com/a",
+    ]);
   });
 });
