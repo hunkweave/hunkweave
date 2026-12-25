@@ -139,7 +139,9 @@ object HunkweaveBinaryResolver {
         val custom = configuredPath.trim()
         if (custom.isNotEmpty()) {
             val file = File(custom)
-            require(file.isFile) { "Configured Hunkweave binary does not exist: $custom" }
+            require(file.isFile && file.canExecute()) {
+                "Configured Hunkweave binary does not exist or is not executable: $custom"
+            }
             return ResolvedBinary(custom, BinarySource.CUSTOM)
         }
 
@@ -151,7 +153,7 @@ object HunkweaveBinaryResolver {
         val target = resolveTargetTriple(osName, osArch)
         if (target != null) {
             val cached = cachedBinaryPath(cacheDir, target, exeName, expectedVersion)
-            if (Files.isRegularFile(cached)) {
+            if (Files.isRegularFile(cached) && Files.isExecutable(cached)) {
                 return ResolvedBinary(cached.toString(), BinarySource.CACHED)
             }
         }
@@ -161,8 +163,9 @@ object HunkweaveBinaryResolver {
     fun findOnPath(exeName: String, pathEnv: String? = System.getenv("PATH")): Path? {
         if (pathEnv.isNullOrBlank()) return null
         for (dir in pathEnv.split(File.pathSeparatorChar)) {
-            if (dir.isBlank()) continue
-            val candidate = Path.of(dir, exeName)
+            val cleaned = dir.trim().trim('"')
+            if (cleaned.isBlank()) continue
+            val candidate = runCatching { Path.of(cleaned, exeName) }.getOrNull() ?: continue
             if (Files.isRegularFile(candidate) && Files.isExecutable(candidate)) {
                 return candidate
             }

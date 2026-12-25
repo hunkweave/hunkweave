@@ -76,6 +76,7 @@ class HunkweaveBinaryResolverTest {
             val versionedBin = tmpDir.resolve("0.1.0-alpha.6").resolve("x86_64-unknown-linux-musl").resolve("hunkweave")
             Files.createDirectories(versionedBin.parent)
             Files.writeString(versionedBin, "new")
+            versionedBin.toFile().setExecutable(true)
 
             val hit = HunkweaveBinaryResolver.resolveBinary(
                 configuredPath = "",
@@ -92,6 +93,21 @@ class HunkweaveBinaryResolverTest {
     }
 
     @Test
+    fun `findOnPath strips quotes from PATH entries without throwing`() {
+        val tmpDir = Files.createTempDirectory("hw-jb-path-")
+        try {
+            val exe = tmpDir.resolve("hunkweave")
+            Files.writeString(exe, "#!/bin/sh\n")
+            exe.toFile().setExecutable(true)
+            val quotedPath = "\"${tmpDir}\""
+            val found = HunkweaveBinaryResolver.findOnPath("hunkweave", quotedPath)
+            assertEquals(exe, found)
+        } finally {
+            tmpDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `resolves custom path and cached binary`() {
         val tmpDir = Files.createTempDirectory("hw-jb-test-")
         try {
@@ -99,6 +115,7 @@ class HunkweaveBinaryResolverTest {
             Files.createDirectories(targetDir)
             val cachedBin = targetDir.resolve("hunkweave")
             Files.writeString(cachedBin, "stub")
+            cachedBin.toFile().setExecutable(true)
 
             val resolvedCached = HunkweaveBinaryResolver.resolveBinary(
                 configuredPath = "",
@@ -111,6 +128,7 @@ class HunkweaveBinaryResolverTest {
 
             val customBin = tmpDir.resolve("custom-hw")
             Files.writeString(customBin, "stub")
+            customBin.toFile().setExecutable(true)
             val resolvedCustom = HunkweaveBinaryResolver.resolveBinary(
                 configuredPath = customBin.toString(),
                 cacheDir = tmpDir,

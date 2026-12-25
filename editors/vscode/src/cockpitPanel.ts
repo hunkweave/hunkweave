@@ -455,7 +455,12 @@ export class CockpitPanelManager implements vscode.Disposable {
           marker.relPath,
           this.server.getAllowedRepoRoots()
         );
-        if (!absPath || editor.document.uri.scheme !== "file" || editor.document.uri.fsPath !== absPath) continue;
+        if (!absPath || editor.document.uri.scheme !== "file") continue;
+        const samePath =
+          process.platform === "win32"
+            ? editor.document.uri.fsPath.toLowerCase() === absPath.toLowerCase()
+            : editor.document.uri.fsPath === absPath;
+        if (!samePath) continue;
         if (editor.document.lineCount === 0) continue;
         const line = Math.max(0, Math.min(marker.lineStart - 1, editor.document.lineCount - 1));
         const message = new vscode.MarkdownString();

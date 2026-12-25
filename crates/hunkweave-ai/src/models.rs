@@ -558,9 +558,7 @@ fn home_subdir(env_override: Option<&str>, fallback_rel: &str) -> Option<PathBuf
     {
         return Some(PathBuf::from(val));
     }
-    std::env::var_os("HOME")
-        .filter(|val| !val.is_empty())
-        .map(|home| PathBuf::from(home).join(fallback_rel))
+    hunkweave_core::config::user_home_dir().map(|home| home.join(fallback_rel))
 }
 
 fn read_codex_models_cache() -> Vec<ModelInfo> {

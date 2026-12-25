@@ -83,7 +83,7 @@ try {
   $PathEntries = ($env:Path -split ';') | ForEach-Object { $_.Trim().TrimEnd('\') }
   if ($PathEntries -notcontains $InstallDir.TrimEnd('\')) {
     Write-Host "Add $InstallDir to your PATH:" -ForegroundColor Yellow
-    Write-Host "  setx PATH `"$InstallDir;%PATH%`""
+    Write-Host "  [Environment]::SetEnvironmentVariable(`"Path`", `"$InstallDir;`" + [Environment]::GetEnvironmentVariable(`"Path`", `"User`"), `"User`")"
   }
 } finally {
   if (Test-Path $TmpDir) {

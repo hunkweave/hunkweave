@@ -180,20 +180,34 @@ export function activate(context: vscode.ExtensionContext): void {
         );
         if (choice !== "Upgrade Now") return;
 
+        const wasRunning = server.getState().status === "running";
         const upgradeResult = await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
             title: `Upgrading Hunkweave CLI to v${checkResult.latest_version}...`,
             cancellable: false,
           },
-          () => server.upgradeCli()
+          async () => {
+            // Stop the running sidecar first so Windows does not lock hunkweave.exe during upgrade.
+            if (wasRunning) {
+              await server.stop();
+            }
+            try {
+              return await server.upgradeCli();
+            } finally {
+              if (wasRunning) {
+                await server.restart();
+              }
+            }
+          }
         );
 
-        await server.restart();
         reviewsProvider.refresh();
         serverProvider.refresh();
         void vscode.window.showInformationMessage(
-          `${upgradeResult.message} Sidecar server restarted.`
+          wasRunning
+            ? `${upgradeResult.message} Sidecar server restarted.`
+            : upgradeResult.message
         );
       });
     }),

@@ -285,22 +285,14 @@ fn sanitize_cache_segment(raw: &str) -> String {
     }
 }
 
-/// Returns `$XDG_CACHE_HOME` or `$HOME/.cache`.
+/// Returns `$XDG_CACHE_HOME`, Windows `%LOCALAPPDATA%`, or `$HOME/.cache`.
 pub fn default_xdg_cache_base() -> Result<PathBuf, CoreError> {
-    if let Some(val) = env::var_os("XDG_CACHE_HOME")
-        && !val.is_empty()
-    {
-        return Ok(PathBuf::from(val));
-    }
-    env::var_os("HOME")
-        .filter(|val| !val.is_empty())
-        .map(|home| PathBuf::from(home).join(".cache"))
-        .ok_or_else(|| {
-            CoreError::InvalidConfig(
-                "cannot determine cache directory (neither XDG_CACHE_HOME nor HOME is set)"
-                    .to_string(),
-            )
-        })
+    crate::config::xdg_or_home_dir("XDG_CACHE_HOME", ".cache").ok_or_else(|| {
+        CoreError::InvalidConfig(
+            "cannot determine cache directory (none of XDG_CACHE_HOME, LOCALAPPDATA, HOME, or USERPROFILE is set)"
+                .to_string(),
+        )
+    })
 }
 
 /// Discovers local git repository checkout candidates starting from `cwd`

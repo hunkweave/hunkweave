@@ -316,21 +316,59 @@ async fn resolve_provider_with_options(
     }
 }
 
+/// Expands an executable name with `PATHEXT` suffixes (when provided) for Windows lookup.
+pub(crate) fn candidate_executable_names(bin: &str, pathext: Option<&str>) -> Vec<String> {
+    let mut out = vec![bin.to_string()];
+    let Some(raw_exts) = pathext else {
+        return out;
+    };
+    let lower = bin.to_ascii_lowercase();
+    let exts: Vec<String> = raw_exts
+        .split(';')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s.starts_with('.') && s.len() > 1)
+        .collect();
+    if exts.iter().any(|ext| lower.ends_with(ext.as_str())) {
+        return out;
+    }
+    for ext in exts {
+        out.push(format!("{bin}{ext}"));
+    }
+    out
+}
+
 /// Checks whether a binary exists at an explicit path or in `PATH`.
 pub(crate) fn find_executable_on_path(bin: &str) -> Option<PathBuf> {
     let trimmed = bin.trim();
     if trimmed.is_empty() {
         return None;
     }
-    let candidate = Path::new(trimmed);
+    #[cfg(windows)]
+    let pathext_owned = env::var("PATHEXT").ok();
+    #[cfg(windows)]
+    let names = candidate_executable_names(
+        trimmed,
+        pathext_owned.as_deref().or(Some(".COM;.EXE;.BAT;.CMD")),
+    );
+    #[cfg(not(windows))]
+    let names = candidate_executable_names(trimmed, None);
+
     if trimmed.contains('/') || trimmed.contains('\\') {
-        return is_executable_file(candidate).then(|| candidate.to_path_buf());
+        for name in &names {
+            let candidate = Path::new(name);
+            if is_executable_file(candidate) {
+                return Some(candidate.to_path_buf());
+            }
+        }
+        return None;
     }
     let path_var = env::var_os("PATH")?;
     for dir in env::split_paths(&path_var) {
-        let full = dir.join(trimmed);
-        if is_executable_file(&full) {
-            return Some(full);
+        for name in &names {
+            let full = dir.join(name);
+            if is_executable_file(&full) {
+                return Some(full);
+            }
         }
     }
     None
@@ -631,5 +669,23 @@ fn sum_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
         (Some(x), None) => Some(x),
         (None, Some(y)) => Some(y),
         (None, None) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_executable_names_expands_pathext_unless_already_suffixed() {
+        assert_eq!(
+            candidate_executable_names("claude", Some(".EXE;.CMD;.BAT")),
+            vec!["claude", "claude.exe", "claude.cmd", "claude.bat"]
+        );
+        assert_eq!(
+            candidate_executable_names("claude.EXE", Some(".EXE;.CMD")),
+            vec!["claude.EXE"]
+        );
+        assert_eq!(candidate_executable_names("claude", None), vec!["claude"]);
     }
 }

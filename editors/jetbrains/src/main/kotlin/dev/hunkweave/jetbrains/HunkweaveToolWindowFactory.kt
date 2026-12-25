@@ -240,6 +240,10 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
                                         if (choice == Messages.YES) {
                                             val wasRunning = server.status is ServerStatus.Running
                                             ApplicationManager.getApplication().executeOnPooledThread {
+                                                // Stop running sidecar first so Windows does not lock the .exe during upgrade.
+                                                if (wasRunning) {
+                                                    runCatching { server.stop() }
+                                                }
                                                 runCatching { server.upgradeCli() }
                                                     .onSuccess { upgraded ->
                                                         if (wasRunning) {
@@ -256,7 +260,12 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
                                                             )
                                                         }
                                                     }
-                                                    .onFailure { showError(project, it) }
+                                                    .onFailure { err ->
+                                                        if (wasRunning) {
+                                                            runCatching { server.restart() }
+                                                        }
+                                                        showError(project, err)
+                                                    }
                                             }
                                         }
                                     }

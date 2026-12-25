@@ -109,7 +109,7 @@ impl StateStore {
     pub fn open_default() -> Result<Self, CoreError> {
         let data_dir = Config::default_data_dir().ok_or_else(|| {
             CoreError::Storage(
-                "cannot determine default data directory (neither XDG_DATA_HOME nor HOME is set)"
+                "cannot determine default data directory (none of XDG_DATA_HOME, LOCALAPPDATA, HOME, or USERPROFILE is set)"
                     .to_string(),
             )
         })?;

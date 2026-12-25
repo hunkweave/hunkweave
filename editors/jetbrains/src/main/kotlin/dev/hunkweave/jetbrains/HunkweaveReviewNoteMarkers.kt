@@ -136,7 +136,10 @@ class HunkweaveReviewNoteMarkers(private val project: Project) : Disposable {
         if (editor.document.lineCount == 0) return
         val file = FileDocumentManager.getInstance().getFile(editor.document) ?: return
         val normalizedFilePath = FileUtil.toSystemIndependentName(file.path)
-        markers.filter { marker -> pathFor(marker) == normalizedFilePath }.forEach { marker ->
+        markers.filter { marker ->
+            val markerPath = pathFor(marker) ?: return@filter false
+            FileUtil.pathsEqual(markerPath, normalizedFilePath)
+        }.forEach { marker ->
             val line = (marker.lineStart - 1).coerceIn(0, editor.document.lineCount - 1)
             val model = editor.markupModel
             val color = if (marker.changed) Color(217, 119, 6) else Color(100, 116, 139)

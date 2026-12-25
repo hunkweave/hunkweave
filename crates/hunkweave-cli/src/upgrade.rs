@@ -120,7 +120,7 @@ pub fn current_release_target() -> Result<&'static str, String> {
     } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         Ok("aarch64-apple-darwin")
     } else if cfg!(target_os = "windows") {
-        Err("`hunkweave upgrade` is not supported on Windows; download the latest .zip from GitHub Releases".to_string())
+        Err("`hunkweave upgrade` is not supported on Windows; re-run `irm https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.ps1 | iex` or download the latest .zip from GitHub Releases".to_string())
     } else {
         Err(format!(
             "unsupported platform for self-upgrade; download binaries manually from https://github.com/{REPO}/releases"

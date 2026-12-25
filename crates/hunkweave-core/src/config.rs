@@ -107,17 +107,18 @@ impl Config {
 
     /// Returns `$XDG_CONFIG_HOME/hunkweave/config.toml` or `~/.config/hunkweave/config.toml`.
     pub fn default_config_path() -> Option<PathBuf> {
-        xdg_dir("XDG_CONFIG_HOME", ".config").map(|dir| dir.join("hunkweave").join("config.toml"))
+        xdg_or_home_dir("XDG_CONFIG_HOME", ".config")
+            .map(|dir| dir.join("hunkweave").join("config.toml"))
     }
 
     /// Returns `$XDG_DATA_HOME/hunkweave` or `~/.local/share/hunkweave`.
     pub fn default_data_dir() -> Option<PathBuf> {
-        xdg_dir("XDG_DATA_HOME", ".local/share").map(|dir| dir.join("hunkweave"))
+        xdg_or_home_dir("XDG_DATA_HOME", ".local/share").map(|dir| dir.join("hunkweave"))
     }
 
     /// Returns `$XDG_CACHE_HOME/hunkweave` or `~/.cache/hunkweave`.
     pub fn default_cache_dir() -> Option<PathBuf> {
-        xdg_dir("XDG_CACHE_HOME", ".cache").map(|dir| dir.join("hunkweave"))
+        xdg_or_home_dir("XDG_CACHE_HOME", ".cache").map(|dir| dir.join("hunkweave"))
     }
 
     /// Loads configuration from `path_override`, or from XDG discovery, falling back to `Config::default()`.
@@ -182,15 +183,46 @@ impl Config {
     }
 }
 
-fn xdg_dir(env_key: &str, home_fallback_suffix: &str) -> Option<PathBuf> {
+/// Returns the current user's home directory across Unix (`HOME`) and Windows (`USERPROFILE` / `HOMEDRIVE`+`HOMEPATH`).
+pub fn user_home_dir() -> Option<PathBuf> {
+    if let Some(home) = env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(home));
+    }
+    if let Some(profile) = env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(profile));
+    }
+    if let (Some(drive), Some(path)) = (
+        env::var_os("HOMEDRIVE").filter(|v| !v.is_empty()),
+        env::var_os("HOMEPATH").filter(|v| !v.is_empty()),
+    ) {
+        let mut combined = drive;
+        combined.push(path);
+        return Some(PathBuf::from(combined));
+    }
+    None
+}
+
+/// Resolves an XDG base directory, falling back to Windows AppData env vars and then `home/<suffix>`.
+pub fn xdg_or_home_dir(env_key: &str, home_fallback_suffix: &str) -> Option<PathBuf> {
     if let Some(val) = env::var_os(env_key)
         && !val.is_empty()
     {
         return Some(PathBuf::from(val));
     }
-    env::var_os("HOME")
-        .filter(|val| !val.is_empty())
-        .map(|home| PathBuf::from(home).join(home_fallback_suffix))
+    #[cfg(windows)]
+    {
+        let win_key = match env_key {
+            "XDG_CONFIG_HOME" => Some("APPDATA"),
+            "XDG_DATA_HOME" | "XDG_CACHE_HOME" => Some("LOCALAPPDATA"),
+            _ => None,
+        };
+        if let Some(key) = win_key
+            && let Some(val) = env::var_os(key).filter(|v| !v.is_empty())
+        {
+            return Some(PathBuf::from(val));
+        }
+    }
+    user_home_dir().map(|home| home.join(home_fallback_suffix))
 }
 
 /// Per-repository `.hunkweaveignore` matcher using `.gitignore` glob semantics.

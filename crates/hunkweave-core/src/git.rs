@@ -558,8 +558,8 @@ fn has_head_commit(root: &Path) -> Result<bool, CoreError> {
     Ok(output.status.success())
 }
 
-fn empty_tree_oid(root: &Path) -> Result<String, CoreError> {
-    let stdout = run_git_checked(root, &["hash-object", "-t", "tree", "/dev/null"], None)?;
+pub(crate) fn empty_tree_oid(root: &Path) -> Result<String, CoreError> {
+    let stdout = run_git_checked(root, &["hash-object", "-t", "tree", "--stdin"], Some(&[]))?;
     Ok(String::from_utf8_lossy(&stdout).trim().to_string())
 }
 

@@ -297,8 +297,7 @@ pub enum ScopeChoice {
 }
 
 fn empty_tree_oid(root: &Path) -> Result<String, CoreError> {
-    git_stdout(root, &["hash-object", "-t", "tree", "/dev/null"])
-        .ok_or_else(|| CoreError::Git("cannot compute the empty tree".to_string()))
+    crate::git::empty_tree_oid(root)
 }
 
 fn range_or_with_uncommitted(range: String, include_uncommitted: bool) -> DiffScope {

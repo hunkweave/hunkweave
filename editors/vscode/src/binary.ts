@@ -22,7 +22,15 @@ export interface ResolveBinaryOptions {
  * 3. `hunkweave` on `PATH`
  */
 export function resolveHunkweaveBinary(opts: ResolveBinaryOptions): ResolvedBinary {
-  const exists = opts.existsSync ?? fs.existsSync;
+  const exists =
+    opts.existsSync ??
+    ((candidate: string) => {
+      try {
+        return fs.statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    });
   const platform = opts.platform ?? process.platform;
   const binaryName = platform === "win32" ? "hunkweave.exe" : "hunkweave";
 
