@@ -498,4 +498,86 @@ describe("ExplainDrawer security and resize invariants", () => {
       followUp: "Explain edge cases",
     });
   });
+
+  it("renders Slides mode with Black Box and Step-by-Step Slides from JSON, and falls back to Markdown", () => {
+    const onRunExplain = vi.fn();
+    const jsonPayload: ExplainPayload = {
+      format: "ask",
+      markdown: JSON.stringify({
+        purpose: "Validates token signature.",
+        inputs: [{ name: "t", type: "&str", description: "Bearer token" }],
+        rules: ["Reject empty tokens"],
+        output: "bool",
+        sideEffects: "Pure · No I/O",
+        examples: [{ label: "Valid", input: '"ok"', output: "true" }],
+        slides: [
+          {
+            title: "Check token",
+            startLine: 10,
+            endLine: 10,
+            narration: "Returns true for valid tokens.",
+            state: [{ name: "t", value: '"ok"' }],
+          },
+        ],
+      }),
+      mermaid: null,
+      sanitized_html: null,
+      cached: false,
+    };
+
+    const { rerender } = render(
+      <ExplainDrawer
+        open={true}
+        selection={baseSelection}
+        mode="slides"
+        loading={false}
+        error={null}
+        payload={jsonPayload}
+        availableModes={["slides"]}
+        onModeChange={vi.fn()}
+        onRunExplain={onRunExplain}
+        onClose={vi.fn()}
+      />
+    );
+
+    const bb = screen.getByTestId("function-explain-blackbox");
+    expect(bb).toHaveTextContent("Inputs / Context");
+    expect(bb).toHaveTextContent("Output & Effects");
+    expect(bb).toHaveTextContent("Validates token signature.");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Step-by-Step Slides \(1\)/ }));
+    expect(screen.getByTestId("function-explain-slides")).toHaveTextContent("Check token");
+
+    fireEvent.change(screen.getByLabelText("Follow-up prompt"), {
+      target: { value: "Add expired token case" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send follow-up" }));
+    expect(onRunExplain).toHaveBeenLastCalledWith("slides", {
+      followUp: "Add expired token case",
+    });
+
+    rerender(
+      <ExplainDrawer
+        open={true}
+        selection={baseSelection}
+        mode="slides"
+        loading={false}
+        error={null}
+        payload={{
+          format: "ask",
+          markdown: "Plain fallback explanation.",
+          mermaid: null,
+          sanitized_html: null,
+          cached: false,
+        }}
+        availableModes={["slides"]}
+        onModeChange={vi.fn()}
+        onRunExplain={onRunExplain}
+        onClose={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId("function-explain-markdown")).toHaveTextContent(
+      "Plain fallback explanation."
+    );
+  });
 });

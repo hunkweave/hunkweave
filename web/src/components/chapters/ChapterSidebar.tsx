@@ -1,14 +1,21 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type RefObject } from "react";
 import type { Chapter, RiskLevel } from "../../types/api";
 import { FALLBACK_CHAPTER_ID, type ChapterFileGroup } from "../../lib/diff";
 import { buildFileTree, type FileTreeNode } from "../../lib/fileTree";
 import {
+  IconAlertTriangle,
+  IconCheck,
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
+  IconCircle,
+  IconDotFill,
+  IconEdit,
   IconFile,
   IconFolder,
   IconFolderOpen,
+  IconSearch,
+  IconX,
 } from "../ui/Icons";
 
 export interface ChapterSidebarProps {
@@ -23,6 +30,7 @@ export interface ChapterSidebarProps {
   onSelectChapter: (chapterId: string) => void;
   onSelectFile: (firstHunkId: string) => void;
   onCollapse?: () => void;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
 }
 
 const RISK_DOT: Record<RiskLevel, string> = {
@@ -62,17 +70,40 @@ export function ChapterSidebar({
   onSelectChapter,
   onSelectFile,
   onCollapse,
+  searchInputRef,
 }: ChapterSidebarProps) {
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
+  const [filterQuery, setFilterQuery] = useState("");
+  const normalizedQuery = filterQuery.trim().toLowerCase();
+
+  const filteredActiveFiles = useMemo(() => {
+    if (!normalizedQuery) return activeFiles;
+    return activeFiles.filter(
+      (g) =>
+        g.file.rel_path.toLowerCase().includes(normalizedQuery) ||
+        g.file.repo_id.toLowerCase().includes(normalizedQuery)
+    );
+  }, [activeFiles, normalizedQuery]);
+
+  const visibleChapters = useMemo(() => {
+    if (!normalizedQuery) return chapters;
+    return chapters.filter(
+      (ch) =>
+        ch.id === activeChapterId ||
+        ch.title.toLowerCase().includes(normalizedQuery) ||
+        ch.summary.toLowerCase().includes(normalizedQuery)
+    );
+  }, [chapters, activeChapterId, normalizedQuery]);
+
   const fileTree = useMemo(
     () =>
       buildFileTree(
-        activeFiles,
+        filteredActiveFiles,
         (g) => g.file.repo_id,
         (g) => g.file.rel_path,
         multiRepo
       ),
-    [activeFiles, multiRepo]
+    [filteredActiveFiles, multiRepo]
   );
 
   const toggleFolder = (folderKey: string) => {
@@ -129,7 +160,7 @@ export function ChapterSidebar({
                 folderDone ? "text-emerald-600" : "text-slate-400"
               }`}
             >
-              {folderDone ? "✓" : `${folderReviewed}/${folderTotal}`}
+              {folderDone ? <IconCheck className="h-3 w-3" /> : `${folderReviewed}/${folderTotal}`}
             </span>
           </button>
           {expanded && (
@@ -159,17 +190,24 @@ export function ChapterSidebar({
           }`}
         >
           <span
-            className={`w-3 shrink-0 text-center text-[10px] ${
-              fileDone ? "text-emerald-600" : "text-slate-400"
+            className={`inline-flex w-3 shrink-0 items-center justify-center ${
+              fileDone ? "text-emerald-600" : current ? "text-[var(--hw-accent-text)]" : "text-slate-400"
             }`}
           >
-            {fileDone ? "✓" : "○"}
+            {fileDone ? (
+              <IconCheck className="h-3 w-3" />
+            ) : current ? (
+              <IconDotFill className="h-2.5 w-2.5" />
+            ) : (
+              <IconCircle className="h-2.5 w-2.5" />
+            )}
           </span>
           <IconFile className="h-3 w-3 shrink-0 text-slate-400" />
           <span className="min-w-0 flex-1 truncate font-mono">{node.name}</span>
           {noteCount > 0 && (
-            <span className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1 text-[10px] text-amber-800">
-              {noteCount} ✎
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-200 bg-amber-50 px-1 text-[10px] text-amber-800">
+              {noteCount}
+              <IconEdit className="h-2.5 w-2.5" />
             </span>
           )}
           <span className="shrink-0 font-mono text-[10px] text-slate-500">
@@ -183,8 +221,32 @@ export function ChapterSidebar({
   return (
     <nav
       aria-label="Chapters"
-      className="flex h-full min-h-0 flex-col overflow-y-auto border-r border-slate-200 bg-white py-2"
+      className="flex h-full min-h-0 flex-col overflow-y-auto border-r border-[var(--hw-border)] bg-[var(--hw-sidebar)] py-2"
     >
+      <div className="px-2.5 pb-2">
+        <div className="relative flex items-center">
+          <IconSearch className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-slate-400" />
+          <input
+            ref={searchInputRef}
+            type="search"
+            aria-label="Filter chapters and files"
+            placeholder="Filter chapters & files…"
+            value={filterQuery}
+            onChange={(e) => setFilterQuery(e.target.value)}
+            className="w-full rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] py-1 pl-7 pr-6 text-xs text-[var(--hw-text)] placeholder:text-slate-400 focus:border-[var(--hw-accent)] focus:outline-none"
+          />
+          {filterQuery && (
+            <button
+              type="button"
+              aria-label="Clear sidebar filter"
+              onClick={() => setFilterQuery("")}
+              className="absolute right-1.5 inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:text-slate-700"
+            >
+              <IconX className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
       <div className="flex items-center justify-between px-3 pb-1.5">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
           Chapters ({chapters.length})
@@ -202,7 +264,7 @@ export function ChapterSidebar({
         )}
       </div>
       <ol className="space-y-0.5 px-2">
-        {chapters.map((ch) => {
+        {visibleChapters.map((ch) => {
           const active = ch.id === activeChapterId;
           const total = ch.hunk_ids.length;
           const reviewed = countReviewed(ch.hunk_ids, reviewedHashes, hunkContentHashes);
@@ -217,8 +279,10 @@ export function ChapterSidebar({
                 data-testid={`chapter-nav-${ch.id}`}
                 aria-current={active ? "true" : undefined}
                 onClick={() => onSelectChapter(ch.id)}
-                className={`group w-full rounded-md px-2 py-1.5 text-left transition ${
-                  active ? "bg-sky-50 ring-1 ring-sky-200" : "hover:bg-slate-100"
+                className={`group w-full rounded-lg border px-2 py-1.5 text-left transition ${
+                  active
+                    ? "border-[var(--hw-accent)] bg-[var(--hw-card)] shadow-2xs"
+                    : "border-transparent hover:bg-[var(--hw-subtle)]"
                 }`}
               >
                 <div className="flex items-start gap-2">
@@ -227,11 +291,17 @@ export function ChapterSidebar({
                       done
                         ? "bg-emerald-600 text-white"
                         : active
-                        ? "bg-sky-600 text-white"
+                        ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                         : "bg-slate-200 text-slate-700"
                     }`}
                   >
-                    {done ? "✓" : ch.id === FALLBACK_CHAPTER_ID ? "•" : ch.order}
+                    {done ? (
+                      <IconCheck className="h-3 w-3" />
+                    ) : ch.id === FALLBACK_CHAPTER_ID ? (
+                      <IconDotFill className="h-2.5 w-2.5" />
+                    ) : (
+                      ch.order
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span
@@ -256,6 +326,15 @@ export function ChapterSidebar({
                       <span className="font-mono">
                         {reviewed}/{total}
                       </span>
+                      {Boolean(ch.drift_alerts?.length) && (
+                        <span
+                          title={`${ch.drift_alerts!.length} convention drift alert(s)`}
+                          className="inline-flex items-center gap-0.5 rounded border border-amber-200 bg-amber-50 px-1 py-0 text-[10px] font-medium text-amber-800"
+                        >
+                          <IconAlertTriangle className="h-2.5 w-2.5" />
+                          <span>{ch.drift_alerts!.length}</span>
+                        </span>
+                      )}
                     </span>
                   </span>
                 </div>

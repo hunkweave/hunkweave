@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { HunkweaveApi } from "../lib/api";
+import { fileKey } from "../lib/diff";
+import {
+  isIdeHost,
+  queryIdeCapabilities,
+  queryIdeDefinition,
+  queryIdeDiagnostics,
+  queryIdeFolding,
+  queryIdeHover,
+  queryIdeHoverLink,
+  queryIdeReferences,
+} from "../lib/ideBridge";
+import type {
+  FoldRange,
+  IdeCapabilitiesResponse,
+  IdeDefinitionResponse,
+  IdeDiagnostic,
+  IdeHoverResponse,
+  IdeReferencesResponse,
+} from "../types/ideIntel";
+
+const EMPTY_CAPS: IdeCapabilitiesResponse = {
+  ide: "none",
+  hover: false,
+  definition: false,
+  folding: false,
+  diagnostics: false,
+  references: false,
+  nativeDiffEmbed: false,
+};
+
+export interface UseCodeIntelligenceArgs {
+  api: HunkweaveApi;
+  revision?: number;
+}
+
+/**
+ * Shared client-side code intelligence store:
+ * - Queries IDE host capabilities once when hosted in IntelliJ/VS Code.
+ * - Lazily caches per-file folding ranges (IDE folding → Rust `/folding` fallback)
+ *   and IDE diagnostics (errors & warnings).
+ * - Provides cached on-demand `hover`, `definition`, and `references` lookups.
+ */
+export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceArgs) {
+  const [capabilities, setCapabilities] = useState<IdeCapabilitiesResponse>(EMPTY_CAPS);
+  const [capsLoaded, setCapsLoaded] = useState(false);
+  const [foldRangesByFile, setFoldRangesByFile] = useState<
+    Record<string, { ranges: FoldRange[]; source: "ide" | "ast" | "heuristic" }>
+  >({});
+  const [diagnosticsByFile, setDiagnosticsByFile] = useState<Record<string, IdeDiagnostic[]>>({});
+
+  const inFlightFoldRef = useRef<Set<string>>(new Set());
+  const inFlightDiagRef = useRef<Set<string>>(new Set());
+  const hoverCacheRef = useRef<Map<string, IdeHoverResponse>>(new Map());
+  const defCacheRef = useRef<Map<string, IdeDefinitionResponse>>(new Map());
+  const refCacheRef = useRef<Map<string, IdeReferencesResponse>>(new Map());
+  const prevRevisionRef = useRef(revision);
+
+  // Reset caches when the review snapshot revision changes.
+  useEffect(() => {
+    if (prevRevisionRef.current === revision) return;
+    prevRevisionRef.current = revision;
+    setFoldRangesByFile({});
+    setDiagnosticsByFile({});
+    inFlightFoldRef.current.clear();
+    inFlightDiagRef.current.clear();
+    hoverCacheRef.current.clear();
+    defCacheRef.current.clear();
+    refCacheRef.current.clear();
+  }, [revision]);
+
+  useEffect(() => {
+    if (!isIdeHost()) {
+      setCapsLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    queryIdeCapabilities({ timeoutMs: 2500 }).then(
+      (res) => {
+        if (cancelled) return;
+        setCapabilities(res ?? EMPTY_CAPS);
+        setCapsLoaded(true);
+      },
+      () => {
+        if (cancelled) return;
+        setCapabilities(EMPTY_CAPS);
+        setCapsLoaded(true);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const loadFileIntel = useCallback(
+    (repoId: string, repoRoot: string | null | undefined, relPath: string) => {
+      if (!capsLoaded) return;
+      const key = fileKey(repoId, relPath);
+
+      if (!foldRangesByFile[key] && !inFlightFoldRef.current.has(key)) {
+        inFlightFoldRef.current.add(key);
+        const fetchAstFallback = () => {
+          if (!api.getFileFolding) {
+            inFlightFoldRef.current.delete(key);
+            return;
+          }
+          api
+            .getFileFolding({ repo_id: repoId, file_path: relPath })
+            .then((res) => {
+              setFoldRangesByFile((prev) => ({
+                ...prev,
+                [key]: {
+                  ranges: res.ranges ?? [],
+                  source: res.source === "ast" ? "ast" : "heuristic",
+                },
+              }));
+            })
+            .catch(() => {
+              // Non-fatal: folding stays unavailable for this file.
+            })
+            .finally(() => {
+              inFlightFoldRef.current.delete(key);
+            });
+        };
+
+        if (capabilities.folding && repoRoot) {
+          queryIdeFolding(repoRoot, relPath, { timeoutMs: 4000 })
+            .then((res) => {
+              if (res && res.ranges.length > 0) {
+                setFoldRangesByFile((prev) => ({
+                  ...prev,
+                  [key]: { ranges: res.ranges, source: "ide" },
+                }));
+                inFlightFoldRef.current.delete(key);
+              } else {
+                fetchAstFallback();
+              }
+            })
+            .catch(() => {
+              fetchAstFallback();
+            });
+        } else {
+          fetchAstFallback();
+        }
+      }
+
+      if (
+        capabilities.diagnostics &&
+        repoRoot &&
+        diagnosticsByFile[key] === undefined &&
+        !inFlightDiagRef.current.has(key)
+      ) {
+        inFlightDiagRef.current.add(key);
+        queryIdeDiagnostics(repoRoot, relPath, { timeoutMs: 3000 })
+          .then((res) => {
+            if (res) {
+              setDiagnosticsByFile((prev) => ({
+                ...prev,
+                [key]: res.diagnostics ?? [],
+              }));
+            }
+          })
+          .catch(() => {
+            // Non-fatal: omit diagnostics for this file.
+          })
+          .finally(() => {
+            inFlightDiagRef.current.delete(key);
+          });
+      }
+    },
+    [api, capabilities.diagnostics, capabilities.folding, capsLoaded, diagnosticsByFile, foldRangesByFile]
+  );
+
+  const requestHover = useCallback(
+    async (
+      repoRoot: string,
+      relPath: string,
+      line: number,
+      column: number
+    ): Promise<IdeHoverResponse | null> => {
+      if (!capabilities.hover) return null;
+      const cacheKey = `${repoRoot}:${relPath}:${line}:${column}:${revision}`;
+      const hit = hoverCacheRef.current.get(cacheKey);
+      if (hit) return hit;
+      const res = await queryIdeHover(repoRoot, relPath, line, column, { timeoutMs: 2500 }).catch(
+        () => null
+      );
+      if (res && !res.indexing) {
+        hoverCacheRef.current.set(cacheKey, res);
+      }
+      return res;
+    },
+    [capabilities.hover, revision]
+  );
+
+  const requestHoverLink = useCallback(
+    async (
+      repoRoot: string,
+      relPath: string,
+      line: number,
+      column: number,
+      link: string
+    ): Promise<IdeHoverResponse | null> => {
+      if (!capabilities.hover) return null;
+      const cacheKey = `link:${repoRoot}:${relPath}:${line}:${column}:${link}:${revision}`;
+      const hit = hoverCacheRef.current.get(cacheKey);
+      if (hit) return hit;
+      const res = await queryIdeHoverLink(repoRoot, relPath, line, column, link, {
+        timeoutMs: 3000,
+      }).catch(() => null);
+      if (res && !res.indexing) {
+        hoverCacheRef.current.set(cacheKey, res);
+      }
+      return res;
+    },
+    [capabilities.hover, revision]
+  );
+
+  const requestDefinition = useCallback(
+    async (
+      repoRoot: string,
+      relPath: string,
+      line: number,
+      column: number
+    ): Promise<IdeDefinitionResponse | null> => {
+      if (!capabilities.definition) return null;
+      const cacheKey = `${repoRoot}:${relPath}:${line}:${column}:${revision}`;
+      const hit = defCacheRef.current.get(cacheKey);
+      if (hit) return hit;
+      const res = await queryIdeDefinition(repoRoot, relPath, line, column, {
+        timeoutMs: 3000,
+      }).catch(() => null);
+      if (res && !res.indexing) {
+        defCacheRef.current.set(cacheKey, res);
+      }
+      return res;
+    },
+    [capabilities.definition, revision]
+  );
+
+  const requestReferences = useCallback(
+    async (
+      repoRoot: string,
+      relPath: string,
+      line: number,
+      column: number
+    ): Promise<IdeReferencesResponse | null> => {
+      if (!capabilities.references) return null;
+      const cacheKey = `${repoRoot}:${relPath}:${line}:${column}:${revision}`;
+      const hit = refCacheRef.current.get(cacheKey);
+      if (hit) return hit;
+      const res = await queryIdeReferences(repoRoot, relPath, line, column, {
+        timeoutMs: 4500,
+      }).catch(() => null);
+      if (res && !res.indexing) {
+        refCacheRef.current.set(cacheKey, res);
+      }
+      return res;
+    },
+    [capabilities.references, revision]
+  );
+
+  return {
+    capabilities,
+    foldRangesByFile,
+    diagnosticsByFile,
+    loadFileIntel,
+    requestHover,
+    requestHoverLink,
+    requestDefinition,
+    requestReferences,
+  };
+}

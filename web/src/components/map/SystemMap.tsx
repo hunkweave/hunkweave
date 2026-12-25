@@ -151,9 +151,9 @@ function MapChapterPanel({
       <button
         type="button"
         onClick={() => onOpenChapter(chapter.id)}
-        className="mt-auto rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700"
+        className="mt-auto rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] transition hover:opacity-90"
       >
-        Read this chapter →
+        Read this chapter
       </button>
     </aside>
   );
@@ -226,8 +226,8 @@ function RelationChips({
             }`}
             className={`inline-flex items-center gap-0.5 rounded border px-1 py-0.5 font-mono text-[10px] transition ${
               edge.kind === "static"
-                ? "border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100"
-                : "border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100"
+                ? "border-[var(--hw-border)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)] hover:opacity-85"
+                : "border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] text-slate-700 hover:bg-slate-200"
             }`}
           >
             {direction === "in" ? "←" : "→"} #{peer.order}

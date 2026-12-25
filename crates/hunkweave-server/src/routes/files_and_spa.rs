@@ -362,3 +362,47 @@ async fn read_file_full_diff(
     let text = String::from_utf8_lossy(&output.stdout);
     Ok(text.lines().map(str::to_string).collect())
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CallSitesQuery {
+    pub repo_id: String,
+    pub file_path: String,
+    pub symbol: String,
+}
+
+/// `GET /api/r/{review_id}/call-sites` — AST-backed blast-radius caller lookup for a symbol.
+pub async fn get_call_sites(
+    ReviewCtx(review): ReviewCtx,
+    Query(query): Query<CallSitesQuery>,
+) -> Result<Json<hunkweave_ast::SymbolCallSites>, ApiError> {
+    if query.symbol.trim().is_empty() {
+        return Err(ApiError::bad_request("symbol query parameter is required"));
+    }
+    let data = review.data();
+    let repo = data
+        .repos
+        .iter()
+        .find(|r| r.repo_id == query.repo_id)
+        .ok_or_else(|| ApiError::bad_request(format!("unknown repository '{}'", query.repo_id)))?;
+    if hunkweave_core::noise::is_sensitive_path(&query.file_path, &[]) {
+        return Err(ApiError::forbidden("sensitive files cannot be scanned for call sites"));
+    }
+    let diff_files: std::collections::HashSet<String> = data
+        .ledger
+        .files
+        .iter()
+        .filter(|f| f.repo_id.as_str() == query.repo_id)
+        .map(|f| f.rel_path.replace('\\', "/"))
+        .collect();
+    let repo_root = repo.root.clone();
+    let file_path = query.file_path.clone();
+    let symbol = query.symbol.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        hunkweave_ast::find_symbol_call_sites(&repo_root, &file_path, &symbol, &diff_files, 25)
+    })
+    .await
+    .map_err(|err| ApiError::internal(format!("call-site lookup failed: {err}")))?;
+
+    Ok(Json(result))
+}

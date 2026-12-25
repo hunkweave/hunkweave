@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "./api";
 import { createStartApi } from "./startApi";
 import {
+  ideIntelRequest,
   ideRequestJson,
   invokeIdeCodeAction,
   isIdeHost,
@@ -9,11 +10,20 @@ import {
   notifyIdeReviewProgress,
   onIdeContextItem,
   onIdeContextFork,
+  onNativeCaretChanged,
+  onNativeEditorAction,
+  onNativeWalkthroughStep,
+  openAbsPathInIdeEditor,
   openInIdeDiff,
   openInIdeEditor,
+  openNativeDiffFile,
   onIdeFocusNote,
+  queryIdeCapabilities,
+  queryIdeHover,
   resetIdeBridgeForTests,
+  setIdeDiffSurface,
   subscribeIdeNavigate,
+  syncNativeDiffWalkthrough,
 } from "./ideBridge";
 
 describe("ideBridge", () => {
@@ -329,5 +339,126 @@ describe("ideBridge", () => {
       contentHash: null,
     });
     unsub2();
+  });
+
+  it("handles ide-intel-request correlation, non-IDE null fallback, abort, and error", async () => {
+    await expect(queryIdeCapabilities()).resolves.toBeNull();
+    expect(openAbsPathInIdeEditor("/lib/Foo.kt", 12, 4)).toBe(false);
+
+    resetIdeBridgeForTests();
+    const sent: Array<Record<string, unknown>> = [];
+    window.acquireVsCodeApi = () => ({ postMessage: (msg) => sent.push(msg as Record<string, unknown>) });
+    expect(isIdeHost()).toBe(true);
+    sent.shift(); // webview-ready
+
+    const capsPromise = queryIdeCapabilities();
+    const capsReq = sent.shift()!;
+    expect(capsReq).toMatchObject({ type: "ide-intel-request", method: "capabilities", params: {} });
+    window.dispatchEvent(new MessageEvent("message", {
+      data: {
+        type: "ide-intel-response",
+        id: capsReq.id,
+        ok: true,
+        payload: {
+          ide: "jetbrains",
+          hover: true,
+          definition: true,
+          folding: true,
+          diagnostics: true,
+          references: true,
+          nativeDiffEmbed: false,
+        },
+      },
+    }));
+    await expect(capsPromise).resolves.toMatchObject({ ide: "jetbrains", hover: true });
+
+    const errPromise = queryIdeHover("/repo", "src/main.rs", 10, 5);
+    const errReq = sent.shift()!;
+    expect(errReq).toMatchObject({
+      type: "ide-intel-request",
+      method: "hover",
+      params: { repoRoot: "/repo", relPath: "src/main.rs", line: 10, column: 5 },
+    });
+    window.dispatchEvent(new MessageEvent("message", {
+      data: {
+        type: "ide-intel-response",
+        id: errReq.id,
+        ok: false,
+        error: "outside repo",
+      },
+    }));
+    await expect(errPromise).rejects.toThrow("outside repo");
+
+    const controller = new AbortController();
+    const abortPromise = ideIntelRequest("folding", { repoRoot: "/repo", relPath: "a.rs" }, {
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(abortPromise).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(openInIdeEditor("/repo", "src/main.rs", 12, 8)).toBe(true);
+    expect(sent.pop()).toEqual({
+      type: "open-file",
+      repoRoot: "/repo",
+      relPath: "src/main.rs",
+      line: 12,
+      column: 8,
+    });
+    expect(openAbsPathInIdeEditor("/lib/Foo.kt", 7, 3)).toBe(true);
+    expect(sent.pop()).toEqual({
+      type: "open-abs-file",
+      absPath: "/lib/Foo.kt",
+      line: 7,
+      column: 3,
+    });
+  });
+
+  it("bridges native diff surface toggle, file sync, walkthrough badges, caret, and actions", () => {
+    const sent: Array<Record<string, unknown>> = [];
+    window.acquireVsCodeApi = () => ({ postMessage: (msg) => sent.push(msg as Record<string, unknown>) });
+    expect(setIdeDiffSurface("native")).toBe(true);
+    sent.shift(); // webview-ready
+    expect(sent.pop()).toEqual({ type: "set-diff-surface", mode: "native" });
+
+    expect(openNativeDiffFile("/repo", "src/a.kt", 19)).toBe(true);
+    expect(sent.pop()).toEqual({
+      type: "native-diff-open-file",
+      repoRoot: "/repo",
+      relPath: "src/a.kt",
+      line: 19,
+    });
+
+    const stepPayload = {
+      repoRoot: "/repo",
+      relPath: "src/a.kt",
+      activeStepId: "ws-1",
+      steps: [{ id: "ws-1", index: 1, startLine: 5, endLine: 12, title: "Init" }],
+    };
+    expect(syncNativeDiffWalkthrough(stepPayload)).toBe(true);
+    expect(sent.pop()).toEqual({ type: "native-diff-walkthrough", ...stepPayload });
+
+    const onStep = vi.fn();
+    const onCaret = vi.fn();
+    const onAction = vi.fn();
+    const u1 = onNativeWalkthroughStep(onStep);
+    const u2 = onNativeCaretChanged(onCaret);
+    const u3 = onNativeEditorAction(onAction);
+
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "native-walkthrough-step", stepId: "ws-2" } }));
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "native-caret-changed", repoRoot: "/repo", relPath: "src/a.kt", line: 22 } }));
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "native-editor-action", action: "explain", absPath: "/repo/src/a.kt", startLine: 4, endLine: 8, selectedText: "fun run() {}" } }));
+
+    expect(onStep).toHaveBeenCalledWith("ws-2");
+    expect(onCaret).toHaveBeenCalledWith({ repoRoot: "/repo", relPath: "src/a.kt", line: 22 });
+    expect(onAction).toHaveBeenCalledWith({
+      action: "explain",
+      absPath: "/repo/src/a.kt",
+      startLine: 4,
+      endLine: 8,
+      selectedText: "fun run() {}",
+    });
+    u1();
+    u2();
+    u3();
   });
 });

@@ -70,6 +70,16 @@ class HunkweaveCockpitFileEditor(
         panel.focusNote(noteId, hunkId, contentHash)
     }
 
+    fun dispatchNativeEditorAction(
+        action: String,
+        absPath: String,
+        startLine: Int,
+        endLine: Int,
+        selectedText: String
+    ) {
+        panel.dispatchNativeEditorAction(action, absPath, startLine, endLine, selectedText)
+    }
+
     override fun getComponent(): JComponent = panel.component
     override fun getPreferredFocusedComponent(): JComponent = panel.component
     override fun getName(): String = vFile.name
@@ -149,6 +159,28 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
                     .filterIsInstance<HunkweaveCockpitFileEditor>()
                     .forEach { it.addContextToReview(reviewId, name, content) }
             }
+        }
+
+        fun findOpenReviewFile(project: Project): HunkweaveCockpitVirtualFile? {
+            val fem = FileEditorManager.getInstance(project)
+            return fem.openFiles
+                .filterIsInstance<HunkweaveCockpitVirtualFile>()
+                .firstOrNull { it.tabKey.startsWith("review:") }
+        }
+
+        fun dispatchNativeEditorAction(
+            project: Project,
+            action: String,
+            absPath: String,
+            startLine: Int,
+            endLine: Int,
+            selectedText: String
+        ) {
+            val reviewFile = findOpenReviewFile(project) ?: return
+            val fem = FileEditorManager.getInstance(project)
+            fem.getAllEditors(reviewFile)
+                .filterIsInstance<HunkweaveCockpitFileEditor>()
+                .forEach { it.dispatchNativeEditorAction(action, absPath, startLine, endLine, selectedText) }
         }
 
         fun openOrNavigate(

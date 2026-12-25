@@ -28,7 +28,9 @@ import { RecentReviews } from "./RecentReviews";
 import { RepoRow, emptyRow, isIncludable, isPending, scopeKey, type RowState } from "./RepoRow";
 import { StartSettingsDrawer } from "./StartSettingsDrawer";
 import { Dialog } from "../ui/Dialog";
-import { IconSliders } from "../ui/Icons";
+import { IconArrowRight, IconBook, IconClock, IconFolder, IconGitBranch, IconGitPullRequest, IconLock, IconSearch, IconShield, IconSliders } from "../ui/Icons";
+import { CodebaseMapDialog } from "../map/CodebaseMapDialog";
+import { ContextHealthDialog } from "../context/ContextHealthDialog";
 import {
   initialAnalysis,
   matchesLocalExclude,
@@ -96,6 +98,8 @@ export function StartScreen({
   const [excludeText, setExcludeText] = useState("");
   const [filesOpen, setFilesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mapRepoPath, setMapRepoPath] = useState<string | null>(null);
+  const [contextRepoPath, setContextRepoPath] = useState<string | null>(null);
   const [inspectTarget, setInspectTarget] = useState<{ repoId: string; relPath: string } | null>(null);
   const [inspectEntry, setInspectEntry] = useState<FileEntry | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
@@ -103,6 +107,19 @@ export function StartScreen({
   const fileDiffCacheRef = useRef<Record<string, FileEntry>>({});
   const [prs, setPrs] = useState<PrPreview[]>([]);
   const prMode = prs.length > 0;
+  const [targetTab, setTargetTab] = useState<"repos" | "prs" | "recent">("repos");
+  const [repoQuery, setRepoQuery] = useState("");
+  useEffect(() => {
+    if (prMode) setTargetTab("prs");
+  }, [prMode]);
+  const openRecentReview = recent.find((item) => item.open) ?? null;
+  const visibleRepos = useMemo(() => {
+    const q = repoQuery.trim().toLowerCase();
+    if (!q) return repos;
+    return repos.filter(
+      (r) => r.name.toLowerCase().includes(q) || (r.branch ?? "").toLowerCase().includes(q)
+    );
+  }, [repoQuery, repos]);
   // A repeat lookup replaces the card, so a PR that gained commits is counted again.
   const addPr = (pr: PrPreview) =>
     setPrs((list) => (list.some((p) => p.url === pr.url) ? list.map((p) => (p.url === pr.url ? pr : p)) : [...list, pr]));
@@ -804,7 +821,7 @@ export function StartScreen({
 
   return (
     <main className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-1.5 shadow-2xs">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-4 py-1.5 shadow-2xs">
         <div className="flex min-w-0 items-center gap-2">
           <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50">
             <img src={logoUrl} alt="" className="h-5 w-5" />
@@ -828,27 +845,161 @@ export function StartScreen({
         </button>
       </header>
 
-      <div className="mx-auto w-full max-w-7xl flex-1 space-y-5 px-6 py-5">
+      {openRecentReview && (
+        <div
+          data-testid="open-review-strip"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-accent-soft)] px-4 py-1.5 text-xs text-[var(--hw-accent-text)]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span aria-hidden="true" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--hw-accent)]" />
+            <span className="truncate">
+              Open review: <strong className="font-semibold">{openRecentReview.title}</strong>
+              {openRecentReview.total != null && (
+                <span className="ml-1.5 font-mono text-[11px] opacity-85">
+                  ({openRecentReview.reviewed ?? 0}/{openRecentReview.total} reviewed)
+                </span>
+              )}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTargetTab("recent")}
+              className="rounded px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--hw-card)]/60"
+            >
+              All recent ({recent.length})
+            </button>
+            <button
+              type="button"
+              aria-label="Resume open review"
+              onClick={() => void resume(openRecentReview.id)}
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--hw-accent)] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[var(--hw-accent-hover)]"
+            >
+              <span>Continue</span>
+              <IconArrowRight className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="mx-auto w-full max-w-[1440px] flex-1 space-y-4 px-5 py-4">
         {loadError && (
           <div role="alert" className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
             {loadError}
           </div>
         )}
 
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="min-w-0 space-y-4">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <div className="min-w-0 space-y-3">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-chrome)] p-1 shadow-2xs" role="tablist" aria-label="Review source">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={targetTab === "repos"}
+                onClick={() => setTargetTab("repos")}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  targetTab === "repos"
+                    ? "bg-[var(--hw-card)] text-[var(--hw-accent-text)] shadow-2xs ring-1 ring-[var(--hw-border)]"
+                    : "text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
+                }`}
+              >
+                <IconFolder className="h-3.5 w-3.5" />
+                <span>Repositories</span>
+                <span className="rounded-full bg-[var(--hw-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                  {repos.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={targetTab === "prs"}
+                onClick={() => setTargetTab("prs")}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  targetTab === "prs"
+                    ? "bg-[var(--hw-card)] text-[var(--hw-accent-text)] shadow-2xs ring-1 ring-[var(--hw-border)]"
+                    : "text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
+                }`}
+              >
+                <IconGitPullRequest className="h-3.5 w-3.5" />
+                <span>Pull requests</span>
+                {prs.length > 0 && (
+                  <span className="rounded-full bg-[var(--hw-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--hw-accent-text)]">
+                    {prs.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={targetTab === "recent"}
+                onClick={() => setTargetTab("recent")}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  targetTab === "recent"
+                    ? "bg-[var(--hw-card)] text-[var(--hw-accent-text)] shadow-2xs ring-1 ring-[var(--hw-border)]"
+                    : "text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
+                }`}
+              >
+                <IconClock className="h-3.5 w-3.5" />
+                <span>Recent</span>
+                <span className="rounded-full bg-[var(--hw-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                  {recent.length}
+                </span>
+                {openRecentReview && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--hw-accent)]"
+                  />
+                )}
+              </button>
+            </div>
+
             <section
               aria-label="Repositories"
-              className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-4 shadow-2xs"
+              hidden={targetTab !== "repos"}
+              className="space-y-2.5 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-4 shadow-2xs"
             >
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Repositories</h2>
+                {repos.some((r) => !r.missing) && (
+                  <div className="flex items-center gap-1">
+                    {api.getRepoMap && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const selected = Object.entries(rows).find(([p, st]) => st.selected && repos.some((r) => r.path === p && !r.missing))?.[0];
+                          const fallback = repos.find((r) => !r.missing)?.path ?? null;
+                          setMapRepoPath(selected ?? fallback);
+                        }}
+                        title="Explore Living Codebase Map"
+                        className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+                      >
+                        <IconGitBranch className="h-3 w-3 text-[var(--hw-accent-text)]" />
+                        <span>Explore map</span>
+                      </button>
+                    )}
+                    {api.getContextHealth && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const selected = Object.entries(rows).find(([p, st]) => st.selected && repos.some((r) => r.path === p && !r.missing))?.[0];
+                          const fallback = repos.find((r) => !r.missing)?.path ?? null;
+                          setContextRepoPath(selected ?? fallback);
+                        }}
+                        title="Check Context Health & Docs Coverage"
+                        className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+                      >
+                        <IconBook className="h-3 w-3 text-[var(--hw-accent-text)]" />
+                        <span>Context</span>
+                      </button>
+                    )}
+                  </div>
+                )}
                 <span className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
                   {groups.map((g) => (
                     <span
                       key={g.id}
                       className={`inline-flex items-center rounded border ${
-                        groupId === g.id ? "border-sky-500 bg-sky-50" : "border-slate-300 bg-white"
+                        groupId === g.id ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)]" : "border-[var(--hw-border)] bg-[var(--hw-card)]"
                       }`}
                     >
                       <button type="button" onClick={() => pickGroup(g)} className="px-2 py-0.5 text-slate-800">
@@ -878,8 +1029,22 @@ export function StartScreen({
               {prMode && (
                 <p className="text-xs text-amber-800">Reviewing pull requests — repository selections are set aside.</p>
               )}
-              <ul className="space-y-1.5">
-                {repos.map((repo) => (
+              {repos.length >= 5 && (
+                <div className="relative">
+                  <IconSearch className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    aria-label="Filter repositories"
+                    placeholder={`Filter ${repos.length} repositories…`}
+                    value={repoQuery}
+                    onChange={(e) => setRepoQuery(e.target.value)}
+                    className="w-full rounded-md border border-[var(--hw-border)] bg-[var(--hw-canvas)] py-1 pl-7 pr-2 text-xs text-slate-800 outline-none focus:border-[var(--hw-accent)]"
+                  />
+                </div>
+              )}
+
+              <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto">
+                {visibleRepos.map((repo) => (
                   <RepoRow
                     key={repo.path}
                     repo={repo}
@@ -895,6 +1060,11 @@ export function StartScreen({
                     pickingPrs={pickingPrs}
                   />
                 ))}
+                {visibleRepos.length === 0 && repoQuery.trim() && (
+                  <li className="rounded border border-dashed border-[var(--hw-border)] py-4 text-center text-xs text-slate-500">
+                    No repositories match &ldquo;{repoQuery}&rdquo;.
+                  </li>
+                )}
               </ul>
 
               <form
@@ -935,12 +1105,30 @@ export function StartScreen({
               </form>
             </section>
 
-            <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-2xs">
+            <div
+              hidden={targetTab !== "prs"}
+              className="rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-4 shadow-2xs"
+            >
               <PullRequests api={api} prs={prs} repos={repos} onAdd={addPr} onRemove={removePr} />
             </div>
 
+            <div hidden={targetTab !== "recent"}>
+              <RecentReviews
+                items={recent}
+                onResume={(id) => void resume(id)}
+                onClose={(id) => void closeReview(id)}
+                canForkWithContext={contextItems.length > 0}
+                onForkWithContext={(id) => void previewContextFork(id, contextItems, true)}
+                onSearch={loadRecent}
+                onRename={(id, title) => void renameRecent(id, title)}
+                onDelete={(id) => void deleteRecent(id)}
+              />
+            </div>
+          </div>
+
+          <div className="min-w-0 space-y-4">
             {(contextItems.length > 0 || contextDraftError) && (
-              <section aria-label="Added context" className="space-y-2 rounded-lg border border-sky-200 bg-sky-50 p-4">
+              <section aria-label="Added context" className="space-y-2 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] p-4">
                 <h2 className="text-sm font-semibold text-slate-900">Added context</h2>
                 <p className="text-xs text-slate-600">Editor selections are captured from the current buffer, including unsaved edits.</p>
                 {contextDraftError && (
@@ -999,36 +1187,38 @@ export function StartScreen({
               onSpecTextChange={setSpecText}
               fetchModels={api.getProviderModels}
             />
+          </div>
+        </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
-              {startError && (
-                <span role="alert" className="min-w-0 flex-1 text-xs text-rose-700">
-                  {startError}
+        <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-chrome)]/95 px-4 py-2.5 shadow-md backdrop-blur-xs">
+          {startError ? (
+            <span role="alert" className="min-w-0 flex-1 text-xs text-rose-700">
+              {startError}
+            </span>
+          ) : (
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-xs text-slate-600">
+              {isAi ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                  <IconLock className="h-3 w-3" />
+                  <span>Sensitive files shielded</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                  <IconShield className="h-3 w-3" />
+                  <span>100% local · offline</span>
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => void start()}
-                disabled={!canStart}
-                className="rounded bg-sky-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
-              >
-                {starting ? "Starting…" : startLabel}
-              </button>
-            </div>
-          </div>
-
-          <aside className="min-w-0 lg:sticky lg:top-14">
-            <RecentReviews
-              items={recent}
-              onResume={(id) => void resume(id)}
-              onClose={(id) => void closeReview(id)}
-              canForkWithContext={contextItems.length > 0}
-              onForkWithContext={(id) => void previewContextFork(id, contextItems, true)}
-              onSearch={loadRecent}
-              onRename={(id, title) => void renameRecent(id, title)}
-              onDelete={(id) => void deleteRecent(id)}
-            />
-          </aside>
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => void start()}
+            disabled={!canStart}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-4 py-1.5 text-sm font-semibold text-[var(--hw-accent-btn-text)] transition hover:opacity-90 disabled:opacity-40"
+          >
+            <span>{starting ? "Starting…" : startLabel}</span>
+            {!starting && <IconArrowRight className="h-3.5 w-3.5" />}
+          </button>
         </div>
       </div>
 
@@ -1118,7 +1308,7 @@ export function StartScreen({
                 type="button"
                 disabled={!forkDialog.preview || forkDialog.loading || forkDialog.starting}
                 onClick={() => void startContextFork()}
-                className="rounded bg-sky-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+                className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
               >
                 {forkDialog.starting
                   ? "Creating…"
@@ -1130,6 +1320,22 @@ export function StartScreen({
           </section>
         )}
       </Dialog>
+
+      {api.getRepoMap && mapRepoPath && (
+        <CodebaseMapDialog
+          open={true}
+          onClose={() => setMapRepoPath(null)}
+          loadMap={() => api.getRepoMap!(mapRepoPath)}
+        />
+      )}
+
+      {api.getContextHealth && contextRepoPath && (
+        <ContextHealthDialog
+          open={true}
+          onClose={() => setContextRepoPath(null)}
+          loadHealth={() => api.getContextHealth!(contextRepoPath)}
+        />
+      )}
     </main>
   );
 }

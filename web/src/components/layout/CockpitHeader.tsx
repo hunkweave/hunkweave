@@ -2,8 +2,9 @@ import logoUrl from "../../assets/logo.png?inline";
 import type { ReviewVersionLink, SessionResponse } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
 import {
+  IconColumns,
+  IconFilter,
   IconGitBranch,
-  IconHelp,
   IconNotes,
   IconReading,
   IconRefresh,
@@ -13,6 +14,7 @@ import {
   IconSplit,
   IconThreeWay,
   IconUnified,
+  IconX,
 } from "../ui/Icons";
 
 export interface CockpitHeaderProps {
@@ -30,7 +32,14 @@ export interface CockpitHeaderProps {
   allDone: boolean;
   viewMode: DiffViewMode;
   onSelectViewMode: (mode: DiffViewMode) => void;
+  diffSurface?: "web" | "native";
   hasActiveFilterOrPreview?: boolean;
+  hideReviewed?: boolean;
+  onClearHideReviewed?: () => void;
+  ignoreWhitespace?: boolean;
+  onClearIgnoreWhitespace?: () => void;
+  markdownPreview?: boolean;
+  onClearMarkdownPreview?: () => void;
   analysisRunning: boolean;
   analysisError: string | null;
   analysisChip: string;
@@ -38,6 +47,12 @@ export interface CockpitHeaderProps {
   onRefresh: () => void;
   unresolvedCount: number;
   onOpenNotes: () => void;
+  fileFilterCountLabel?: string;
+  onOpenFileFilters?: () => void;
+  aiDockOpen?: boolean;
+  onToggleAiDock?: () => void;
+  onOpenCodebaseMap?: () => void;
+  onOpenContextHealth?: () => void;
   onOpenHelp: () => void;
   onOpenSettings: () => void;
   focusMode?: boolean;
@@ -68,7 +83,14 @@ export function CockpitHeader({
   allDone,
   viewMode,
   onSelectViewMode,
+  diffSurface = "web",
   hasActiveFilterOrPreview = false,
+  hideReviewed = false,
+  onClearHideReviewed,
+  ignoreWhitespace = false,
+  onClearIgnoreWhitespace,
+  markdownPreview = false,
+  onClearMarkdownPreview,
   analysisRunning,
   analysisError,
   analysisChip,
@@ -76,7 +98,10 @@ export function CockpitHeader({
   onRefresh,
   unresolvedCount,
   onOpenNotes,
-  onOpenHelp,
+  fileFilterCountLabel,
+  onOpenFileFilters,
+  aiDockOpen = false,
+  onToggleAiDock,
   onOpenSettings,
   focusMode = false,
   remainingUnreviewedFiles = 0,
@@ -94,7 +119,7 @@ export function CockpitHeader({
     else window.location.assign(`/r/${encodeURIComponent(reviewId)}`);
   };
   return (
-    <header className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-slate-200 bg-white px-2.5 py-1.5 shadow-2xs">
+    <header className="flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-2.5 py-1 shadow-2xs">
       <div className="flex min-w-0 items-center gap-1.5">
         <a
           href="/"
@@ -121,8 +146,8 @@ export function CockpitHeader({
           title={sidebarOpen ? "Hide sidebar (b)" : "Show sidebar (b)"}
           className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
             sidebarOpen
-              ? "border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100"
-              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+              ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+              : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
           }`}
         >
           <IconSidebar className="h-3.5 w-3.5" />
@@ -137,8 +162,8 @@ export function CockpitHeader({
             title={systemMapOpen ? "Hide system map (m)" : "Show system map (m)"}
             className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
               systemMapOpen
-                ? "border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+                : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
             }`}
           >
             <IconGitBranch className="h-3.5 w-3.5" />
@@ -154,6 +179,39 @@ export function CockpitHeader({
             </span>
           ))}
         </span>
+        {ignoreWhitespace && onClearIgnoreWhitespace && (
+          <button
+            type="button"
+            onClick={onClearIgnoreWhitespace}
+            title="Whitespace changes are ignored — click to show whitespace"
+            className="hidden shrink-0 items-center gap-1 rounded-full border border-[var(--hw-accent)]/30 bg-[var(--hw-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--hw-accent-text)] transition hover:opacity-85 lg:inline-flex"
+          >
+            <span>-w</span>
+            <IconX className="h-3 w-3" />
+          </button>
+        )}
+        {hideReviewed && onClearHideReviewed && (
+          <button
+            type="button"
+            onClick={onClearHideReviewed}
+            title="Reviewed hunks are hidden — click to show all (h)"
+            className="hidden shrink-0 items-center gap-1 rounded-full border border-[var(--hw-accent)]/30 bg-[var(--hw-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--hw-accent-text)] transition hover:opacity-85 lg:inline-flex"
+          >
+            <span>Unreviewed only</span>
+            <IconX className="h-3 w-3" />
+          </button>
+        )}
+        {markdownPreview && onClearMarkdownPreview && (
+          <button
+            type="button"
+            onClick={onClearMarkdownPreview}
+            title="Markdown preview default enabled — click to show source diff"
+            className="hidden shrink-0 items-center gap-1 rounded-full border border-[var(--hw-accent)]/30 bg-[var(--hw-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--hw-accent-text)] transition hover:opacity-85 xl:inline-flex"
+          >
+            <span>MD Preview</span>
+            <IconX className="h-3 w-3" />
+          </button>
+        )}
         {verificationParent && (
           <button
             type="button"
@@ -235,12 +293,12 @@ export function CockpitHeader({
                 ? `Continue focused review across ${remainingUnreviewedFiles} remaining unreviewed file(s)`
                 : "Start focused file-by-file review"
             }
-            className={`h-7 shrink-0 whitespace-nowrap rounded border px-2 text-xs font-semibold transition ${
+            className={`h-7 shrink-0 whitespace-nowrap rounded-md border px-2.5 text-xs font-semibold transition ${
               focusMode
                 ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
                 : remainingUnreviewedFiles === 0
                 ? "cursor-default border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-sky-600 bg-sky-600 text-white hover:bg-sky-700"
+                : "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] hover:opacity-90"
             }`}
           >
             {focusMode
@@ -253,6 +311,7 @@ export function CockpitHeader({
           </button>
         )}
 
+        {diffSurface !== "native" && (
         <div
           className="inline-flex h-7 shrink-0 items-center rounded border border-slate-300 bg-slate-100 p-0.5 text-xs"
           role="group"
@@ -260,11 +319,11 @@ export function CockpitHeader({
         >
           {(
             [
-              { mode: "unified", title: "Unified diff view", Icon: IconUnified },
-              { mode: "split", title: "Split side-by-side diff view", Icon: IconSplit },
-              { mode: "ribbon", title: "Connected ribbon split with move links", Icon: IconRibbon },
-              { mode: "clean", title: "Clean reading view with change gutter", Icon: IconReading },
-              { mode: "three_way", title: "3-way diff (Base | Result | HEAD)", Icon: IconThreeWay },
+              { mode: "unified", title: "Unified diff view (1)", Icon: IconUnified },
+              { mode: "split", title: "Split side-by-side diff view (2)", Icon: IconSplit },
+              { mode: "ribbon", title: "Connected ribbon split with move links (3)", Icon: IconRibbon },
+              { mode: "clean", title: "Clean reading view with change gutter (4)", Icon: IconReading },
+              { mode: "three_way", title: "3-way diff (Base | Result | HEAD) (5)", Icon: IconThreeWay },
             ] as const
           ).map(({ mode, title: modeTitle, Icon }) => (
             <button
@@ -282,6 +341,7 @@ export function CockpitHeader({
             </button>
           ))}
         </div>
+        )}
 
         <button
           type="button"
@@ -309,27 +369,47 @@ export function CockpitHeader({
           <span className="font-mono text-[11px]">{unresolvedCount}</span>
         </button>
 
-        <button
-          type="button"
-          aria-label="Keyboard shortcuts"
-          title="Keyboard shortcuts (?)"
-          onClick={onOpenHelp}
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-        >
-          <IconHelp className="h-3.5 w-3.5" />
-        </button>
+        {onOpenFileFilters && (
+          <button
+            type="button"
+            aria-label="Filter files"
+            title="Browse & include/exclude review files"
+            onClick={onOpenFileFilters}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+          >
+            <IconFilter className="h-3.5 w-3.5" />
+            {fileFilterCountLabel && <span className="font-mono">{fileFilterCountLabel}</span>}
+          </button>
+        )}
+
+        {onToggleAiDock && (
+          <button
+            type="button"
+            aria-label="Toggle AI dock"
+            aria-pressed={aiDockOpen}
+            title={aiDockOpen ? "Hide docked AI Copilot pane" : "Open docked AI Copilot pane"}
+            onClick={onToggleAiDock}
+            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
+              aiDockOpen
+                ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+                : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
+            }`}
+          >
+            <IconColumns className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         <button
           type="button"
           aria-label="Settings"
-          title={`Settings & Story Analysis — ${analysisChip}`}
+          title={`Settings, Map, Context Health & Shortcuts — ${analysisChip}`}
           onClick={onOpenSettings}
           className={`relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
             analysisError
               ? "border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
               : hasActiveFilterOrPreview || analysisRunning
-              ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
-              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+              ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+              : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
           }`}
         >
           <IconSliders className="h-3.5 w-3.5" />
@@ -340,8 +420,8 @@ export function CockpitHeader({
                 analysisError
                   ? "bg-rose-600"
                   : analysisRunning
-                  ? "animate-pulse bg-sky-600"
-                  : "bg-sky-600"
+                  ? "animate-pulse bg-[var(--hw-accent)]"
+                  : "bg-[var(--hw-accent)]"
               }`}
             />
           )}

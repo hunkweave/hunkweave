@@ -24,6 +24,12 @@ const RISK_STYLES: Record<RiskLevel, string> = {
   low: "bg-emerald-50 text-emerald-800 border-emerald-200",
 };
 
+const RISK_STRIPE: Record<RiskLevel, string> = {
+  high: "border-l-rose-500",
+  medium: "border-l-amber-500",
+  low: "border-l-emerald-500",
+};
+
 interface ChapterNodeData extends Record<string, unknown> {
   chapter: Chapter;
   reviewedCount: number;
@@ -50,6 +56,7 @@ function countChapterReviewed(
 function ChapterNode({ data }: NodeProps<Node<ChapterNodeData>>) {
   const { chapter, reviewedCount, totalCount, active, onSelect } = data;
   const complete = totalCount > 0 && reviewedCount === totalCount;
+  const pct = totalCount > 0 ? Math.round((reviewedCount / totalCount) * 100) : 0;
 
   return (
     <button
@@ -58,10 +65,12 @@ function ChapterNode({ data }: NodeProps<Node<ChapterNodeData>>) {
         event.stopPropagation();
         onSelect(chapter.id);
       }}
-      className={`w-[210px] rounded-lg border px-3 py-2 text-left shadow-sm transition ${
+      className={`w-[210px] rounded-lg border border-l-4 px-3 py-2 text-left shadow-sm transition ${
+        RISK_STRIPE[chapter.risk]
+      } ${
         active
-          ? "border-sky-500 bg-sky-50/70 ring-2 ring-sky-500/30"
-          : "border-slate-300 bg-white hover:border-slate-400"
+          ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] ring-2 ring-[var(--hw-accent)]/25"
+          : "border-[var(--hw-border-strong)] bg-[var(--hw-card)] hover:border-[var(--hw-accent)]"
       }`}
     >
       <Handle type="target" position={Position.Left} className="!bg-slate-400" />
@@ -84,6 +93,9 @@ function ChapterNode({ data }: NodeProps<Node<ChapterNodeData>>) {
         </span>
         {complete && <span className="font-medium text-emerald-700">Reviewed</span>}
       </div>
+      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--hw-subtle)]">
+        <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />
+      </div>
       <Handle type="source" position={Position.Right} className="!bg-slate-400" />
     </button>
   );
@@ -103,7 +115,8 @@ function buildDagreLayout(
   reviewedHashes: Set<string>,
   hunkContentHashes: Map<string, string>,
   onSelectChapter: (id: string) => void,
-  labelAll: boolean
+  labelAll: boolean,
+  isDark: boolean
 ): { nodes: Array<Node<ChapterNodeData>>; flowEdges: Edge[]; graphHeight: number } {
   const featureIds = new Set(featureChapters.map((c) => c.id));
   const validEdges = edges.filter(
@@ -158,15 +171,19 @@ function buildDagreLayout(
     animated: false,
     style:
       e.kind === "static"
-        ? { stroke: "#0284c7", strokeWidth: 2, opacity: edgeOpacity(e, activeChapterId) }
+        ? {
+            stroke: "var(--hw-accent)",
+            strokeWidth: 2,
+            opacity: edgeOpacity(e, activeChapterId),
+          }
         : {
-            stroke: "#7c3aed",
+            stroke: isDark ? "#94a3b8" : "#64748b",
             strokeWidth: 2,
             strokeDasharray: "6 4",
             opacity: edgeOpacity(e, activeChapterId),
           },
-    labelStyle: { fill: "#334155", fontSize: 10 },
-    labelBgStyle: { fill: "#ffffff", fillOpacity: 0.95 },
+    labelStyle: { fill: isDark ? "#cbd5e1" : "#334155", fontSize: 10 },
+    labelBgStyle: { fill: isDark ? "#151925" : "#ffffff", fillOpacity: 0.95 },
   }));
 
   return { nodes, flowEdges, graphHeight: g.graph().height ?? NODE_H };
@@ -196,6 +213,8 @@ export default function DagreGraphView({
   onSelectChapter,
 }: DagreGraphViewProps) {
   const flowRef = useRef<ReactFlowInstance<Node<ChapterNodeData>, Edge> | null>(null);
+  const { resolved: theme } = useTheme();
+  const isDark = theme === "dark";
 
   const { visibleGraphChapters, visibleGraphEdges } = useMemo(() => {
     if (!focusOnly || !activeChapterId) {
@@ -223,7 +242,8 @@ export default function DagreGraphView({
         reviewedHashes,
         hunkContentHashes,
         onSelectChapter,
-        full || focusOnly
+        full || focusOnly,
+        isDark
       ),
     [
       visibleGraphChapters,
@@ -234,6 +254,7 @@ export default function DagreGraphView({
       onSelectChapter,
       full,
       focusOnly,
+      isDark,
     ]
   );
 
@@ -249,9 +270,6 @@ export default function DagreGraphView({
       void flowRef.current?.fitView(FIT_OPTIONS);
     }
   }, [fitNonce]);
-
-  const { resolved: theme } = useTheme();
-  const isDark = theme === "dark";
 
   return (
     <div

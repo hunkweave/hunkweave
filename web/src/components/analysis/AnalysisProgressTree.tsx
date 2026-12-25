@@ -6,6 +6,7 @@ import {
   IconChevronRight,
   IconClock,
   IconRefresh,
+  IconTerminal,
   IconXCircle,
   IconZap,
 } from "../ui/Icons";
@@ -387,7 +388,7 @@ const CONNECTOR_W = 40;
 
 const EDGE_STROKE: Record<StepStatus, string> = {
   done: "#10b981",
-  running: "#0284c7",
+  running: "var(--hw-accent)",
   failed: "#e11d48",
   pending: "#cbd5e1",
 };
@@ -525,121 +526,20 @@ export function AnalysisProgressTree({
         </div>
       </div>
 
-      {selectedMatch ? (
-        <div data-testid="analysis-workflow-detail" className="flex min-h-0 flex-1 flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedStepId(null)}
-                aria-label="Back to workflow graph"
-                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-              >
-                <IconChevronLeft className="h-3 w-3" />
-                <span>Workflow</span>
-              </button>
-              <StepStatusIcon status={selectedMatch.step.status} />
-              <span className="min-w-0 truncate text-xs font-semibold text-slate-900">
-                {selectedMatch.step.label}
-              </span>
-              {selectedMatch.parent && (
-                <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                  {selectedMatch.parent.label}
-                </span>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {formatDuration(selectedMatch.step) && (
-                <span className="font-mono text-[11px] tabular-nums text-slate-500">
-                  {formatDuration(selectedMatch.step)}
-                </span>
-              )}
-              <span
-                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                  STATUS_BADGE_STYLE[selectedMatch.step.status]
-                }`}
-              >
-                {selectedMatch.step.status}
-              </span>
-            </div>
-          </div>
-
-          {allFlatNodes.length > 1 && (
-            <div className="flex flex-wrap items-center gap-1">
-              {allFlatNodes.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => setSelectedStepId(n.id)}
-                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition ${
-                    selectedMatch.step.id === n.id
-                      ? "border-sky-400 bg-sky-50 font-semibold text-sky-900"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                  }`}
-                >
-                  <StepStatusIcon status={n.status} />
-                  <span className="max-w-[120px] truncate">{n.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {selectedMatch.step.detail && (
-            <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700">
-              {selectedMatch.step.detail}
-            </div>
-          )}
-
-          {selectedMatch.step.children && selectedMatch.step.children.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {selectedMatch.step.children.map((child) => (
-                <button
-                  key={child.id}
-                  type="button"
-                  onClick={() => setSelectedStepId(child.id)}
-                  className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-800 hover:border-sky-400 hover:bg-sky-50/60"
-                >
-                  <StepStatusIcon status={child.status} />
-                  <span>{child.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div
-            data-testid="analysis-workflow-detail-logs"
-            className={`min-h-0 flex-1 overflow-y-auto rounded-md bg-slate-950 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-100 ${
-              compact ? "max-h-36" : "max-h-56"
-            }`}
-          >
-            {selectedMatch.step.logs.length > 0 ? (
-              selectedMatch.step.logs.map((entry, idx) => (
-                <div key={`${idx}-${entry}`} className="flex gap-2 break-words">
-                  <span className="w-5 shrink-0 select-none text-right text-slate-500">
-                    {idx + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">{entry}</span>
-                </div>
-              ))
-            ) : (
-              <div className="text-slate-400">
-                {selectedMatch.step.status === "running"
-                  ? "Running — waiting for step output…"
-                  : selectedMatch.step.status === "pending"
-                  ? "Queued — waiting for upstream stage."
-                  : "Completed with no extra log output."}
-              </div>
-            )}
-          </div>
-        </div>
-      ) : (
+      <div
+        className={`min-h-0 flex-1 ${
+          selectedMatch && !compact ? "grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]" : "flex flex-col"
+        }`}
+      >
         <div
           data-testid="analysis-workflow-graph"
           style={{
             backgroundImage: "radial-gradient(var(--wf-dot-color, #cbd5e1) 1px, transparent 1px)",
             backgroundSize: "14px 14px",
           }}
-          className="min-h-0 flex-1 overflow-auto rounded border border-slate-200/80 bg-slate-50/70 p-3"
+          className={`min-h-0 overflow-auto rounded border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-3 ${
+            selectedMatch && compact ? "hidden" : "flex-1"
+          }`}
         >
           <div className="inline-flex min-w-full items-start" style={{ height: canvasHeight }}>
             {columns.map((col, colIdx) => {
@@ -655,7 +555,7 @@ export function AnalysisProgressTree({
                         <span className="min-w-0 truncate font-semibold text-slate-600" title={col.title}>
                           {col.title}
                         </span>
-                        <span className="shrink-0 rounded border border-sky-200 bg-sky-50 px-1 py-0.2 font-medium text-sky-700">
+                        <span className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] px-1 py-0.2 font-medium text-[var(--hw-accent-text)]">
                           Parallel
                         </span>
                       </div>
@@ -663,6 +563,7 @@ export function AnalysisProgressTree({
 
                     {col.nodes.map(({ step, y }) => {
                       const lastLog = step.logs[step.logs.length - 1];
+                      const isSelected = selectedStepId === step.id;
                       return (
                         <button
                           key={step.id}
@@ -672,7 +573,9 @@ export function AnalysisProgressTree({
                           style={{ top: y, height: nodeH }}
                           title={`Click to inspect ${step.label}`}
                           className={`group absolute inset-x-0 flex flex-col justify-between rounded-md border px-2.5 py-1.5 text-left transition ${
-                            NODE_CARD_STYLE[step.status]
+                            isSelected
+                              ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] ring-1 ring-[var(--hw-accent)]"
+                              : NODE_CARD_STYLE[step.status]
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1.5">
@@ -686,7 +589,7 @@ export function AnalysisProgressTree({
                                 {step.label}
                               </span>
                             </span>
-                            <IconChevronRight className="h-3 w-3 shrink-0 text-slate-300 transition group-hover:text-sky-600" />
+                            <IconChevronRight className="h-3 w-3 shrink-0 text-slate-300 transition group-hover:text-[var(--hw-accent)]" />
                           </div>
                           <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500">
                             <span className="truncate font-mono">
@@ -721,8 +624,8 @@ export function AnalysisProgressTree({
                                 fill="none"
                                 stroke={stroke}
                                 strokeWidth={1.75}
-                                strokeDasharray={
-                                  fromNode.step.status === "running" ? "4 3" : undefined
+                                className={
+                                  fromNode.step.status === "running" ? "hw-edge-running" : undefined
                                 }
                               />
                               <circle cx={0} cy={fromNode.cy} r={2.5} fill={stroke} />
@@ -738,7 +641,129 @@ export function AnalysisProgressTree({
             })}
           </div>
         </div>
-      )}
+
+        {selectedMatch && (
+          <div data-testid="analysis-workflow-detail" className="flex min-h-0 flex-1 flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                {compact && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStepId(null)}
+                    aria-label="Back to workflow graph"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <IconChevronLeft className="h-3 w-3" />
+                    <span>Workflow</span>
+                  </button>
+                )}
+                <IconTerminal className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <StepStatusIcon status={selectedMatch.step.status} />
+                <span className="min-w-0 truncate text-xs font-semibold text-slate-900">
+                  {selectedMatch.step.label}
+                </span>
+                {selectedMatch.parent && (
+                  <span className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                    {selectedMatch.parent.label}
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {formatDuration(selectedMatch.step) && (
+                  <span className="font-mono text-[11px] tabular-nums text-slate-500">
+                    {formatDuration(selectedMatch.step)}
+                  </span>
+                )}
+                <span
+                  className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    STATUS_BADGE_STYLE[selectedMatch.step.status]
+                  }`}
+                >
+                  {selectedMatch.step.status}
+                </span>
+                {!compact && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStepId(null)}
+                    aria-label="Back to workflow graph"
+                    className="rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-[var(--hw-subtle)]"
+                  >
+                    Hide
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {compact && allFlatNodes.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1">
+                {allFlatNodes.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => setSelectedStepId(n.id)}
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] transition ${
+                      selectedMatch.step.id === n.id
+                        ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] font-semibold text-[var(--hw-accent-text)]"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <StepStatusIcon status={n.status} />
+                    <span className="max-w-[120px] truncate">{n.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {selectedMatch.step.detail && (
+              <div className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-700">
+                {selectedMatch.step.detail}
+              </div>
+            )}
+
+            {selectedMatch.step.children && selectedMatch.step.children.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {selectedMatch.step.children.map((child) => (
+                  <button
+                    key={child.id}
+                    type="button"
+                    onClick={() => setSelectedStepId(child.id)}
+                    className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-800 hover:border-[var(--hw-accent)] hover:bg-[var(--hw-accent-soft)]"
+                  >
+                    <StepStatusIcon status={child.status} />
+                    <span>{child.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div
+              data-testid="analysis-workflow-detail-logs"
+              className={`min-h-0 flex-1 overflow-y-auto rounded-md bg-slate-950 px-3 py-2 font-mono text-[11px] leading-relaxed text-slate-100 ${
+                compact ? "max-h-36" : "max-h-56"
+              }`}
+            >
+              {selectedMatch.step.logs.length > 0 ? (
+                selectedMatch.step.logs.map((entry, idx) => (
+                  <div key={`${idx}-${entry}`} className="flex gap-2 break-words">
+                    <span className="w-5 shrink-0 select-none text-right text-slate-500">
+                      {idx + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">{entry}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="text-slate-400">
+                  {selectedMatch.step.status === "running"
+                    ? "Running — waiting for step output…"
+                    : selectedMatch.step.status === "pending"
+                    ? "Queued — waiting for upstream stage."
+                    : "Completed with no extra log output."}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -70,16 +70,31 @@ pub fn build_agent_fix_prompt(
     ledger: &HunkLedger,
     spec_names: &[String],
 ) -> String {
+    build_agent_fix_prompt_with_intro(notes, ledger, spec_names, None)
+}
+
+/// Same as `build_agent_fix_prompt`, allowing an optional custom instruction intro override.
+pub fn build_agent_fix_prompt_with_intro(
+    notes: &[ReviewNote],
+    ledger: &HunkLedger,
+    spec_names: &[String],
+    custom_intro: Option<&str>,
+) -> String {
     let index = LedgerIndex::from_ledger(ledger);
     let open_notes: Vec<&ReviewNote> = notes.iter().filter(|note| !note.resolved).collect();
 
     let mut out = String::new();
     out.push_str("# Hunkweave Agent Fix Prompt\n\n");
-    let _ = writeln!(
-        out,
-        "Please address the following {} unresolved review note(s) while preserving existing passing behavior.",
-        open_notes.len()
-    );
+    if let Some(intro) = custom_intro.map(str::trim).filter(|s| !s.is_empty()) {
+        let rendered = intro.replace("{{open_note_count}}", &open_notes.len().to_string());
+        let _ = writeln!(out, "{rendered}");
+    } else {
+        let _ = writeln!(
+            out,
+            "Please address the following {} unresolved review note(s) while preserving existing passing behavior.",
+            open_notes.len()
+        );
+    }
 
     if !spec_names.is_empty() {
         out.push_str("\n## Spec Context\n");

@@ -1,6 +1,8 @@
 mod cli_upgrade;
+mod codebase;
 mod files_and_spa;
 mod notes_and_export;
+mod prompts;
 mod review;
 
 use std::collections::HashMap;
@@ -20,8 +22,15 @@ use crate::review::Review;
 use crate::{AppState, ReviewLookupError};
 
 pub use cli_upgrade::{CliUpgradeRequest, CliUpgradeResponse, check_cli_upgrade, run_cli_upgrade};
+pub use codebase::{
+    ContextSyncRequest, ContextSyncResponse, FoldingRequest, FoldingResponse, ReviewRepoQuery,
+    StartRepoPathQuery, WalkthroughLine, WalkthroughRequest, WalkthroughResponse, WalkthroughStep,
+    generate_walkthrough, get_file_folding, get_review_context_health, get_review_repo_map,
+    get_start_context_health, get_start_repo_map, sync_context_from_review,
+};
 pub use files_and_spa::{
-    FileContextQuery, FileContextResponse, get_file_context, static_spa_handler,
+    CallSitesQuery, FileContextQuery, FileContextResponse, get_call_sites, get_file_context,
+    static_spa_handler,
 };
 pub use notes_and_export::{
     ChapterReviewedRequest, ChapterReviewedResponse, DeleteNoteResponse, ExportMarkdownResponse,
@@ -30,6 +39,10 @@ pub use notes_and_export::{
     explain_chat_stream, explain_selection, explain_selection_stream, export_agent_prompt,
     export_markdown, file_summary_stream, get_explain_widget, resolve_all_notes,
     set_chapter_reviewed, set_hunk_status, summarize_file, update_note,
+};
+pub use prompts::{
+    PromptItem, PromptsResponse, UpdatePromptRequest, list_prompts, reset_all_prompts,
+    reset_prompt, update_prompt,
 };
 pub(crate) use review::record_progress;
 pub use review::{

@@ -92,6 +92,8 @@ fn review_plan_round_trips_canonical_json_schema() {
                 rationale: "Fast deterministic hashing across runs.".to_string(),
                 hunk_ids: vec!["repo:a1b2c3d4:0".to_string()],
             }],
+            verification_questions: Vec::new(),
+            drift_alerts: Vec::new(),
             hunk_ids: vec!["repo:a1b2c3d4:0".to_string()],
             spec_refs: vec!["M1: Core Types".to_string()],
         }],

@@ -20,6 +20,7 @@ async-trait.workspace = true
 axum.workspace = true
 blake3.workspace = true
 hunkweave-ai.workspace = true
+hunkweave-ast.workspace = true
 hunkweave-core.workspace = true
 futures.workspace = true
 mime_guess.workspace = true

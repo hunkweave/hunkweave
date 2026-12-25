@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
 import {
   buildRibbonDiffModel,
@@ -9,6 +9,16 @@ import {
 import { highlightLinesSync, type HighlightedToken } from "../../lib/shiki";
 import { useTheme } from "../../lib/theme";
 import type { FileContextResponse, FileEntry, HunkEntry } from "../../types/api";
+import type { FoldRange, IdeDefinitionTarget, IdeDiagnostic } from "../../types/ideIntel";
+import {
+  computeBlockFoldRanges,
+  computeHiddenLines,
+  countFoldedVisibleLines,
+  filterVisibleFoldRanges,
+  mergeFoldRanges,
+} from "../../lib/folding";
+import { IconChevronDown, IconChevronRight } from "../ui/Icons";
+import { PeekDefinitionCard } from "./PeekDefinitionCard";
 import { renderCodeContent, renderPlainTokens } from "./diffCodeRender";
 
 export interface ThreeWayDiffViewProps {
@@ -27,6 +37,19 @@ export interface ThreeWayDiffViewProps {
     endLine: number,
     side?: "old" | "base" | "head" | "head_commit"
   ) => Promise<FileContextResponse>;
+  diagnosticsByLine?: Map<number, IdeDiagnostic[]>;
+  modifierHeld?: boolean;
+  canIdeNavigate?: boolean;
+  onLineHover?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
+  onLineHoverLeave?: () => void;
+  onLineTokenClick?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
+  peekState?: { line: number; word: string; loading: boolean; indexing?: boolean; targets: IdeDefinitionTarget[] } | null;
+  onOpenDefinitionTarget?: (target: IdeDefinitionTarget) => void;
+  onExplainPeekFunction?: (target: IdeDefinitionTarget, symbolWord: string) => void;
+  onClosePeek?: () => void;
+  foldRanges?: FoldRange[];
+  collapsedFoldStarts?: Set<number>;
+  onToggleFoldStart?: (startLine: number) => void;
 }
 
 /**
@@ -42,6 +65,19 @@ export function ThreeWayDiffView({
   highlightedRows,
   intralinePairs,
   onLoadFileContext,
+  diagnosticsByLine,
+  modifierHeld = false,
+  canIdeNavigate = false,
+  onLineHover,
+  onLineHoverLeave,
+  onLineTokenClick,
+  peekState,
+  onOpenDefinitionTarget,
+  onExplainPeekFunction,
+  onClosePeek,
+  foldRanges,
+  collapsedFoldStarts,
+  onToggleFoldStart,
 }: ThreeWayDiffViewProps) {
   const { resolved: theme } = useTheme();
   const model = useMemo(() => buildRibbonDiffModel(rows), [rows]);
@@ -102,6 +138,36 @@ export function ThreeWayDiffView({
     [highlighter, headDisplayLines, lang, shikiLangTick, theme]
   );
 
+  const visibleRightLines = useMemo(() => {
+    const set = new Set<number>();
+    model.rightLines.forEach(({ row }) => {
+      if (row.newLine != null) set.add(row.newLine);
+    });
+    return set;
+  }, [model.rightLines]);
+
+  const effectiveFoldRanges = useMemo(
+    () =>
+      mergeFoldRanges(
+        foldRanges,
+        computeBlockFoldRanges(
+          model.rightLines
+            .filter((e) => e.row.newLine != null)
+            .map((e) => ({ lineNo: e.row.newLine!, text: e.row.text }))
+        )
+      ),
+    [foldRanges, model.rightLines]
+  );
+  const activeFolds = useMemo(
+    () => filterVisibleFoldRanges(effectiveFoldRanges, visibleRightLines),
+    [effectiveFoldRanges, visibleRightLines]
+  );
+  const hiddenLines = useMemo(
+    () => computeHiddenLines(effectiveFoldRanges, collapsedFoldStarts),
+    [effectiveFoldRanges, collapsedFoldStarts]
+  );
+  const hasFoldGutter = activeFolds.size > 0 && Boolean(onToggleFoldStart);
+
   return (
     <div data-testid="three-way-diff" className="grid grid-cols-3 divide-x divide-slate-200 bg-white">
       {/* Column 1: Base (Before) */}
@@ -142,13 +208,35 @@ export function ThreeWayDiffView({
           Result (Final)
         </div>
         {model.rightLines.map(({ row, rowIndex }, idx) => {
+          if (row.newLine != null && hiddenLines.has(row.newLine)) return null;
           const isAdd = row.kind === "add";
+          const foldRange = row.newLine != null ? activeFolds.get(row.newLine) : undefined;
+          const isFoldCollapsed = row.newLine != null && Boolean(collapsedFoldStarts?.has(row.newLine));
           return (
+            <Fragment key={`3w-m-${idx}`}>
             <div
-              key={`3w-m-${idx}`}
               data-line={row.newLine ?? undefined}
               className={`flex min-h-[20px] ${isAdd ? "bg-emerald-50/90" : ""}`}
             >
+              {hasFoldGutter && (
+                <span className="flex w-5 shrink-0 select-none items-center justify-center">
+                  {foldRange && row.newLine != null && (
+                    <button
+                      type="button"
+                      aria-label={isFoldCollapsed ? `Expand block at line ${row.newLine}` : `Fold block at line ${row.newLine}`}
+                      aria-expanded={!isFoldCollapsed}
+                      onClick={() => onToggleFoldStart?.(row.newLine!)}
+                      className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-800"
+                    >
+                      {isFoldCollapsed ? (
+                        <IconChevronRight className="h-3 w-3" />
+                      ) : (
+                        <IconChevronDown className="h-3 w-3" />
+                      )}
+                    </button>
+                  )}
+                </span>
+              )}
               <span
                 className={`w-10 shrink-0 select-none border-r border-slate-200 px-1.5 text-right ${
                   isAdd ? "bg-emerald-100/60 text-emerald-700" : "text-slate-400"
@@ -156,15 +244,53 @@ export function ThreeWayDiffView({
               >
                 {row.newLine ?? ""}
               </span>
-              <div className="min-w-0 flex-1 whitespace-pre-wrap px-2 text-slate-900 [overflow-wrap:anywhere]">
+              <div
+                onMouseMove={
+                  onLineHover && row.newLine != null ? (e) => onLineHover(e, row.newLine, row.text) : undefined
+                }
+                onMouseLeave={onLineHoverLeave}
+                onClick={
+                  onLineTokenClick && row.newLine != null ? (e) => onLineTokenClick(e, row.newLine, row.text) : undefined
+                }
+                className={`min-w-0 flex-1 whitespace-pre-wrap px-2 text-slate-900 [overflow-wrap:anywhere] ${
+                  modifierHeld && canIdeNavigate && row.newLine != null ? "cursor-pointer" : ""
+                }`}
+              >
                 {renderCodeContent(
                   row.text,
                   highlightedRows?.[rowIndex],
                   intralinePairs.get(rowIndex),
-                  "rounded-xs bg-emerald-200/80 text-inherit"
+                  "rounded-xs bg-emerald-200/80 text-inherit",
+                  row.newLine != null ? diagnosticsByLine?.get(row.newLine) : undefined
                 )}
               </div>
             </div>
+            {hasFoldGutter && foldRange && isFoldCollapsed && row.newLine != null && (
+              <div className="bg-[var(--hw-subtle)]/60 px-3 py-0.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleFoldStart?.(row.newLine!)}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-2 py-0.5 font-sans text-[10px] font-medium text-slate-600 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
+                >
+                  <IconChevronRight className="h-2.5 w-2.5" />
+                  <span>{countFoldedVisibleLines(foldRange, visibleRightLines)} lines folded — click to expand</span>
+                </button>
+              </div>
+            )}
+            {peekState && row.newLine != null && peekState.line === row.newLine && (
+              <div className="px-2 py-1" data-testid="peek-definition-row">
+                <PeekDefinitionCard
+                  symbolWord={peekState.word}
+                  loading={peekState.loading}
+                  indexing={peekState.indexing}
+                  targets={peekState.targets}
+                  onOpenTarget={(t) => onOpenDefinitionTarget?.(t)}
+                  onExplainFunction={onExplainPeekFunction}
+                  onClose={() => onClosePeek?.()}
+                />
+              </div>
+            )}
+            </Fragment>
           );
         })}
       </div>

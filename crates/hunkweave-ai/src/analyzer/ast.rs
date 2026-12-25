@@ -12,10 +12,12 @@ use hunkweave_core::noise::redact_sensitive_content;
 use hunkweave_core::types::{ChapterEdge, ChapterKind, EdgeKind, HunkLedger, ReviewPlan};
 use hunkweave_core::verifier::{VerificationReport, verify_and_repair_plan};
 
+use crate::prompts::{PROMPT_AST_HYBRID, resolve_active_prompt};
 use crate::provider::{AiError, AiProvider, UNTRUSTED_DATA_RULE};
 
 use super::schema::{
-    bounded_spec_texts, build_safe_context_payload, empty_raw_plan, folded_digests, noise_label,
+    bounded_repo_conventions, bounded_spec_texts, build_safe_context_payload, empty_raw_plan,
+    folded_digests, noise_label,
     parse_raw_review_plan, review_plan_json_schema, sensitive_file_count,
 };
 use super::{
@@ -151,14 +153,8 @@ fn build_ast_hybrid_prompt(
     handwritten_digests: &[SanitizedFileDigest],
     ast_graph: &AstGraph,
 ) -> (String, String) {
-    let system = format!(
-        "You are an architectural code-review planner using verified tree-sitter AST symbol context and intra-repo static edges. \
-Group the static clusters and files into 5 to 9 causally ordered chapters (every chapter has kind \"feature\"). \
-Assign EVERY provided hunk id to a chapter (use exact hunk id strings only), propose cross-layer or cross-repo semantic edges (kind: \"semantic\"), \
-surface key_decisions, and map spec_traceability when specs are provided. \
-A `spec_texts` entry with is_excerpt=true is a cut-off excerpt of a longer document: do not report requirements as unmet only because the excerpt ends. \
-{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the ReviewPlan schema."
-    );
+    let instructions = resolve_active_prompt(PROMPT_AST_HYBRID);
+    let system = format!("{instructions}\n{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the ReviewPlan schema.");
 
     // Tier 1: compact symbols + short previews only when symbols are absent / AST-unsupported.
     let tier1_files: Vec<Value> = handwritten_digests
@@ -189,6 +185,7 @@ A `spec_texts` entry with is_excerpt=true is a cut-off excerpt of a longer docum
         "files": tier1_files,
         "commit_subjects": input.commit_subjects,
         "spec_texts": bounded_spec_texts(&input.spec_texts, MAX_SPEC_PROMPT_CHARS),
+        "repo_conventions": bounded_repo_conventions(&input.repos, 6_000),
         "folded_manifest": build_safe_context_payload(input),
         "sensitive_files": sensitive_file_count(input),
     });
@@ -226,6 +223,7 @@ A `spec_texts` entry with is_excerpt=true is a cut-off excerpt of a longer docum
         "files": tier2_files,
         "commit_subjects": input.commit_subjects,
         "spec_texts": bounded_spec_texts(&input.spec_texts, 2000),
+        "repo_conventions": bounded_repo_conventions(&input.repos, 3_000),
         "folded_manifest": tier2_manifest,
         "sensitive_files": sensitive_file_count(input),
     });

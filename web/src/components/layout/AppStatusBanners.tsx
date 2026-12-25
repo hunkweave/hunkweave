@@ -117,8 +117,16 @@ export function AppStatusBanners({
             </div>
           )}
           {analysisRunning && (
-            <div className="bg-sky-50/80 px-4 py-2 text-sky-900">
-              <div role="status" className="flex flex-wrap items-center gap-2">
+            <div className="relative overflow-hidden bg-[var(--hw-accent-soft)] px-4 py-2 text-[var(--hw-accent-text)]">
+              <div
+                aria-hidden="true"
+                className="hw-shimmer-bar pointer-events-none absolute inset-y-0 left-0 w-1/3"
+                style={{
+                  background: "linear-gradient(90deg, transparent, var(--hw-accent), transparent)",
+                  opacity: 0.14,
+                }}
+              />
+              <div role="status" className="relative flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onToggleWorkflowExpanded}

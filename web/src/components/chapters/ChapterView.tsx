@@ -12,19 +12,19 @@ import type {
 } from "../../types/api";
 import {
   FALLBACK_CHAPTER_ID,
+  buildEditorUri,
   buildFileMinimapModel,
   fileKey,
   findNextUnreviewedFocusFile,
   findPrevUnreviewedFocusFile,
   hunkEndLine,
-  hunkRefLabel,
   isFocusFileReviewed,
   isMetaHunk,
   type ChapterFileGroup,
   type FocusFileItem,
   type MinimapStyle,
 } from "../../lib/diff";
-import { renderInline } from "../../lib/markdown";
+import { isIdeHost, openInIdeEditor } from "../../lib/ideBridge";
 import { ChangeNavigatorBar } from "../diff/ChangeNavigatorBar";
 import { FileMinimap } from "../diff/FileMinimap";
 import { FileRibbonDiffView } from "../diff/FileRibbonDiffView";
@@ -32,11 +32,24 @@ import { HunkViewer, type DiffViewMode } from "../diff/HunkViewer";
 import { MarkdownFilePreview, isMarkdownPath } from "../diff/MarkdownFilePreview";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
 import { ChapterFileHeader } from "./ChapterFileHeader";
+import { ChapterStoryBrief, StoryBriefToggleButton } from "./ChapterStoryBrief";
 import { FocusCompleteCard, FocusHeaderBar, FocusNavFooter } from "./FocusReviewBar";
-import { IconCollapseAll, IconExpandAll } from "../ui/Icons";
+import { IconArrowRight, IconCheck, IconCollapseAll, IconExpandAll } from "../ui/Icons";
 import type { FileSummaryState } from "./FileSummaryDrawer";
+import type { SymbolCallSites, WalkthroughStep } from "../../types/api";
+import type {
+  FoldRange,
+  IdeDefinitionResponse,
+  IdeDefinitionTarget,
+  IdeDiagnostic,
+  IdeHoverResponse,
+  IdeReferencesResponse,
+} from "../../types/ideIntel";
+import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReviewContext";
+import type { FunctionExplainRequest } from "../../lib/functionExplain";
 
 export interface ChapterViewProps {
+  reviewId?: string;
   chapter: Chapter | null;
   chapterCount: number;
   nextChapter: Chapter | null;
@@ -83,7 +96,9 @@ export interface ChapterViewProps {
   onCreateNote: (draft: ReviewNoteDraft) => Promise<void>;
   onToggleNoteResolved: (noteId: string, resolved: boolean) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
+  onCopyNotePrompt?: (noteId: string) => Promise<void>;
   onExplainSelection: (ctx: ExplainSelectionContext) => void;
+  onExplainSelectionSlides?: (ctx: ExplainSelectionContext) => void;
   fileSummaries?: Record<string, FileSummaryState>;
   onSummarizeFile?: (repoId: string, relPath: string) => void;
   onLoadFileContext: (
@@ -94,18 +109,39 @@ export interface ChapterViewProps {
     side?: "old" | "base" | "head" | "head_commit"
   ) => Promise<FileContextResponse>;
   onLoadFullDiff: (repoId: string, path: string) => Promise<FileContextResponse>;
+  onLookupCallSites?: (
+    repoId: string,
+    filePath: string,
+    symbol: string
+  ) => Promise<SymbolCallSites>;
+  walkthroughTarget?: { repoId: string; filePath: string } | null;
+  walkthroughSteps?: WalkthroughStep[];
+  activeWalkthroughStepId?: string | null;
+  onSelectWalkthroughStep?: (stepId: string) => void;
+  foldRangesByFile?: Record<string, { ranges: FoldRange[]; source: "ide" | "ast" | "heuristic" }>;
+  diagnosticsByFile?: Record<string, IdeDiagnostic[]>;
+  canIdeNavigate?: boolean;
+  onLoadFileIntel?: (repoId: string, repoRoot: string | null | undefined, relPath: string) => void;
+  onRequestHover?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeHoverResponse | null>;
+  onRequestHoverLink?: (repoRoot: string, relPath: string, line: number, col: number, link: string) => Promise<IdeHoverResponse | null>;
+  onRequestDefinition?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeDefinitionResponse | null>;
+  onRequestReferences?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeReferencesResponse | null>;
+  onOpenDefinitionTarget?: (target: IdeDefinitionTarget) => void;
+  onOpenIdeLocation?: (repoRoot: string, relPath: string, line: number, col?: number) => void;
+  resolveSymbolContext?: (hover: IdeHoverResponse | null, symbolWord: string) => SymbolReviewContext | null;
+  onJumpToReviewHunk?: (hunkId: string) => void;
+  onMicroExplain?: MicroExplainFn;
+  onExplainFunction?: (req: FunctionExplainRequest) => void;
+  onSelectViewMode?: (mode: DiffViewMode) => void;
+  aiDockOpen?: boolean;
+  onToggleAiDock?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const RISK_BADGE: Record<RiskLevel, string> = {
   high: "border-rose-200 bg-rose-50 text-rose-800",
   medium: "border-amber-200 bg-amber-50 text-amber-800",
   low: "border-emerald-200 bg-emerald-50 text-emerald-800",
-};
-
-const SPEC_STATUS: Record<string, string> = {
-  covered: "border-emerald-200 bg-emerald-50 text-emerald-800",
-  partial: "border-amber-200 bg-amber-50 text-amber-800",
-  missing: "border-rose-200 bg-rose-50 text-rose-800",
 };
 
 function newSideEnd(hunk: HunkEntry): number {
@@ -155,7 +191,7 @@ function FileBodyWithMinimap({
       const visEnd = Math.min(bRect.height, sRect.bottom - bRect.top);
       const heightPct = Math.max(0.08, Math.min(1, (visEnd - visStart) / bRect.height));
       const topPct = Math.max(0, Math.min(1 - heightPct, visStart / bRect.height));
-      const trackH = Math.min(Math.round(bRect.height), Math.max(120, Math.round(sRect.height - 64)));
+      const trackH = Math.min(Math.round(bRect.height), Math.max(120, Math.round(sRect.height - 44)));
       setViewport((prev) =>
         Math.abs(prev.topPct - topPct) < 0.005 &&
         Math.abs(prev.heightPct - heightPct) < 0.005 &&
@@ -167,9 +203,15 @@ function FileBodyWithMinimap({
     update();
     scroller?.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update, { passive: true });
+    const ro =
+      typeof ResizeObserver !== "undefined" && bodyRef.current
+        ? new ResizeObserver(update)
+        : null;
+    if (ro && bodyRef.current) ro.observe(bodyRef.current);
     return () => {
       scroller?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
+      ro?.disconnect();
     };
   }, [minimapEnabled, scrollerRef, hunks]);
 
@@ -262,13 +304,78 @@ export function ChapterView(props: ChapterViewProps) {
   } = props;
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const focusBodyScrollRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsedFoldsByFile, setCollapsedFoldsByFile] = useState<Record<string, Set<number>>>({});
   const [markdownModeOverrides, setMarkdownModeOverrides] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [localFileSort, setLocalFileSort] = useState<"review" | "alpha">("review");
+  const [storyBriefOpen, setStoryBriefOpen] = useState(true);
+  const [focusStoryBriefOpen, setFocusStoryBriefOpen] = useState(false);
+  const [checksOpen, setChecksOpen] = useState(true);
+  const checkStorageKey = `hunkweave:verifiedChecks:${props.reviewId ?? "default"}:${chapter?.id ?? ""}`;
+  const [verifiedChecks, setVerifiedChecks] = useState<Set<string>>(() => {
+    try {
+      const raw = window.localStorage.getItem(checkStorageKey);
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(checkStorageKey);
+      setVerifiedChecks(raw ? new Set(JSON.parse(raw) as string[]) : new Set());
+    } catch {
+      setVerifiedChecks(new Set());
+    }
+  }, [checkStorageKey]);
+  const toggleVerifiedCheck = (id: string) => {
+    setVerifiedChecks((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        window.localStorage.setItem(checkStorageKey, JSON.stringify([...next]));
+      } catch {
+        // Ignore storage errors in restricted webviews.
+      }
+      return next;
+    });
+  };
   const [pendingScrollFile, setPendingScrollFile] = useState<{ key: string; nonce: number } | null>(null);
   const fileSort = controlledFileSort ?? localFileSort;
   const setFileSort = onFileSortChange ?? setLocalFileSort;
+
+  const { onLoadFileIntel, foldRangesByFile, diagnosticsByFile } = props;
+  useEffect(() => {
+    if (!onLoadFileIntel) return;
+    for (const group of files) {
+      if (group.file.is_binary || group.file.is_sensitive) continue;
+      const repo = reposById.get(group.file.repo_id);
+      onLoadFileIntel(group.file.repo_id, repo?.root, group.file.rel_path);
+    }
+  }, [files, onLoadFileIntel, reposById]);
+
+  const toggleFoldStartForFile = (fKey: string, startLine: number) => {
+    setCollapsedFoldsByFile((prev) => {
+      const curr = new Set(prev[fKey] ?? []);
+      if (curr.has(startLine)) curr.delete(startLine);
+      else curr.add(startLine);
+      return { ...prev, [fKey]: curr };
+    });
+  };
+
+  const toggleFoldAllForFile = (fKey: string, ranges: FoldRange[]) => {
+    setCollapsedFoldsByFile((prev) => {
+      const curr = prev[fKey];
+      const allFolded = ranges.length > 0 && curr != null && curr.size >= ranges.length;
+      if (allFolded) {
+        return { ...prev, [fKey]: new Set() };
+      }
+      return { ...prev, [fKey]: new Set(ranges.map((r) => r.start_line)) };
+    });
+  };
 
   useEffect(() => {
     setCollapsed(new Set());
@@ -448,7 +555,7 @@ export function ChapterView(props: ChapterViewProps) {
   };
 
   const fileListContent = (
-    <div className="space-y-4 p-4 pb-16">
+    <div className={focusMode ? "flex h-full min-h-0 flex-col" : "space-y-4 p-4 pb-16"}>
       {filesToRender.map(({ key, file, hunks }, fileIdx) => {
           const repo = reposById.get(file.repo_id) ?? undefined;
           const fileReviewed = hunks.filter((h) => reviewedHashes.has(h.content_hash)).length;
@@ -509,81 +616,121 @@ export function ChapterView(props: ChapterViewProps) {
           };
 
           const showMarkdownPreview = markdownModeOverrides[key] ?? markdownPreview;
+          const fileFolds = foldRangesByFile?.[key]?.ranges;
+          const fileCollapsedFolds = collapsedFoldsByFile[key];
+          const fileDiagnostics = diagnosticsByFile?.[key];
+          const diagnosticsCount =
+            fileDiagnostics && fileDiagnostics.length > 0
+              ? {
+                  errors: fileDiagnostics.filter((d) => d.severity === "error").length,
+                  warnings: fileDiagnostics.filter((d) => d.severity === "warning").length,
+                }
+              : undefined;
+          const allBlocksFolded = Boolean(
+            fileFolds && fileFolds.length > 0 && fileCollapsedFolds && fileCollapsedFolds.size >= fileFolds.length
+          );
+          const isFileRibbon =
+            viewMode === "ribbon" &&
+            !file.is_binary &&
+            file.noise !== "bulk_data" &&
+            file.bulk_summary === null &&
+            visibleHunks.length > 0 &&
+            !visibleHunks.some((h) => h.is_bulk_placeholder || isMetaHunk(h));
           return (
             <section
               key={key}
               data-file-key={key}
               aria-label={file.rel_path}
-              className="scroll-mt-4 rounded-lg shadow-xs"
+              className={focusMode ? "flex min-h-0 flex-1 flex-col" : "scroll-mt-4 rounded-lg shadow-xs"}
             >
-              <ChapterFileHeader
-                fileKey={key}
-                file={file}
-                hunks={hunks}
-                repo={repo}
-                multiRepo={multiRepo}
-                isCollapsed={isCollapsed}
-                fileDone={fileDone}
-                fileReviewed={fileReviewed}
-                copied={copiedKey === key}
-                openFileNotes={openFileNotes}
-                showMarkdownPreview={showMarkdownPreview}
-                summaryState={summaryState}
-                editorUriTemplate={editorUriTemplate}
-                onToggleCollapse={() => toggleCollapsed(key)}
-                onCopyPath={() => void copyFilePath(key, file.rel_path)}
-                onToggleMarkdownPreview={() =>
-                  setMarkdownModeOverrides((prev) => ({
-                    ...prev,
-                    [key]: !showMarkdownPreview,
-                  }))
-                }
-                onSummarizeFile={
-                  onSummarizeFile ? () => onSummarizeFile(file.repo_id, file.rel_path) : undefined
-                }
-                onExplainFile={triggerFileExplain}
-                onAddNote={triggerFileAddNote}
-                onToggleFileReviewed={() => {
-                  if (focusMode && currentFocusItem && onApproveFocusFile) {
-                    onApproveFocusFile(currentFocusItem);
-                    return;
+              {!focusMode && (
+                <ChapterFileHeader
+                  fileKey={key}
+                  file={file}
+                  hunks={hunks}
+                  repo={repo}
+                  multiRepo={multiRepo}
+                  isCollapsed={isCollapsed}
+                  fileDone={fileDone}
+                  fileReviewed={fileReviewed}
+                  copied={copiedKey === key}
+                  openFileNotes={openFileNotes}
+                  showMarkdownPreview={showMarkdownPreview}
+                  summaryState={summaryState}
+                  editorUriTemplate={editorUriTemplate}
+                  diagnosticsCount={diagnosticsCount}
+                  canFoldBlocks={Boolean(fileFolds && fileFolds.length > 0 && !isCollapsed && !file.is_binary)}
+                  allBlocksFolded={allBlocksFolded}
+                  showRibbonFullFileToggle={isFileRibbon}
+                  ribbonFullFile={ribbonFullFile}
+                  onToggleRibbonFullFile={onToggleRibbonFullFile}
+                  onToggleFoldAll={
+                    fileFolds ? () => toggleFoldAllForFile(key, fileFolds) : undefined
                   }
-                  const nextReviewed = !fileDone;
-                  setCollapsed((prev) => {
-                    const next = new Set(prev);
-                    if (nextReviewed) next.add(key);
-                    else next.delete(key);
-                    return next;
-                  });
-                  onToggleFileReviewed(hunks, nextReviewed);
-                  if (nextReviewed) {
-                    const nextFile = sortedFiles.slice(fileIdx + 1).find((candidate) => {
-                      if (!hideReviewed) return true;
-                      return candidate.hunks.some((h) => !reviewedHashes.has(h.content_hash));
-                    });
-                    if (nextFile) {
-                      const targetHunk =
-                        nextFile.hunks.find((h) => !reviewedHashes.has(h.content_hash)) ??
-                        nextFile.hunks[0];
-                      if (targetHunk) {
-                        onSelectHunk(targetHunk.id, false);
-                      }
-                      setPendingScrollFile((prev) => ({
-                        key: nextFile.key,
-                        nonce: (prev?.nonce ?? 0) + 1,
-                      }));
-                    } else {
-                      setPendingScrollFile((prev) => ({
-                        key,
-                        nonce: (prev?.nonce ?? 0) + 1,
-                      }));
+                  onToggleCollapse={() => toggleCollapsed(key)}
+                  onCopyPath={() => void copyFilePath(key, file.rel_path)}
+                  onToggleMarkdownPreview={() =>
+                    setMarkdownModeOverrides((prev) => ({
+                      ...prev,
+                      [key]: !showMarkdownPreview,
+                    }))
+                  }
+                  onSummarizeFile={
+                    onSummarizeFile ? () => onSummarizeFile(file.repo_id, file.rel_path) : undefined
+                  }
+                  onExplainFile={triggerFileExplain}
+                  onAddNote={triggerFileAddNote}
+                  onToggleFileReviewed={() => {
+                    if (focusMode && currentFocusItem && onApproveFocusFile) {
+                      onApproveFocusFile(currentFocusItem);
+                      return;
                     }
-                  }
-                }}
-              />
+                    const nextReviewed = !fileDone;
+                    setCollapsed((prev) => {
+                      const next = new Set(prev);
+                      if (nextReviewed) next.add(key);
+                      else next.delete(key);
+                      return next;
+                    });
+                    onToggleFileReviewed(hunks, nextReviewed);
+                    if (nextReviewed) {
+                      const nextFile = sortedFiles.slice(fileIdx + 1).find((candidate) => {
+                        if (!hideReviewed) return true;
+                        return candidate.hunks.some((h) => !reviewedHashes.has(h.content_hash));
+                      });
+                      if (nextFile) {
+                        const targetHunk =
+                          nextFile.hunks.find((h) => !reviewedHashes.has(h.content_hash)) ??
+                          nextFile.hunks[0];
+                        if (targetHunk) {
+                          onSelectHunk(targetHunk.id, false);
+                        }
+                        setPendingScrollFile((prev) => ({
+                          key: nextFile.key,
+                          nonce: (prev?.nonce ?? 0) + 1,
+                        }));
+                      } else {
+                        setPendingScrollFile((prev) => ({
+                          key,
+                          nonce: (prev?.nonce ?? 0) + 1,
+                        }));
+                      }
+                    }
+                  }}
+                />
+              )}
 
               {!isCollapsed ? (
-                <div className="overflow-hidden rounded-b-lg border border-t-0 border-slate-200 bg-white">
+                <div
+                  ref={focusMode && !isFileRibbon ? focusBodyScrollRef : undefined}
+                  className={
+                    focusMode
+                      ? isFileRibbon
+                        ? "flex min-h-0 flex-1 flex-col overflow-hidden bg-white"
+                        : "min-h-0 flex-1 overflow-y-auto bg-white"
+                      : "overflow-clip rounded-b-lg border border-t-0 border-slate-200 bg-white"
+                  }
+                >
                   {isMarkdownPath(file.rel_path) &&
                   !file.is_binary &&
                   (markdownModeOverrides[key] ?? markdownPreview) ? (
@@ -592,12 +739,7 @@ export function ChapterView(props: ChapterViewProps) {
                       hunks={hunks}
                       onLoadFileContext={props.onLoadFileContext}
                     />
-                  ) : viewMode === "ribbon" &&
-                  !file.is_binary &&
-                  file.noise !== "bulk_data" &&
-                  file.bulk_summary === null &&
-                  visibleHunks.length > 0 &&
-                  !visibleHunks.some((h) => h.is_bulk_placeholder || isMetaHunk(h)) ? (
+                  ) : isFileRibbon ? (
                     <FileRibbonDiffView
                       file={file}
                       hunks={visibleHunks}
@@ -616,11 +758,30 @@ export function ChapterView(props: ChapterViewProps) {
                       onToggleNoteResolved={props.onToggleNoteResolved}
                       onDeleteNote={props.onDeleteNote}
                       onExplainSelection={props.onExplainSelection}
+                      onExplainSelectionSlides={props.onExplainSelectionSlides}
                       onLoadFileContext={props.onLoadFileContext}
+                      repoRoot={repo?.is_readonly_cache ? null : repo?.root ?? null}
+                      diagnostics={fileDiagnostics}
+                      canIdeNavigate={props.canIdeNavigate}
+                      onRequestHover={props.onRequestHover}
+                      onRequestHoverLink={props.onRequestHoverLink}
+                      onRequestDefinition={props.onRequestDefinition}
+                      onRequestReferences={props.onRequestReferences}
+                      onOpenDefinitionTarget={props.onOpenDefinitionTarget}
+                      onOpenIdeLocation={props.onOpenIdeLocation}
+                      onLookupCallSites={props.onLookupCallSites}
+                      resolveSymbolContext={props.resolveSymbolContext}
+                      onJumpToReviewHunk={props.onJumpToReviewHunk}
+                      onMicroExplain={props.onMicroExplain}
+                      onExplainFunction={props.onExplainFunction}
+                      foldRanges={fileFolds}
+                      collapsedFoldStarts={fileCollapsedFolds}
+                      onToggleFoldStart={(line) => toggleFoldStartForFile(key, line)}
+                      fillHeight={focusMode}
                     />
                   ) : (
                     <FileBodyWithMinimap
-                      scrollerRef={scrollerRef}
+                      scrollerRef={focusMode ? focusBodyScrollRef : scrollerRef}
                       file={file}
                       hunks={visibleHunks}
                       minimapEnabled={
@@ -669,9 +830,37 @@ export function ChapterView(props: ChapterViewProps) {
                             onCreateNote={props.onCreateNote}
                             onToggleNoteResolved={props.onToggleNoteResolved}
                             onDeleteNote={props.onDeleteNote}
+                            onCopyNotePrompt={props.onCopyNotePrompt}
                             onExplainSelection={props.onExplainSelection}
+                            onExplainSelectionSlides={props.onExplainSelectionSlides}
                             onLoadFileContext={props.onLoadFileContext}
                             onLoadFullDiff={props.onLoadFullDiff}
+                            onLookupCallSites={props.onLookupCallSites}
+                            walkthroughSteps={
+                              props.walkthroughTarget &&
+                              props.walkthroughTarget.repoId === file.repo_id &&
+                              props.walkthroughTarget.filePath === file.rel_path
+                                ? props.walkthroughSteps
+                                : undefined
+                            }
+                            activeWalkthroughStepId={props.activeWalkthroughStepId}
+                            onSelectWalkthroughStep={props.onSelectWalkthroughStep}
+                            repoRoot={repo?.is_readonly_cache ? null : repo?.root ?? null}
+                            foldRanges={fileFolds}
+                            collapsedFoldStarts={fileCollapsedFolds}
+                            onToggleFoldStart={(line) => toggleFoldStartForFile(key, line)}
+                            diagnostics={fileDiagnostics}
+                            canIdeNavigate={props.canIdeNavigate}
+                            onRequestHover={props.onRequestHover}
+                            onRequestHoverLink={props.onRequestHoverLink}
+                            onRequestDefinition={props.onRequestDefinition}
+                            onRequestReferences={props.onRequestReferences}
+                            onOpenDefinitionTarget={props.onOpenDefinitionTarget}
+                            onOpenIdeLocation={props.onOpenIdeLocation}
+                            resolveSymbolContext={props.resolveSymbolContext}
+                            onJumpToReviewHunk={props.onJumpToReviewHunk}
+                            onMicroExplain={props.onMicroExplain}
+                            onExplainFunction={props.onExplainFunction}
                           />
                         );
                       })}
@@ -709,8 +898,9 @@ export function ChapterView(props: ChapterViewProps) {
               <span className="block text-[11px] uppercase tracking-wide text-slate-500">Next chapter</span>
               <span className="text-sm font-semibold text-slate-900">{nextChapter.title}</span>
             </span>
-            <span className="text-slate-500">
-              <kbd className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700">]</kbd> →
+            <span className="inline-flex items-center gap-1 text-slate-500">
+              <kbd className="rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700">]</kbd>
+              <IconArrowRight className="h-3.5 w-3.5" />
             </span>
           </button>
         )}
@@ -723,6 +913,7 @@ export function ChapterView(props: ChapterViewProps) {
       activeHunkId={activeHunkId}
       reviewedHashes={reviewedHashes}
       hidden={Boolean(drawerOpen || (focusMode && (focusComplete || !currentFocusItem)))}
+      inline={focusMode}
       bottomOffsetClass={focusMode ? "bottom-16" : "bottom-4"}
       onSelectHunk={onSelectHunk}
       onToggleHunkReviewed={props.onToggleHunkReviewed}
@@ -756,7 +947,79 @@ export function ChapterView(props: ChapterViewProps) {
     />
   );
 
+  const hasStoryBrief =
+    Boolean(isFallback && overview) ||
+    Boolean(chapter.summary) ||
+    specItems.length > 0 ||
+    chapter.key_decisions.length > 0 ||
+    Boolean(chapter.verification_questions?.length) ||
+    Boolean(chapter.drift_alerts?.length);
+
+  const storyBriefContent = hasStoryBrief ? (
+    <ChapterStoryBrief
+      chapter={chapter}
+      isFallback={isFallback}
+      overview={overview}
+      specItems={specItems}
+      hunksById={hunksById}
+      verifiedChecks={verifiedChecks}
+      checksOpen={checksOpen}
+      onToggleChecksOpen={() => setChecksOpen((v) => !v)}
+      onToggleVerifiedCheck={toggleVerifiedCheck}
+      onSelectHunk={onSelectHunk}
+      onCreateNote={props.onCreateNote}
+    />
+  ) : null;
+
   if (focusMode) {
+    const focusFile = currentFocusItem?.file ?? null;
+    const focusFileKey = focusFile ? fileKey(focusFile.repo_id, focusFile.rel_path) : "";
+    const focusHunks = currentFocusItem?.hunks ?? [];
+    const focusRepo = focusFile ? reposById.get(focusFile.repo_id) ?? undefined : undefined;
+    const focusActiveHunk =
+      focusHunks.find((h) => h.id === activeHunkId) ?? focusHunks[0] ?? null;
+    const focusSummaryState = focusFileKey ? fileSummaries?.[focusFileKey] : undefined;
+
+    const triggerFocusExplain = () => {
+      if (!focusFile || focusFile.is_sensitive || !focusActiveHunk) return;
+      const first = focusHunks[0];
+      const last = focusHunks[focusHunks.length - 1];
+      const selectedText =
+        focusHunks.length === 1
+          ? first.lines.join("\n")
+          : focusHunks.map((h) => `${h.header}\n${h.lines.join("\n")}`).join("\n\n");
+      props.onExplainSelection({
+        repoId: focusFile.repo_id,
+        filePath: focusFile.rel_path,
+        contentHash: focusActiveHunk.content_hash,
+        startLine: first.new_start,
+        endLine: hunkEndLine(last),
+        selectedText,
+        chapterSummary: chapter.summary || null,
+        symbolName: focusActiveHunk.context_hint ?? null,
+      });
+    };
+
+    const triggerFocusAddNote = () => {
+      if (!focusActiveHunk) return;
+      const alreadyEditingHere = noteComposerOpen && activeHunkId === focusActiveHunk.id;
+      onSelectHunk(focusActiveHunk.id, false);
+      props.onToggleNoteComposer(!alreadyEditingHere);
+    };
+
+    const openFocusInIde =
+      focusFile && focusRepo && !focusRepo.is_readonly_cache
+        ? () => {
+            const line = focusHunks[0]?.new_start ?? 1;
+            if (isIdeHost() && focusRepo.root) {
+              openInIdeEditor(focusRepo.root, focusFile.rel_path, line);
+            } else {
+              const uri = buildEditorUri(editorUriTemplate, focusRepo.root, focusFile.rel_path, line);
+              window.open(uri, "_blank", "noopener,noreferrer");
+            }
+          }
+        : undefined;
+
     return (
       <div data-testid="focus-review-view" className="flex h-full min-h-0 flex-col bg-slate-50">
         <FocusHeaderBar
@@ -767,12 +1030,44 @@ export function ChapterView(props: ChapterViewProps) {
           currentOverallIndex={focusCurrentIndex}
           remainingUnreviewedFiles={remainingUnreviewedFiles}
           sidebarOpen={sidebarOpen}
-          specItems={specItems}
-          hunksById={hunksById}
+          hasStoryBrief={hasStoryBrief}
+          storyBriefOpen={focusStoryBriefOpen}
+          storyBriefContent={storyBriefContent}
+          activeFile={focusFile}
+          activeFileCopied={copiedKey === focusFileKey}
+          activeFileSummaryLoading={Boolean(focusSummaryState?.loading)}
+          activeFileHasSummary={Boolean(focusSummaryState?.summary)}
+          viewMode={viewMode}
+          ribbonFullFile={ribbonFullFile}
+          aiDockOpen={props.aiDockOpen}
           onToggleSidebar={() => onToggleSidebar?.()}
-          onSelectHunk={onSelectHunk}
+          onToggleStoryBrief={() => setFocusStoryBriefOpen((v) => !v)}
+          onCopyActiveFile={
+            focusFile ? () => void copyFilePath(focusFileKey, focusFile.rel_path) : undefined
+          }
+          onSummarizeActiveFile={
+            focusFile && onSummarizeFile
+              ? () => onSummarizeFile(focusFile.repo_id, focusFile.rel_path)
+              : undefined
+          }
+          onExplainActiveFile={focusFile ? triggerFocusExplain : undefined}
+          onAddNoteActiveFile={focusFile ? triggerFocusAddNote : undefined}
+          onOpenActiveFileInIde={openFocusInIde}
+          onSelectViewMode={props.onSelectViewMode}
+          onToggleRibbonFullFile={onToggleRibbonFullFile}
+          onToggleAiDock={props.onToggleAiDock}
+          onPauseFocus={onPauseFocus}
+          onOpenSettings={props.onOpenSettings}
         />
-        <div ref={scrollerRef} data-testid="chapter-scroller" className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          ref={scrollerRef}
+          data-testid="chapter-scroller"
+          className={
+            focusComplete || !currentFocusItem
+              ? "min-h-0 flex-1 overflow-y-auto"
+              : "flex min-h-0 flex-1 flex-col overflow-hidden"
+          }
+        >
           {focusComplete || !currentFocusItem ? (
             <FocusCompleteCard
               totalFiles={focusItems.length}
@@ -791,18 +1086,19 @@ export function ChapterView(props: ChapterViewProps) {
             nextAny={focusNextAny}
             prevUnreviewed={focusPrevUnreviewed}
             nextUnreviewed={focusNextUnreviewed}
+            inlineChangeNav={navigatorBar}
             onNavigate={(item) => onNavigateFocusItem?.(item)}
             onApproveCurrent={() => onApproveFocusFile?.(currentFocusItem)}
           />
         )}
-        {navigatorBar}
       </div>
     );
   }
 
   return (
-    <div ref={scrollerRef} data-testid="chapter-scroller" className="h-full min-h-0 overflow-y-auto bg-slate-50">
-      <section className="border-b border-slate-200 bg-white px-5 py-4">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--hw-canvas)]">
+      <div ref={scrollerRef} data-testid="chapter-scroller" className="min-h-0 flex-1 overflow-y-auto">
+      <section className="border-b border-[var(--hw-border)] bg-[var(--hw-card)] px-5 py-3.5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
@@ -828,6 +1124,12 @@ export function ChapterView(props: ChapterViewProps) {
             </h1>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {hasStoryBrief && (
+              <StoryBriefToggleButton
+                open={storyBriefOpen}
+                onToggle={() => setStoryBriefOpen((v) => !v)}
+              />
+            )}
             {files.length > 1 && (
               <>
                 <div
@@ -841,7 +1143,7 @@ export function ChapterView(props: ChapterViewProps) {
                     onClick={() => setFileSort("review")}
                     className={`px-2 py-1 font-medium transition ${
                       fileSort === "review"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                         : "text-slate-600 hover:bg-slate-100"
                     }`}
                     title="Order files by suggested review flow"
@@ -854,7 +1156,7 @@ export function ChapterView(props: ChapterViewProps) {
                     onClick={() => setFileSort("alpha")}
                     className={`border-l border-slate-300 px-2 py-1 font-medium transition ${
                       fileSort === "alpha"
-                        ? "bg-slate-900 text-white"
+                        ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                         : "text-slate-600 hover:bg-slate-100"
                     }`}
                     title="Sort files alphabetically (A–Z)"
@@ -881,79 +1183,24 @@ export function ChapterView(props: ChapterViewProps) {
                 type="button"
                 onClick={() => onToggleChapterReviewed(chapter.id, !allReviewed)}
                 disabled={allHunks.length === 0}
-                className={`rounded border px-2.5 py-1 text-xs font-medium transition disabled:opacity-40 ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium transition disabled:opacity-40 ${
                   allReviewed
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                    : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                    : "border-[var(--hw-border-strong)] bg-[var(--hw-card)] text-slate-800 hover:bg-[var(--hw-subtle)]"
                 }`}
               >
-                {allReviewed ? "Chapter reviewed ✓" : "Mark chapter reviewed"}
+                {allReviewed && <IconCheck className="h-3.5 w-3.5" />}
+                <span>{allReviewed ? "Chapter reviewed" : "Mark chapter reviewed"}</span>
               </button>
             )}
           </div>
         </div>
 
-        {isFallback && overview && (
-          <p className="mt-2 text-sm leading-relaxed text-slate-700">{renderInline(overview)}</p>
-        )}
-        {chapter.summary && (
-          <p className="mt-2 text-sm leading-relaxed text-slate-700">{renderInline(chapter.summary)}</p>
-        )}
-
-        {specItems.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Spec</span>
-            {specItems.map((spec) => (
-              <span
-                key={spec.requirement}
-                className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs ${
-                  SPEC_STATUS[spec.status] ?? "border-indigo-200 bg-indigo-50 text-indigo-800"
-                }`}
-              >
-                {spec.requirement}
-                <span className="text-[10px] uppercase opacity-80">{spec.status}</span>
-              </span>
-            ))}
-          </div>
-        )}
-
-        {chapter.key_decisions.length > 0 && (
-          <div className="mt-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Key decisions to check
-            </div>
-            <div className="mt-1.5 grid gap-2 md:grid-cols-2 2xl:grid-cols-3">
-              {chapter.key_decisions.map((card, idx) => (
-                <div key={`${card.title}-${idx}`} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-                  <div className="text-xs font-semibold text-slate-900">{renderInline(card.title)}</div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-700">{renderInline(card.rationale)}</p>
-                  {card.hunk_ids.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {card.hunk_ids.map((hunkId) => {
-                        const match = hunksById.get(hunkId);
-                        if (!match) return null;
-                        return (
-                          <button
-                            key={hunkId}
-                            type="button"
-                            title={match.file.rel_path}
-                            onClick={() => onSelectHunk(hunkId, true)}
-                            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[11px] text-sky-700 hover:border-sky-500 hover:bg-sky-50"
-                          >
-                            {hunkRefLabel(match.file, match.hunk)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {storyBriefOpen && storyBriefContent}
       </section>
 
       {fileListContent}
+      </div>
       {navigatorBar}
     </div>
   );

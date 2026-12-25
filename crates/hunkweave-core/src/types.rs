@@ -354,6 +354,32 @@ pub struct DecisionCard {
     pub hunk_ids: Vec<String>,
 }
 
+/// Actionable yes/no verification check generated for a review chapter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VerificationQuestion {
+    pub id: String,
+    pub question: String,
+    #[serde(default)]
+    pub risk_area: String,
+    #[serde(default)]
+    pub hunk_ids: Vec<String>,
+}
+
+/// Convention or architecture drift warning detected against repo context files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct DriftAlert {
+    pub title: String,
+    pub detail: String,
+    #[serde(default)]
+    pub rule_source: String,
+    #[serde(default)]
+    pub severity: String,
+    #[serde(default)]
+    pub hunk_ids: Vec<String>,
+}
+
 /// Cohesive review chapter in the System Map and Guided Walkthrough.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -368,6 +394,10 @@ pub struct Chapter {
     pub summary: String,
     #[serde(default)]
     pub key_decisions: Vec<DecisionCard>,
+    #[serde(default)]
+    pub verification_questions: Vec<VerificationQuestion>,
+    #[serde(default)]
+    pub drift_alerts: Vec<DriftAlert>,
     #[serde(default)]
     pub hunk_ids: Vec<String>,
     #[serde(default)]

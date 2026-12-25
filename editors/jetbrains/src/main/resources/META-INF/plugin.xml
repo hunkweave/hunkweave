@@ -60,5 +60,23 @@
                 description="Add the current editor selection, including unsaved edits, to Hunkweave">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
+        <action id="Hunkweave.ExplainSelection"
+                class="dev.hunkweave.jetbrains.ExplainInHunkweaveAction"
+                text="Explain Selection in Hunkweave"
+                description="Send the selected lines or current line to Hunkweave's AI Copilot dock">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="Hunkweave.AddNote"
+                class="dev.hunkweave.jetbrains.AddNoteInHunkweaveAction"
+                text="Add Hunkweave Review Note"
+                description="Open a review note in Hunkweave anchored at the selected lines">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="Hunkweave.WalkthroughFile"
+                class="dev.hunkweave.jetbrains.WalkthroughInHunkweaveAction"
+                text="Walkthrough This File in Hunkweave"
+                description="Open Hunkweave's line-mapped Walkthrough tab for this file">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
     </actions>
 </idea-plugin>

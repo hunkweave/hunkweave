@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { HighlighterCore } from "shiki/core";
 import * as shikiLib from "../../lib/shiki";
@@ -543,7 +543,7 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
     ).toBe("vscode://file//repo/src/a%3Fx%3D1%23y.ts:12");
   });
 
-  it("positions selection action toolbar with absolute coordinates inside the hunk container", () => {
+  it("positions selection action toolbar fixed inside the viewport even when a large selection starts off-screen", () => {
     render(<HunkViewer {...makeProps()} />);
     const table = document.querySelector("table")!;
     const cell = table.querySelector("td:last-child")!;
@@ -556,20 +556,21 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
         getRangeAt: () => ({
           startContainer: cell,
           endContainer: cell,
-          getBoundingClientRect: () => ({ top: 120, bottom: 140, right: 320, left: 100, width: 220, height: 20 }),
+          getBoundingClientRect: () => ({ top: -400, bottom: 260, right: 320, left: 100, width: 220, height: 660 }),
         }),
       }) as unknown as Selection) as typeof window.getSelection;
 
     try {
       fireEvent.mouseUp(table);
       const toolbar = screen.getByRole("toolbar", { name: "Selection actions" });
-      expect(toolbar.style.position).toBe("absolute");
+      expect(toolbar.style.position).toBe("fixed");
+      expect(parseFloat(toolbar.style.top)).toBeGreaterThanOrEqual(52);
     } finally {
       window.getSelection = origGetSelection;
     }
   });
 
-  it("renders interactive scroll-synced Ribbon diff view with hover status and click-to-align", () => {
+  it("renders interactive scroll-synced Ribbon diff view without redundant header strip and with click-to-align", () => {
     const { container } = render(<HunkViewer {...makeProps({ viewMode: "ribbon" })} />);
     const ribbon = screen.getByTestId("ribbon-diff");
     expect(ribbon).toBeInTheDocument();
@@ -579,10 +580,8 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
     ) as SVGPathElement;
     expect(connectorBtn).not.toBeNull();
     expect(connectorBtn.getAttribute("d")).toContain("C ");
-    expect(screen.getByTestId("ribbon-status")).toHaveTextContent("");
-
-    fireEvent.mouseEnter(connectorBtn);
-    expect(screen.getByTestId("ribbon-status")).toHaveTextContent("Modified · −1 / +1");
+    expect(screen.queryByTestId("ribbon-status")).toBeNull();
+    expect(connectorBtn.querySelector("title")?.textContent).toContain("Modified · −1 / +1");
 
     const scroller = screen.getByTestId("ribbon-scroller");
     const leftPane = screen.getByTestId("ribbon-left-pane");
@@ -763,5 +762,202 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
     const headCol = threeWay.children[2] as HTMLElement;
     expect(within(headCol).getByText("unchanged_one();").closest(".flex")).not.toHaveClass("bg-amber-50/90");
     expect(within(headCol).getByText("unchanged_two();").closest(".flex")).not.toHaveClass("bg-amber-50/90");
+  });
+
+  it("folds and expands code blocks in unified diff with an inline summary pill", () => {
+    const onToggleFoldStart = vi.fn();
+    const base = makeProps();
+    base.hunk = {
+      ...base.hunk,
+      old_start: 1,
+      old_count: 4,
+      new_start: 1,
+      new_count: 4,
+      lines: [" fn run() {", "  if (ok) {", "   work();", "  }"],
+    };
+    const foldRanges = [{ start_line: 1, end_line: 4, kind: "function", label: "fn run()" }];
+
+    const { rerender } = render(
+      <HunkViewer
+        {...base}
+        foldRanges={foldRanges}
+        collapsedFoldStarts={new Set()}
+        onToggleFoldStart={onToggleFoldStart}
+      />
+    );
+    expect(screen.getByText("work();")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Fold block at line 1" }));
+    expect(onToggleFoldStart).toHaveBeenCalledWith(1);
+
+    rerender(
+      <HunkViewer
+        {...base}
+        foldRanges={foldRanges}
+        collapsedFoldStarts={new Set([1])}
+        onToggleFoldStart={onToggleFoldStart}
+      />
+    );
+    expect(screen.queryByText("work();")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /3 lines folded — click to expand/i }));
+    expect(onToggleFoldStart).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders inline diagnostic wavy underlines and gutter marker tooltip", () => {
+    const base = makeProps();
+    base.hunk = {
+      ...base.hunk,
+      old_start: 1,
+      old_count: 1,
+      new_start: 1,
+      new_count: 1,
+      lines: ["+let bad = missing_fn();"],
+    };
+    render(
+      <HunkViewer
+        {...base}
+        diagnostics={[
+          {
+            line: 1,
+            startCol: 11,
+            endCol: 21,
+            severity: "error",
+            message: "Cannot find function missing_fn",
+            source: "rustc",
+          },
+        ]}
+      />
+    );
+    const diagSpan = screen.getByText("missing_fn");
+    expect(diagSpan).toHaveClass("decoration-wavy", "decoration-rose-500");
+    expect(diagSpan).toHaveAttribute("title", "Cannot find function missing_fn");
+  });
+
+  it("prefers semantic IDE references inside Blast radius when available", async () => {
+    const onOpenDefinitionTarget = vi.fn();
+    const onLookupCallSites = vi.fn();
+    const onRequestReferences = vi.fn().mockResolvedValue({
+      symbol: "verify_token",
+      truncated: false,
+      references: [
+        {
+          repoRelPath: "src/routes.rs",
+          absPath: "/repo/src/routes.rs",
+          line: 42,
+          column: 5,
+          snippet: "verify_token(&tok)?;",
+        },
+      ],
+    });
+    const base = makeProps({ onLookupCallSites });
+    render(
+      <HunkViewer
+        {...base}
+        repoRoot="/repo"
+        onRequestReferences={onRequestReferences}
+        onOpenDefinitionTarget={onOpenDefinitionTarget}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Blast radius" }));
+    expect(await screen.findByText("IDE semantic")).toBeInTheDocument();
+    expect(onLookupCallSites).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /src\/routes\.rs:42/ }));
+    expect(onOpenDefinitionTarget).toHaveBeenCalledWith({
+      repoRelPath: "src/routes.rs",
+      absPath: "/repo/src/routes.rs",
+      line: 42,
+      column: 5,
+    });
+  });
+
+  it("opens blast radius panel from hover Usages action even when hunk.context_hint is null", async () => {
+    vi.useFakeTimers();
+    try {
+      const origCaret = document.caretRangeFromPoint;
+      const lineText = "let total = compute_sum(items);";
+      document.caretRangeFromPoint = () => {
+        const td = document.querySelector("td.whitespace-pre");
+        const textNode = td?.firstChild?.firstChild ?? td?.firstChild ?? null;
+        if (!textNode) return null;
+        const r = document.createRange();
+        r.setStart(textNode, 14);
+        r.setEnd(textNode, 14);
+        return r;
+      };
+      const onRequestHover = vi.fn().mockResolvedValue({
+        symbolName: "compute_sum",
+        signature: "fn compute_sum(items: &[i32]) -> i32",
+        docsHtml: "<div><b>fn compute_sum</b><p>Sums items.</p></div>",
+      });
+      const onRequestReferences = vi.fn().mockResolvedValue({
+        symbol: "compute_sum",
+        truncated: false,
+        references: [
+          {
+            repoRelPath: "src/main.rs",
+            absPath: "/repo/src/main.rs",
+            line: 88,
+            column: 10,
+            snippet: "compute_sum(&data)",
+          },
+        ],
+      });
+      const base = makeProps();
+      base.hunk = {
+        ...base.hunk,
+        context_hint: null,
+        old_start: 1,
+        old_count: 1,
+        new_start: 1,
+        new_count: 1,
+        lines: [`+${lineText}`],
+      };
+
+      render(
+        <HunkViewer
+          {...base}
+          repoRoot="/repo"
+          onRequestHover={onRequestHover}
+          onRequestReferences={onRequestReferences}
+        />
+      );
+
+      const codeCell = screen.getByText(lineText).closest("td")!;
+      fireEvent.mouseMove(codeCell, { clientX: 50, clientY: 10 });
+      // Before 550ms dwell delay: nothing requested or shown.
+      await vi.advanceTimersByTimeAsync(300);
+      expect(onRequestHover).not.toHaveBeenCalled();
+
+      // After 550ms dwell delay: popover opens with docs, no duplicate plain signature <pre>.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(onRequestHover).toHaveBeenCalledTimes(1);
+      const popover = screen.getByTestId("code-intel-popover");
+      expect(popover).toBeInTheDocument();
+      expect(popover.querySelector("pre")).toBeNull();
+
+      // Click outside closes popover.
+      fireEvent.mouseDown(document.body);
+      expect(screen.queryByTestId("code-intel-popover")).toBeNull();
+
+      // Re-open and click Usages — panel opens even though hunk.context_hint is null!
+      fireEvent.mouseMove(codeCell, { clientX: 50, clientY: 10 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      const popover2 = screen.getByTestId("code-intel-popover");
+      await act(async () => {
+        fireEvent.click(within(popover2).getByRole("button", { name: "Usages" }));
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("blast-radius-panel")).toBeInTheDocument();
+      expect(screen.getByText("src/main.rs:88")).toBeInTheDocument();
+
+      document.caretRangeFromPoint = origCaret;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

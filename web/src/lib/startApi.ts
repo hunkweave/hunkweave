@@ -1,5 +1,5 @@
 import { fetchProviderModels, requestJson } from "./api";
-import type { FileEntry } from "../types/api";
+import type { FileEntry, RepoContextHealth, RepoMap } from "../types/api";
 import type {
   DiffSize,
   ForkContextPreview,
@@ -54,6 +54,8 @@ export interface StartApi {
     repo_id: string;
     rel_path: string;
   }): Promise<{ file: FileEntry }>;
+  getRepoMap?(path: string): Promise<RepoMap>;
+  getContextHealth?(path: string): Promise<RepoContextHealth>;
 }
 
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
@@ -116,6 +118,12 @@ export function createStartApi(): StartApi {
     listOpenPrs: (path) => requestJson<OpenPr[]>("/api/prs/open", post({ path })),
     getProviderModels: (provider, refresh = false) => fetchProviderModels(provider, refresh),
     previewFileDiff: (req) => requestJson<{ file: FileEntry }>("/api/start/preview/file", post(req)),
+    getRepoMap: (path) =>
+      requestJson<RepoMap>(`/api/start/repo-map?${new URLSearchParams({ path }).toString()}`),
+    getContextHealth: (path) =>
+      requestJson<RepoContextHealth>(
+        `/api/start/context-health?${new URLSearchParams({ path }).toString()}`
+      ),
   };
 }
 

@@ -12,10 +12,14 @@ use hunkweave_core::noise::redact_sensitive_content;
 use hunkweave_core::types::{EdgeKind, ReviewPlan};
 use hunkweave_core::verifier::{VerificationReport, verify_and_repair_plan};
 
+use crate::prompts::{
+    PROMPT_DIGEST_MAP_BATCH, PROMPT_DIGEST_REDUCE, PROMPT_DIGEST_SINGLE_PASS, resolve_active_prompt,
+};
 use crate::provider::{AiError, AiProvider, UNTRUSTED_DATA_RULE};
 
 use super::schema::{
-    bounded_spec_texts, build_safe_context_payload, empty_raw_plan, map_batch_schema,
+    bounded_repo_conventions, bounded_spec_texts, build_safe_context_payload, empty_raw_plan,
+    map_batch_schema,
     parse_raw_review_plan, review_plan_json_schema, sensitive_file_count,
 };
 use super::{
@@ -487,13 +491,8 @@ fn build_map_prompt(
     batch_num: usize,
     total_batches: usize,
 ) -> (String, String) {
-    let system = format!(
-        "You are a senior code reviewer summarizing a batch of sanitized diff digests. \
-Identify per-file/hunk intent, subsystem, risk signals (schema, auth, concurrency, public API, state/math), \
-and cross-file references. Return one file_summaries entry per file, echoing its repo_id and rel_path exactly. \
-Lines reading `... (N diff lines omitted) ...` mark diff lines left out for size. \
-{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the schema."
-    );
+    let instructions = resolve_active_prompt(PROMPT_DIGEST_MAP_BATCH);
+    let system = format!("{instructions}\n{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the schema.");
 
     let payload = serde_json::to_string(batch).unwrap_or_else(|_| "[]".to_string());
     let user = format!(
@@ -575,14 +574,8 @@ fn build_digest_reduce_prompt(
     handwritten_digests: &[SanitizedFileDigest],
     batch_summaries: &[Value],
 ) -> (String, String) {
-    let system = format!(
-        "You are an architectural code-review planner. Synthesize all batch summaries into 5 to 9 cohesive, causally ordered chapters (every chapter has kind \"feature\"). \
-The `files` table is authoritative: it lists every hand-written file as (repo_id, rel_path) with the hunk ids that belong to it. \
-Entries in `batch_summaries[].file_summaries[]` describe those files and are matched by the same (repo_id, rel_path) pair; files sharing a rel_path in different repos are different files. \
-Assign EVERY hunk id listed in `files[].hunk_ids` to exactly one chapter using the exact id strings, add semantic edges (kind \"semantic\") between related chapters, surface key_decisions, and map spec_traceability when specs are provided. \
-A `spec_texts` entry with is_excerpt=true is a cut-off excerpt of a longer document (total_chars gives its full length): do not report requirements as unmet only because the excerpt ends. \
-{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the ReviewPlan schema."
-    );
+    let instructions = resolve_active_prompt(PROMPT_DIGEST_REDUCE);
+    let system = format!("{instructions}\n{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the ReviewPlan schema.");
 
     let files: Vec<Value> = handwritten_digests
         .iter()
@@ -601,6 +594,7 @@ A `spec_texts` entry with is_excerpt=true is a cut-off excerpt of a longer docum
         "batch_summaries": batch_summaries,
         "commit_subjects": input.commit_subjects,
         "spec_texts": bounded_spec_texts(&input.spec_texts, MAX_SPEC_PROMPT_CHARS),
+        "repo_conventions": bounded_repo_conventions(&input.repos, 6_000),
         "folded_manifest": build_safe_context_payload(input),
         "sensitive_files": sensitive_file_count(input),
     });
@@ -612,14 +606,8 @@ fn build_digest_single_pass_prompt(
     input: &AnalysisInput,
     handwritten_digests: &[SanitizedFileDigest],
 ) -> (String, String) {
-    let system = format!(
-        "You are an architectural code-review planner analyzing the complete sanitized diff in one pass. \
-Organize all changes into 5 to 9 cohesive, causally ordered chapters (every chapter has kind \"feature\"). \
-The `files` table is authoritative: it lists every hand-written file as (repo_id, rel_path), its `hunk_ids`, and its sanitized diff `hunks`. \
-Assign EVERY hunk id listed in `files[].hunk_ids` to exactly one chapter using the exact id strings, add semantic edges (kind \"semantic\") between related chapters, surface key_decisions, and map spec_traceability when specs are provided. \
-A `spec_texts` entry with is_excerpt=true is a cut-off excerpt of a longer document (total_chars gives its full length): do not report requirements as unmet only because the excerpt ends. \
-{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the ReviewPlan schema."
-    );
+    let instructions = resolve_active_prompt(PROMPT_DIGEST_SINGLE_PASS);
+    let system = format!("{instructions}\n{UNTRUSTED_DATA_RULE} Return ONLY valid JSON matching the ReviewPlan schema.");
 
     let files: Vec<Value> = handwritten_digests
         .iter()
@@ -638,6 +626,7 @@ A `spec_texts` entry with is_excerpt=true is a cut-off excerpt of a longer docum
         "files": files,
         "commit_subjects": input.commit_subjects,
         "spec_texts": bounded_spec_texts(&input.spec_texts, MAX_SPEC_PROMPT_CHARS),
+        "repo_conventions": bounded_repo_conventions(&input.repos, 6_000),
         "folded_manifest": build_safe_context_payload(input),
         "sensitive_files": sensitive_file_count(input),
     });

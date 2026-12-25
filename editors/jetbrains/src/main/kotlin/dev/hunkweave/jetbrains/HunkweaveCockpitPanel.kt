@@ -3,6 +3,7 @@ package dev.hunkweave.jetbrains
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.ide.BrowserUtil
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
@@ -17,6 +18,7 @@ import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.actions.diff.ShowDiffAction
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.JBColor
+import com.intellij.ui.JBSplitter
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
 import com.intellij.ui.jcef.JBCefBrowserBase
@@ -47,6 +49,15 @@ private data class PendingContextFork(
     val item: Map<String, String>
 )
 
+private data class NativeFileRequest(
+    val repoRoot: String,
+    val relPath: String,
+    val line: Int,
+    val reviewId: String? = null,
+    val repoId: String? = null,
+    val rangeLabel: String? = null
+)
+
 class HunkweaveCockpitPanel(
     private val project: Project,
     initialPath: String = "/"
@@ -55,6 +66,7 @@ class HunkweaveCockpitPanel(
     private val gson = Gson()
     private val server = HunkweaveServerService.getInstance(project)
     private val noteMarkers = HunkweaveReviewNoteMarkers.getInstance(project)
+    private val intelligence = HunkweaveIdeIntelligenceService(project)
     private val streamCancels = ConcurrentHashMap<String, AtomicBoolean>()
     private val reviewIds = ConcurrentHashMap.newKeySet<String>()
     private val contextLock = Any()
@@ -65,6 +77,11 @@ class HunkweaveCockpitPanel(
     private var detachRequestHandler: (() -> Unit)? = null
     private var jcefBrowser: JBCefBrowser? = null
     private var jsQuery: JBCefJSQuery? = null
+    private var jcefComponent: JComponent? = null
+    private var nativeDiffHost: HunkweaveNativeDiffHost? = null
+    private var diffSplitter: JBSplitter? = null
+    @Volatile private var diffSurfaceMode: String = "web"
+    @Volatile private var pendingNativeFile: NativeFileRequest? = null
     @Volatile private var webReady = false
     private var pendingNoteFocus: Map<String, String?>? = null
 
@@ -72,7 +89,9 @@ class HunkweaveCockpitPanel(
     private var currentInitialPath: String = initialPath
 
     private val executeJs: ((String) -> Unit)?
+    private val rootContainer = JPanel(BorderLayout())
     val component: JComponent
+        get() = rootContainer
 
     init {
         HunkweaveReviewNoteMarkers.reviewIdFromRoute(initialPath)?.let {
@@ -88,17 +107,16 @@ class HunkweaveCockpitPanel(
         val pair = jcefAttempt.getOrNull()
         if (pair == null) {
             executeJs = null
-            component = JPanel(BorderLayout()).apply {
-                add(
-                    JLabel(
-                        "JCEF embedded browser is unavailable in this IDE runtime. Enable the bundled Web Browser (JCEF) plugin.",
-                        SwingConstants.CENTER
-                    ),
-                    BorderLayout.CENTER
-                )
-            }
+            rootContainer.add(
+                JLabel(
+                    "JCEF embedded browser is unavailable in this IDE runtime. Enable the bundled Web Browser (JCEF) plugin.",
+                    SwingConstants.CENTER
+                ),
+                BorderLayout.CENTER
+            )
         } else {
-            component = pair.first
+            jcefComponent = pair.first
+            rootContainer.add(pair.first, BorderLayout.CENTER)
             executeJs = pair.second
         }
     }
@@ -169,6 +187,7 @@ class HunkweaveCockpitPanel(
         val reviewId = HunkweaveReviewNoteMarkers.reviewIdFromRoute(path)
         if (reviewId == null) {
             noteMarkers.activateReview(null)
+            setDiffSurface("web")
         } else {
             reviewIds.add(reviewId)
             noteMarkers.activateReview(reviewId)
@@ -321,7 +340,51 @@ class HunkweaveCockpitPanel(
                 val repoRoot = msg.get("repoRoot")?.asString ?: return
                 val relPath = msg.get("relPath")?.asString ?: return
                 val line = runCatching { msg.get("line")?.asInt }.getOrNull() ?: 1
-                openWorkspaceFile(repoRoot, relPath, line)
+                val column = runCatching { msg.get("column")?.asInt }.getOrNull() ?: 1
+                openWorkspaceFile(repoRoot, relPath, line, column)
+            }
+
+            "open-abs-file" -> {
+                val absPath = msg.get("absPath")?.asString ?: return
+                val line = runCatching { msg.get("line")?.asInt }.getOrNull() ?: 1
+                val column = runCatching { msg.get("column")?.asInt }.getOrNull() ?: 1
+                openAbsoluteFileIfProjectOrLibrary(absPath, line, column)
+            }
+
+            "ide-intel-request" -> {
+                val id = msg.get("id")?.asString ?: return
+                val method = msg.get("method")?.asString ?: return
+                val paramsObj = msg.getAsJsonObject("params")
+                val paramsMap = mutableMapOf<String, Any?>()
+                paramsObj?.entrySet()?.forEach { (k, v) ->
+                    paramsMap[k] = when {
+                        v.isJsonNull -> null
+                        v.isJsonPrimitive && v.asJsonPrimitive.isNumber -> v.asNumber
+                        v.isJsonPrimitive && v.asJsonPrimitive.isBoolean -> v.asBoolean
+                        v.isJsonPrimitive -> v.asString
+                        else -> v.toString()
+                    }
+                }
+                ApplicationManager.getApplication().executeOnPooledThread {
+                    val responseMap = try {
+                        val payload = intelligence.handle(method, paramsMap)
+                        mapOf(
+                            "type" to "ide-intel-response",
+                            "id" to id,
+                            "ok" to true,
+                            "payload" to payload
+                        )
+                    } catch (t: Throwable) {
+                        log.debug("IDE intelligence request '$method' failed", t)
+                        mapOf(
+                            "type" to "ide-intel-response",
+                            "id" to id,
+                            "ok" to false,
+                            "error" to (t.message ?: t.toString())
+                        )
+                    }
+                    postToWeb(gson.toJson(responseMap))
+                }
             }
 
             "code-action" -> {
@@ -338,6 +401,71 @@ class HunkweaveCockpitPanel(
                 val repoRoot = msg.get("repoRoot")?.asString ?: return
                 val relPath = msg.get("relPath")?.asString ?: return
                 openNativeDiff(repoRoot, relPath)
+            }
+
+            "open-external-url" -> {
+                val url = msg.get("url")?.asString?.trim() ?: return
+                if (url.startsWith("https://") || url.startsWith("http://")) {
+                    ApplicationManager.getApplication().invokeLater {
+                        BrowserUtil.browse(url)
+                    }
+                }
+            }
+
+            "set-diff-surface" -> {
+                val mode = msg.get("mode")?.asString ?: return
+                if (mode == "web" || mode == "native") setDiffSurface(mode)
+            }
+
+            "native-diff-open-file" -> {
+                val repoRoot = msg.get("repoRoot")?.asString ?: return
+                val relPath = msg.get("relPath")?.asString ?: return
+                val line = runCatching { msg.get("line")?.asInt }.getOrNull() ?: 1
+                val reviewId = msg.get("reviewId")?.takeIf { !it.isJsonNull }?.asString
+                val repoId = msg.get("repoId")?.takeIf { !it.isJsonNull }?.asString
+                val rangeLabel = msg.get("rangeLabel")?.takeIf { !it.isJsonNull }?.asString
+                val req = NativeFileRequest(repoRoot, relPath, line, reviewId, repoId, rangeLabel)
+                pendingNativeFile = req
+                ApplicationManager.getApplication().invokeLater {
+                    if (disposed.get() || project.isDisposed) return@invokeLater
+                    ensureNativeDiffHost()?.showFile(
+                        req.repoRoot,
+                        req.relPath,
+                        req.line,
+                        req.reviewId,
+                        req.repoId,
+                        req.rangeLabel
+                    )
+                }
+            }
+
+            "native-diff-walkthrough" -> {
+                val repoRoot = msg.get("repoRoot")?.asString
+                val relPath = msg.get("relPath")?.asString
+                val activeStepId = msg.get("activeStepId")?.takeIf { !it.isJsonNull }?.asString
+                val stepsArr = msg.getAsJsonArray("steps")
+                val parsedSteps = if (repoRoot == null || relPath == null || stepsArr == null || stepsArr.size() == 0) {
+                    null
+                } else {
+                    stepsArr.mapNotNull { el ->
+                        if (!el.isJsonObject) return@mapNotNull null
+                        val obj = el.asJsonObject
+                        val id = obj.get("id")?.asString ?: return@mapNotNull null
+                        val index = runCatching { obj.get("index")?.asInt }.getOrNull() ?: 0
+                        val startLine = runCatching { obj.get("startLine")?.asInt }.getOrNull() ?: 1
+                        val endLine = runCatching { obj.get("endLine")?.asInt }.getOrNull() ?: startLine
+                        val title = obj.get("title")?.asString.orEmpty()
+                        NativeWalkthroughStep(id, index, startLine, endLine, title)
+                    }
+                }
+                ApplicationManager.getApplication().invokeLater {
+                    if (disposed.get() || project.isDisposed) return@invokeLater
+                    if (repoRoot == null || relPath == null || parsedSteps == null) {
+                        nativeDiffHost?.clearWalkthrough()
+                    } else {
+                        ensureNativeDiffHost()?.updateWalkthrough(repoRoot, relPath, activeStepId, parsedSteps)
+                    }
+                }
             }
 
             "review-progress" -> {
@@ -379,6 +507,87 @@ class HunkweaveCockpitPanel(
                 noteMarkers.updateReviewNotes(reviewId, markers)
             }
         }
+    }
+
+    private fun ensureNativeDiffHost(): HunkweaveNativeDiffHost? {
+        if (disposed.get()) return null
+        val existing = nativeDiffHost
+        if (existing != null) return existing
+        val created = HunkweaveNativeDiffHost(
+            project = project,
+            parentDisposable = this,
+            onWalkthroughStepClicked = { stepId ->
+                postToWeb(gson.toJson(mapOf("type" to "native-walkthrough-step", "stepId" to stepId)))
+            },
+            onCaretLineChanged = { repoRoot, relPath, line ->
+                postToWeb(
+                    gson.toJson(
+                        mapOf(
+                            "type" to "native-caret-changed",
+                            "repoRoot" to repoRoot,
+                            "relPath" to relPath,
+                            "line" to line
+                        )
+                    )
+                )
+            }
+        )
+        nativeDiffHost = created
+        return created
+    }
+
+    private fun setDiffSurface(mode: String) {
+        if (diffSurfaceMode == mode) return
+        diffSurfaceMode = mode
+        ApplicationManager.getApplication().invokeLater {
+            if (disposed.get() || project.isDisposed) return@invokeLater
+            val webComp = jcefComponent ?: return@invokeLater
+            rootContainer.removeAll()
+            if (mode == "native") {
+                val host = ensureNativeDiffHost()
+                if (host != null) {
+                    val splitter = diffSplitter ?: JBSplitter(false, 0.36f).also {
+                        it.setHonorComponentsMinimumSize(false)
+                        diffSplitter = it
+                    }
+                    splitter.firstComponent = webComp
+                    splitter.secondComponent = host.component
+                    rootContainer.add(splitter, BorderLayout.CENTER)
+                    pendingNativeFile?.let { req ->
+                        host.showFile(req.repoRoot, req.relPath, req.line, req.reviewId, req.repoId, req.rangeLabel)
+                    }
+                } else {
+                    rootContainer.add(webComp, BorderLayout.CENTER)
+                }
+            } else {
+                diffSplitter?.firstComponent = null
+                diffSplitter?.secondComponent = null
+                rootContainer.add(webComp, BorderLayout.CENTER)
+            }
+            rootContainer.revalidate()
+            rootContainer.repaint()
+        }
+    }
+
+    fun dispatchNativeEditorAction(
+        action: String,
+        absPath: String,
+        startLine: Int,
+        endLine: Int,
+        selectedText: String
+    ) {
+        postToWeb(
+            gson.toJson(
+                mapOf(
+                    "type" to "native-editor-action",
+                    "action" to action,
+                    "absPath" to absPath,
+                    "startLine" to startLine,
+                    "endLine" to endLine,
+                    "selectedText" to selectedText
+                )
+            )
+        )
     }
 
     fun focusNote(noteId: String, hunkId: String?, contentHash: String?) {
@@ -439,7 +648,7 @@ class HunkweaveCockpitPanel(
         )
     }
 
-    private fun openWorkspaceFile(repoRoot: String, relPath: String, line: Int) {
+    private fun openWorkspaceFile(repoRoot: String, relPath: String, line: Int, column: Int = 1) {
         val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(repoRoot, relPath) ?: run {
             log.warn("Refusing to open path outside repository root: $relPath")
             return
@@ -451,7 +660,22 @@ class HunkweaveCockpitPanel(
                 log.warn("Could not find file in local filesystem: $absPath")
                 return@invokeLater
             }
-            OpenFileDescriptor(project, vFile, maxOf(0, line - 1), 0).navigate(true)
+            OpenFileDescriptor(project, vFile, maxOf(0, line - 1), maxOf(0, column - 1)).navigate(true)
+        }
+    }
+
+    private fun openAbsoluteFileIfProjectOrLibrary(absPath: String, line: Int, column: Int = 1) {
+        val vFile = LocalFileSystem.getInstance().findFileByPath(absPath) ?: run {
+            log.warn("Could not find file for navigation: $absPath")
+            return
+        }
+        if (!intelligence.isSafeOpenableFile(vFile)) {
+            log.warn("Refusing to open path outside project/libraries: $absPath")
+            return
+        }
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed || !vFile.isValid) return@invokeLater
+            OpenFileDescriptor(project, vFile, maxOf(0, line - 1), maxOf(0, column - 1)).navigate(true)
         }
     }
 
@@ -633,6 +857,9 @@ class HunkweaveCockpitPanel(
             jcefBrowser?.let { runCatching { Disposer.dispose(it) } }
             jcefBrowser = null
         }
+        diffSplitter = null
+        nativeDiffHost?.let { runCatching { Disposer.dispose(it) } }
+        nativeDiffHost = null
         streamCancels.values.forEach { it.set(true) }
         streamCancels.clear()
         reviewIds.forEach(noteMarkers::removeReview)

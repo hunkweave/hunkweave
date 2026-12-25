@@ -1,4 +1,13 @@
 import type { AnalysisProgress } from "../types/api";
+import type {
+  IdeCapabilitiesResponse,
+  IdeDefinitionResponse,
+  IdeDiagnosticsResponse,
+  IdeFoldingResponse,
+  IdeHoverResponse,
+  IdeIntelMethod,
+  IdeReferencesResponse,
+} from "../types/ideIntel";
 import type { ReviewContextItem } from "../types/start";
 import { HttpError } from "./api";
 
@@ -38,6 +47,14 @@ type ApiResponseMessage = {
   ok: boolean;
   status: number;
   bodyText: string;
+};
+
+type IdeIntelResponseMessage = {
+  type: "ide-intel-response";
+  id: string;
+  ok: boolean;
+  payload?: unknown;
+  error?: string;
 };
 
 type SsePostEventMessage = {
@@ -108,8 +125,44 @@ type HostFocusNoteMessage = {
   note: IdeFocusNote;
 };
 
+export interface NativeCaretChangedEvent {
+  repoRoot: string;
+  relPath: string;
+  line: number;
+}
+
+export interface NativeEditorActionEvent {
+  action: "explain" | "note" | "walkthrough";
+  absPath: string;
+  startLine: number;
+  endLine: number;
+  selectedText: string;
+}
+
+type HostNativeWalkthroughStepMessage = {
+  type: "native-walkthrough-step";
+  stepId: string;
+};
+
+type HostNativeCaretChangedMessage = {
+  type: "native-caret-changed";
+  repoRoot: string;
+  relPath: string;
+  line: number;
+};
+
+type HostNativeEditorActionMessage = {
+  type: "native-editor-action";
+  action: "explain" | "note" | "walkthrough";
+  absPath: string;
+  startLine: number;
+  endLine: number;
+  selectedText: string;
+};
+
 type HostMessage =
   | ApiResponseMessage
+  | IdeIntelResponseMessage
   | SsePostEventMessage
   | SsePostDoneMessage
   | SsePostErrorMessage
@@ -119,7 +172,10 @@ type HostMessage =
   | HostThemeMessage
   | HostContextMessage
   | HostContextForkMessage
-  | HostFocusNoteMessage;
+  | HostFocusNoteMessage
+  | HostNativeWalkthroughStepMessage
+  | HostNativeCaretChangedMessage
+  | HostNativeEditorActionMessage;
 
 let cachedVsCodeApi: VsCodeApi | null | undefined;
 let nextRequestSeq = 1;
@@ -128,6 +184,12 @@ let listenerInstalled = false;
 interface PendingApiCall {
   resolve: (bodyText: string) => void;
   reject: (err: Error) => void;
+}
+
+interface PendingIntelCall {
+  resolve: (payload: unknown) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 interface PendingPostSse<TRes> {
@@ -155,6 +217,7 @@ function pushBounded<T>(queue: T[], item: T): void {
 }
 
 const pendingApiCalls = new Map<string, PendingApiCall>();
+const pendingIntelCalls = new Map<string, PendingIntelCall>();
 const pendingPostSse = new Map<string, PendingPostSse<unknown>>();
 const pendingGetSse = new Map<string, PendingGetSse>();
 const navigateListeners = new Set<(path: string) => void>();
@@ -162,6 +225,9 @@ const themeListeners = new Set<(theme: IdeThemeKind) => void>();
 const contextListeners = new Set<(item: ReviewContextItem) => void>();
 const contextForkListeners = new Set<(request: IdeContextForkRequest) => void>();
 const focusNoteListeners = new Set<(note: IdeFocusNote) => boolean | void>();
+const nativeWalkthroughStepListeners = new Set<(stepId: string) => void>();
+const nativeCaretListeners = new Set<(event: NativeCaretChangedEvent) => void>();
+const nativeEditorActionListeners = new Set<(event: NativeEditorActionEvent) => void>();
 const queuedNavigates: string[] = [];
 const queuedContextItems: ReviewContextItem[] = [];
 const queuedContextForks: IdeContextForkRequest[] = [];
@@ -264,6 +330,45 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
     return;
   }
 
+  if (msg.type === "native-walkthrough-step" && typeof msg.stepId === "string") {
+    for (const listener of nativeWalkthroughStepListeners) listener(msg.stepId);
+    return;
+  }
+
+  if (
+    msg.type === "native-caret-changed" &&
+    typeof msg.repoRoot === "string" &&
+    typeof msg.relPath === "string" &&
+    typeof msg.line === "number"
+  ) {
+    const evt: NativeCaretChangedEvent = {
+      repoRoot: msg.repoRoot,
+      relPath: msg.relPath,
+      line: msg.line,
+    };
+    for (const listener of nativeCaretListeners) listener(evt);
+    return;
+  }
+
+  if (
+    msg.type === "native-editor-action" &&
+    (msg.action === "explain" || msg.action === "note" || msg.action === "walkthrough") &&
+    typeof msg.absPath === "string" &&
+    typeof msg.startLine === "number" &&
+    typeof msg.endLine === "number" &&
+    typeof msg.selectedText === "string"
+  ) {
+    const evt: NativeEditorActionEvent = {
+      action: msg.action,
+      absPath: msg.absPath,
+      startLine: msg.startLine,
+      endLine: msg.endLine,
+      selectedText: msg.selectedText,
+    };
+    for (const listener of nativeEditorActionListeners) listener(evt);
+    return;
+  }
+
   if (msg.type === "api-response" && typeof msg.id === "string") {
     const pending = pendingApiCalls.get(msg.id);
     if (!pending) return;
@@ -273,6 +378,21 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
       pending.resolve(bodyText);
     } else {
       pending.reject(parseApiError(typeof msg.status === "number" ? msg.status : 500, bodyText));
+    }
+    return;
+  }
+
+  if (msg.type === "ide-intel-response" && typeof msg.id === "string") {
+    const pending = pendingIntelCalls.get(msg.id);
+    if (!pending) return;
+    pendingIntelCalls.delete(msg.id);
+    clearTimeout(pending.timer);
+    if (msg.ok) {
+      pending.resolve(msg.payload ?? null);
+    } else {
+      pending.reject(
+        new Error(typeof msg.error === "string" ? msg.error : "IDE intelligence request failed")
+      );
     }
     return;
   }
@@ -398,6 +518,8 @@ function getVsCodeApi(): VsCodeApi | null {
 export function resetIdeBridgeForTests(): void {
   cachedVsCodeApi = undefined;
   pendingApiCalls.clear();
+  for (const pending of pendingIntelCalls.values()) clearTimeout(pending.timer);
+  pendingIntelCalls.clear();
   pendingPostSse.clear();
   pendingGetSse.clear();
   navigateListeners.clear();
@@ -405,6 +527,9 @@ export function resetIdeBridgeForTests(): void {
   contextListeners.clear();
   contextForkListeners.clear();
   focusNoteListeners.clear();
+  nativeWalkthroughStepListeners.clear();
+  nativeCaretListeners.clear();
+  nativeEditorActionListeners.clear();
   queuedNavigates.splice(0);
   queuedContextItems.splice(0);
   queuedContextForks.splice(0);
@@ -562,12 +687,164 @@ export function ideStreamAnalysis(
   };
 }
 
-/** Asks the host IDE to open `relPath` inside `repoRoot` at 1-based `line`. */
-export function openInIdeEditor(repoRoot: string, relPath: string, line: number): boolean {
+/** Asks the host IDE to open `relPath` inside `repoRoot` at 1-based `line` (and optional 1-based `column`). */
+export function openInIdeEditor(
+  repoRoot: string,
+  relPath: string,
+  line: number,
+  column?: number
+): boolean {
   const api = getVsCodeApi();
   if (!api) return false;
-  api.postMessage({ type: "open-file", repoRoot, relPath, line });
+  const payload: Record<string, unknown> = { type: "open-file", repoRoot, relPath, line };
+  if (typeof column === "number" && column > 0) payload.column = column;
+  api.postMessage(payload);
   return true;
+}
+
+/** Opens an absolute file path resolved by IDE code intelligence (validated to project/library on host). */
+export function openAbsPathInIdeEditor(absPath: string, line: number, column?: number): boolean {
+  const api = getVsCodeApi();
+  if (!api || !absPath) return false;
+  const payload: Record<string, unknown> = { type: "open-abs-file", absPath, line };
+  if (typeof column === "number" && column > 0) payload.column = column;
+  api.postMessage(payload);
+  return true;
+}
+
+/**
+ * Sends a typed code-intelligence RPC request to the host IDE (`jetbrains` or `vscode`).
+ * Returns `null` cleanly outside an IDE host or when the request times out.
+ */
+export function ideIntelRequest<TRes>(
+  method: IdeIntelMethod,
+  params: Record<string, unknown> = {},
+  opts?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<TRes | null> {
+  const api = getVsCodeApi();
+  if (!api) return Promise.resolve(null);
+  if (opts?.signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  const id = nextId("intel");
+  const timeoutMs = opts?.timeoutMs ?? 3500;
+  return new Promise<TRes | null>((resolve, reject) => {
+    const cleanupAbort = () => {
+      opts?.signal?.removeEventListener("abort", onAbort);
+    };
+    const timer = setTimeout(() => {
+      if (!pendingIntelCalls.delete(id)) return;
+      cleanupAbort();
+      resolve(null);
+    }, timeoutMs);
+    const onAbort = () => {
+      if (!pendingIntelCalls.delete(id)) return;
+      clearTimeout(timer);
+      cleanupAbort();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    opts?.signal?.addEventListener("abort", onAbort, { once: true });
+    pendingIntelCalls.set(id, {
+      resolve: (payload) => {
+        cleanupAbort();
+        resolve((payload ?? null) as TRes | null);
+      },
+      reject: (err) => {
+        cleanupAbort();
+        reject(err);
+      },
+      timer,
+    });
+    api.postMessage({ type: "ide-intel-request", id, method, params });
+  });
+}
+
+export function queryIdeCapabilities(opts?: {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<IdeCapabilitiesResponse | null> {
+  return ideIntelRequest<IdeCapabilitiesResponse>("capabilities", {}, opts);
+}
+
+export function queryIdeFolding(
+  repoRoot: string,
+  relPath: string,
+  opts?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<IdeFoldingResponse | null> {
+  return ideIntelRequest<IdeFoldingResponse>("folding", { repoRoot, relPath }, opts);
+}
+
+export function queryIdeHover(
+  repoRoot: string,
+  relPath: string,
+  line: number,
+  column: number,
+  opts?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<IdeHoverResponse | null> {
+  return ideIntelRequest<IdeHoverResponse>("hover", { repoRoot, relPath, line, column }, opts);
+}
+
+export function queryIdeHoverLink(
+  repoRoot: string,
+  relPath: string,
+  line: number,
+  column: number,
+  link: string,
+  opts?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<IdeHoverResponse | null> {
+  return ideIntelRequest<IdeHoverResponse>(
+    "hoverLink",
+    { repoRoot, relPath, line, column, link },
+    opts
+  );
+}
+
+/** Opens an http(s) URL via the host IDE browser handler (or a new tab in standalone web mode). */
+export function openExternalUrl(url: string): void {
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return;
+  const api = getVsCodeApi();
+  if (api) {
+    api.postMessage({ type: "open-external-url", url: trimmed });
+  } else if (typeof window !== "undefined") {
+    window.open(trimmed, "_blank", "noopener,noreferrer");
+  }
+}
+
+export function queryIdeDefinition(
+  repoRoot: string,
+  relPath: string,
+  line: number,
+  column: number,
+  opts?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<IdeDefinitionResponse | null> {
+  return ideIntelRequest<IdeDefinitionResponse>(
+    "definition",
+    { repoRoot, relPath, line, column },
+    opts
+  );
+}
+
+export function queryIdeDiagnostics(
+  repoRoot: string,
+  relPath: string,
+  opts?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<IdeDiagnosticsResponse | null> {
+  return ideIntelRequest<IdeDiagnosticsResponse>("diagnostics", { repoRoot, relPath }, opts);
+}
+
+export function queryIdeReferences(
+  repoRoot: string,
+  relPath: string,
+  line: number,
+  column: number,
+  opts?: { timeoutMs?: number; signal?: AbortSignal }
+): Promise<IdeReferencesResponse | null> {
+  return ideIntelRequest<IdeReferencesResponse>(
+    "references",
+    { repoRoot, relPath, line, column },
+    opts
+  );
 }
 
 /** Opens a reviewed location and invokes a native IDE code-intelligence action there. */
@@ -638,4 +915,64 @@ export function notifyIdeReviewNotes(
   const api = getVsCodeApi();
   if (!api) return;
   api.postMessage({ type: "review-notes", reviewId, markers });
+}
+
+/** Switches the host IDE between full-width Web Diff and split Native IDE Diff surface. */
+export function setIdeDiffSurface(mode: "web" | "native"): boolean {
+  const api = getVsCodeApi();
+  if (!api) return false;
+  api.postMessage({ type: "set-diff-surface", mode });
+  return true;
+}
+
+/** Loads and scrolls a file inside the host IDE's embedded native diff panel (supporting historical review snapshots). */
+export function openNativeDiffFile(
+  repoRoot: string,
+  relPath: string,
+  line: number,
+  opts?: { reviewId?: string; repoId?: string; rangeLabel?: string }
+): boolean {
+  const api = getVsCodeApi();
+  if (!api) return false;
+  api.postMessage({
+    type: "native-diff-open-file",
+    repoRoot,
+    relPath,
+    line,
+    ...(opts?.reviewId ? { reviewId: opts.reviewId } : {}),
+    ...(opts?.repoId ? { repoId: opts.repoId } : {}),
+    ...(opts?.rangeLabel ? { rangeLabel: opts.rangeLabel } : {}),
+  });
+  return true;
+}
+
+/** Synchronizes walkthrough section badges and active line highlight into the native diff editor. */
+export function syncNativeDiffWalkthrough(payload: {
+  repoRoot: string | null;
+  relPath: string | null;
+  activeStepId: string | null;
+  steps: Array<{ id: string; index: number; startLine: number; endLine: number; title: string }>;
+}): boolean {
+  const api = getVsCodeApi();
+  if (!api) return false;
+  api.postMessage({ type: "native-diff-walkthrough", ...payload });
+  return true;
+}
+
+export function onNativeWalkthroughStep(listener: (stepId: string) => void): () => void {
+  getVsCodeApi();
+  nativeWalkthroughStepListeners.add(listener);
+  return () => nativeWalkthroughStepListeners.delete(listener);
+}
+
+export function onNativeCaretChanged(listener: (event: NativeCaretChangedEvent) => void): () => void {
+  getVsCodeApi();
+  nativeCaretListeners.add(listener);
+  return () => nativeCaretListeners.delete(listener);
+}
+
+export function onNativeEditorAction(listener: (event: NativeEditorActionEvent) => void): () => void {
+  getVsCodeApi();
+  nativeEditorActionListeners.add(listener);
+  return () => nativeEditorActionListeners.delete(listener);
 }

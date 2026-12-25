@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -69,6 +70,8 @@ pub struct Config {
     pub cli_timeout_secs: u64,
     pub bulk_line_threshold: usize,
     pub custom_sensitive_globs: Vec<String>,
+    /// Optional per-prompt instruction overrides keyed by built-in prompt ID.
+    pub prompts: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -85,6 +88,7 @@ impl Default for Config {
             cli_timeout_secs: DEFAULT_CLI_TIMEOUT_SECS,
             bulk_line_threshold: DEFAULT_BULK_LINE_THRESHOLD,
             custom_sensitive_globs: Vec::new(),
+            prompts: BTreeMap::new(),
         }
     }
 }
@@ -131,6 +135,50 @@ impl Config {
         }
 
         Ok(Self::default())
+    }
+
+    /// Persists the `[prompts]` override map into `config.toml`, preserving all other keys.
+    pub fn save_prompt_overrides(
+        path_override: Option<&Path>,
+        prompts: &BTreeMap<String, String>,
+    ) -> Result<PathBuf, CoreError> {
+        let path = match path_override {
+            Some(p) => p.to_path_buf(),
+            None => Self::default_config_path().ok_or_else(|| {
+                CoreError::InvalidConfig("cannot resolve config.toml path: HOME is not set".into())
+            })?,
+        };
+
+        let mut table: toml::Table = if path.exists() {
+            let raw = fs::read_to_string(&path)?;
+            toml::from_str(&raw)?
+        } else {
+            toml::Table::new()
+        };
+
+        let non_empty: toml::Table = prompts
+            .iter()
+            .filter(|(_, v)| !v.trim().is_empty())
+            .map(|(k, v)| (k.clone(), toml::Value::String(v.clone())))
+            .collect();
+
+        if non_empty.is_empty() {
+            table.remove("prompts");
+        } else {
+            table.insert("prompts".to_string(), toml::Value::Table(non_empty));
+        }
+
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+
+        let rendered = toml::to_string_pretty(&table).map_err(|err| {
+            CoreError::InvalidConfig(format!("failed to serialize config.toml: {err}"))
+        })?;
+        let tmp_path = path.with_extension("toml.tmp");
+        fs::write(&tmp_path, rendered)?;
+        fs::rename(&tmp_path, &path)?;
+        Ok(path)
     }
 }
 
@@ -211,4 +259,34 @@ fn normalize_rel_path(rel_path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_prompt_overrides_preserves_other_keys_and_clears() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "default_strategy = \"ast-hybrid\"\ncli_timeout_secs = 120\n")
+            .expect("write initial");
+
+        let mut prompts = BTreeMap::new();
+        prompts.insert("explain.file_summary".to_string(), "Custom summary.".to_string());
+        Config::save_prompt_overrides(Some(&path), &prompts).expect("save overrides");
+
+        let loaded = Config::load_or_default(Some(&path)).expect("reload");
+        assert_eq!(loaded.default_strategy, "ast-hybrid");
+        assert_eq!(loaded.cli_timeout_secs, 120);
+        assert_eq!(
+            loaded.prompts.get("explain.file_summary").map(String::as_str),
+            Some("Custom summary.")
+        );
+
+        Config::save_prompt_overrides(Some(&path), &BTreeMap::new()).expect("clear overrides");
+        let cleared = Config::load_or_default(Some(&path)).expect("reload cleared");
+        assert!(cleared.prompts.is_empty());
+        assert_eq!(cleared.default_strategy, "ast-hybrid");
+    }
 }

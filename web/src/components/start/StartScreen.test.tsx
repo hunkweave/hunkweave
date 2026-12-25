@@ -163,7 +163,18 @@ const lookUpButton = () => screen.getByRole("button", { name: "Look up" });
 const prCards = () => screen.queryAllByTestId("pr-card");
 const repoRow = (name: string) => screen.getByRole("checkbox", { name: `Review ${name}` }).closest("li") as HTMLElement;
 
+async function openRecentTab() {
+  const tab = screen.queryByRole("tab", { name: /Recent/i });
+  if (tab && tab.getAttribute("aria-selected") !== "true") {
+    fireEvent.click(tab);
+  }
+}
+
 async function lookUp(text: string) {
+  const prTab = screen.queryByRole("tab", { name: /Pull requests/i });
+  if (prTab && prTab.getAttribute("aria-selected") !== "true") {
+    fireEvent.click(prTab);
+  }
   fireEvent.change(prField(), { target: { value: text } });
   fireEvent.click(lookUpButton());
   await flush();
@@ -217,7 +228,9 @@ describe("StartScreen", () => {
     const { unmount } = render(<StartScreen api={api} navigate={navigate} />);
     await flush();
 
-    fireEvent.click(screen.getByRole("button", { name: "+ Context version" }));
+    await openRecentTab();
+    fireEvent.click(screen.getByRole("button", { name: "More actions for app uncommitted" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "+ Context version" }));
     await flush();
     expect(api.previewContextFork).toHaveBeenCalledWith("rv-9", [item]);
     expect(screen.getByRole("dialog", { name: "Create a review version with context" })).toHaveTextContent(
@@ -628,6 +641,7 @@ describe("StartScreen", () => {
     const api = makeApi({ recent: [RECENT] });
     const navigate = await renderScreen(api);
 
+    await openRecentTab();
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     await flush();
     expect(api.refreshReview).toHaveBeenCalledWith("rv-9");
@@ -645,9 +659,11 @@ describe("StartScreen", () => {
     const api = makeApi({ recent: [RECENT] });
     await renderScreen(api);
 
+    await openRecentTab();
     const recent = screen.getByRole("region", { name: "Recent reviews" });
     expect(within(recent).getByText("3/10 reviewed")).toBeInTheDocument();
-    fireEvent.click(within(recent).getByRole("button", { name: "Close" }));
+    fireEvent.click(within(recent).getByRole("button", { name: "More actions for app uncommitted" }));
+    fireEvent.click(within(recent).getByRole("menuitem", { name: "Close" }));
     await flush();
     expect(api.closeReview).toHaveBeenCalledWith("rv-9");
     expect(api.listRecent).toHaveBeenCalledTimes(2);
@@ -656,6 +672,7 @@ describe("StartScreen", () => {
   it("searches all saved reviews and supports renaming and deleting a recent review", async () => {
     const api = makeApi({ recent: [RECENT] });
     await renderScreen(api);
+    await openRecentTab();
     const recent = screen.getByRole("region", { name: "Recent reviews" });
 
     expect(within(recent).getByText("app uncommitted")).toBeInTheDocument();
@@ -667,13 +684,15 @@ describe("StartScreen", () => {
     });
     expect(api.listRecent).toHaveBeenLastCalledWith("repo-name");
 
-    fireEvent.click(within(recent).getByRole("button", { name: "Rename app uncommitted" }));
+    fireEvent.click(within(recent).getByRole("button", { name: "More actions for app uncommitted" }));
+    fireEvent.click(within(recent).getByRole("menuitem", { name: "Rename app uncommitted" }));
     const renameInput = within(recent).getByRole("textbox", { name: "Title for rv-9" });
     fireEvent.change(renameInput, { target: { value: "Aborted" } });
     fireEvent.keyDown(renameInput, { key: "Escape" });
     expect(within(recent).queryByRole("textbox", { name: "Title for rv-9" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(recent).getByRole("button", { name: "Rename app uncommitted" }));
+    fireEvent.click(within(recent).getByRole("button", { name: "More actions for app uncommitted" }));
+    fireEvent.click(within(recent).getByRole("menuitem", { name: "Rename app uncommitted" }));
     fireEvent.change(within(recent).getByRole("textbox", { name: "Title for rv-9" }), {
       target: { value: "Release review" },
     });
@@ -682,7 +701,8 @@ describe("StartScreen", () => {
     await flush();
     expect(api.renameRecent).toHaveBeenCalledWith("rv-9", "Release review");
 
-    fireEvent.click(within(recent).getByRole("button", { name: "Delete Release review" }));
+    fireEvent.click(within(recent).getByRole("button", { name: "More actions for Release review" }));
+    fireEvent.click(within(recent).getByRole("menuitem", { name: "Delete Release review" }));
     expect(api.deleteRecent).not.toHaveBeenCalled();
     fireEvent.click(within(recent).getByRole("button", { name: "Confirm delete Release review" }));
     await flush();
@@ -803,10 +823,13 @@ describe("StartScreen", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("forget failed");
     expect(screen.getByRole("checkbox", { name: "Review web" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await openRecentTab();
+    fireEvent.click(screen.getByRole("button", { name: "More actions for app uncommitted" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close" }));
     await flush();
     expect(screen.getByRole("alert")).toHaveTextContent("close failed");
 
+    fireEvent.click(screen.getByRole("tab", { name: /Repositories/i }));
     fireEvent.click(screen.getByRole("button", { name: "Delete group Web only" }));
     await flush();
     expect(screen.getByRole("alert")).toHaveTextContent("delete failed");
@@ -880,6 +903,7 @@ describe("StartScreen", () => {
   it("a_pr_number_needs_a_repository", async () => {
     const api = makeApi();
     await renderScreen(api);
+    fireEvent.click(screen.getByRole("tab", { name: /Pull requests/i }));
     fireEvent.change(prField(), { target: { value: "7" } });
 
     const select = screen.getByRole("combobox", { name: "Repository for the PR number" });
@@ -911,14 +935,17 @@ describe("StartScreen", () => {
     await lookUp(PR.url);
     await flush();
     expect(api.previewStart).toHaveBeenLastCalledWith({ repos: [], prs: [PR.url], spec_paths: [] });
+    fireEvent.click(screen.getByRole("tab", { name: /Repositories/i }));
     expect(screen.getByRole("checkbox", { name: "Review app" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Review web" })).toBeDisabled();
     expect(screen.getByText(/Reviewing pull requests — repository selections are set aside/)).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("tab", { name: /Pull requests/i }));
     fireEvent.click(screen.getByRole("button", { name: "Remove pull request 7" }));
     await flush();
     expect(prCards()).toHaveLength(0);
     expect(api.previewStart).toHaveBeenLastCalledWith({ repos: [{ path: "/r/app", scope: ALL }], prs: [], spec_paths: [] });
+    fireEvent.click(screen.getByRole("tab", { name: /Repositories/i }));
     expect(screen.getByRole("checkbox", { name: "Review app" })).toBeEnabled();
     expect(screen.getByRole("checkbox", { name: "Review app" })).toBeChecked();
 
@@ -997,6 +1024,7 @@ describe("StartScreen", () => {
     const recent = { ...RECENT, repos: [{ ...RECENT.repos[0], pr_url: "https://github.com/o/app/pull/12" }] };
     await renderScreen(makeApi({ recent: [recent] }));
 
+    await openRecentTab();
     const section = screen.getByRole("region", { name: "Recent reviews" });
     expect(section).toHaveTextContent("app · pull/12");
     expect(section).not.toHaveTextContent("· uncommitted");
@@ -1060,6 +1088,7 @@ describe("StartScreen", () => {
     expect(api.lookupPr).toHaveBeenCalledTimes(1);
 
     await act(async () => pending.resolve({ ...PR, url: OPEN_PR.url, number: 12 }));
+    fireEvent.click(screen.getByRole("tab", { name: /Repositories/i }));
     expect(within(repoRow("app")).getByRole("button", { name: "#12 Add cache — ann" })).toBeEnabled();
   });
 
@@ -1069,6 +1098,7 @@ describe("StartScreen", () => {
     vi.mocked(api.lookupPr).mockReturnValueOnce(pending.promise);
     await renderScreen(api);
 
+    fireEvent.click(screen.getByRole("tab", { name: /Pull requests/i }));
     fireEvent.change(prField(), { target: { value: PR.url } });
     fireEvent.click(lookUpButton());
     fireEvent.change(prField(), { target: { value: "https://github.com/o/app/pull/8" } });

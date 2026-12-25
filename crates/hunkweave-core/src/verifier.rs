@@ -127,6 +127,8 @@ pub fn verify_and_repair_plan(
                 unassigned_hunk_ids.len()
             ),
             key_decisions: Vec::new(),
+            verification_questions: Vec::new(),
+            drift_alerts: Vec::new(),
             hunk_ids: unassigned_hunk_ids.clone(),
             spec_refs: Vec::new(),
         });
@@ -145,6 +147,8 @@ pub fn verify_and_repair_plan(
                 buckets.mechanical_ids.len()
             ),
             key_decisions: Vec::new(),
+            verification_questions: Vec::new(),
+            drift_alerts: Vec::new(),
             hunk_ids: buckets.mechanical_ids.clone(),
             spec_refs: Vec::new(),
         });
@@ -163,6 +167,8 @@ pub fn verify_and_repair_plan(
                 buckets.sensitive_ids.len()
             ),
             key_decisions: Vec::new(),
+            verification_questions: Vec::new(),
+            drift_alerts: Vec::new(),
             hunk_ids: buckets.sensitive_ids.clone(),
             spec_refs: Vec::new(),
         });

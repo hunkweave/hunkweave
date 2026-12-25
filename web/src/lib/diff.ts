@@ -1007,6 +1007,7 @@ export interface MinimapCodeLine {
   indent: number;
   length: number;
   kind: "context" | "add" | "del" | "modify";
+  text?: string;
 }
 
 export interface FileMinimapModel {
@@ -1076,11 +1077,11 @@ export function buildFileMinimapModel(
           : r.kind === "del"
           ? "del"
           : "context";
-      rawCodeLines.push({ indent, length, kind });
+      rawCodeLines.push({ indent, length, kind, text: r.text.slice(0, 96) });
     }
   }
 
-  const MAX_CODE_LINES = 200;
+  const MAX_CODE_LINES = 1500;
   let codeLines = rawCodeLines;
   if (rawCodeLines.length > MAX_CODE_LINES) {
     const step = rawCodeLines.length / MAX_CODE_LINES;

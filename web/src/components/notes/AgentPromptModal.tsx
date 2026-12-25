@@ -272,7 +272,7 @@ export function AgentPromptModal({
                           disabled={busy}
                           onClick={() => void handleCopyAgentPrompt(note.id)}
                           title={`Copy a focused fix prompt for ${agentProvider ?? "your selected"} CLI`}
-                          className="text-sky-700 hover:underline disabled:opacity-50"
+                          className="text-[var(--hw-accent-text)] hover:underline disabled:opacity-50"
                         >
                           Copy fix prompt
                         </button>
@@ -374,7 +374,7 @@ export function AgentPromptModal({
                             type="button"
                             title="Go to this code"
                             onClick={() => onOpenNote(note)}
-                            className="text-sky-700 hover:underline"
+                            className="text-[var(--hw-accent-text)] hover:underline"
                           >
                             {note.file_path}
                             {note.line_start ? `:${note.line_start}` : ""}
@@ -395,7 +395,7 @@ export function AgentPromptModal({
                           disabled={busy}
                           onClick={() => void handleCopyAgentPrompt(note.id)}
                           title={`Copy a focused fix prompt for ${agentProvider ?? "your selected"} CLI`}
-                          className="text-sky-700 hover:underline disabled:opacity-50"
+                          className="text-[var(--hw-accent-text)] hover:underline disabled:opacity-50"
                         >
                           Copy fix prompt
                         </button>
@@ -403,7 +403,7 @@ export function AgentPromptModal({
                       <button
                         type="button"
                         onClick={() => void handleToggleResolvedSafe(note.id, !note.resolved)}
-                        className="text-sky-700 hover:underline"
+                        className="text-[var(--hw-accent-text)] hover:underline"
                       >
                         {note.resolved ? "Reopen" : "Resolve"}
                       </button>
@@ -472,7 +472,7 @@ export function AgentPromptModal({
             type="button"
             disabled={busy}
             onClick={() => void handleCopyAgentPrompt()}
-            className="rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+            className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
           >
             {agentProvider ? `Copy All Fix Notes for ${agentProvider} CLI` : "Copy Agent Fix Prompt"}
           </button>

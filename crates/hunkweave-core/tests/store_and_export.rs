@@ -84,6 +84,8 @@ fn sample_plan() -> ReviewPlan {
                 rationale: "Avoids floating-point drift above 1.0.".to_string(),
                 hunk_ids: vec!["repoA:file0:0".to_string()],
             }],
+            verification_questions: Vec::new(),
+            drift_alerts: Vec::new(),
             hunk_ids: vec!["repoA:file0:0".to_string()],
             spec_refs: vec!["M2".to_string()],
         }],

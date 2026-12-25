@@ -15,7 +15,8 @@ use hunkweave_ai::explain::{
 };
 use hunkweave_ai::is_valid_model_id;
 use hunkweave_ai::provider::{AiProvider, ProgressCallback, ProviderChoice, TextDeltaCallback};
-use hunkweave_core::export::{build_agent_fix_prompt, build_review_markdown};
+use hunkweave_ai::prompts::{PROMPT_EXPORT_AGENT_FIX, scope_prompt_overrides};
+use hunkweave_core::export::{build_agent_fix_prompt_with_intro, build_review_markdown};
 use hunkweave_core::types::{ExplainMode, HunkLedger, ReviewNote, ReviewNoteDraft};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -252,6 +253,7 @@ fn ensure_note_in_review(review: &Review, note_id: &str) -> Result<(), ApiError>
 
 /// `POST /api/r/{review_id}/export/agent-prompt` — compiles unresolved notes into an agent-ready fix prompt.
 pub async fn export_agent_prompt(
+    State(state): State<Arc<AppState>>,
     ReviewCtx(review): ReviewCtx,
     body: Option<Json<ExportPromptRequest>>,
 ) -> Result<Json<ExportPromptResponse>, ApiError> {
@@ -273,7 +275,13 @@ pub async fn export_agent_prompt(
     }
 
     let spec_names: Vec<String> = data.spec_texts.iter().map(|(n, _)| n.clone()).collect();
-    let prompt = build_agent_fix_prompt(&all_notes, &data.ledger, &spec_names);
+    let overrides = state.prompt_overrides();
+    let prompt = build_agent_fix_prompt_with_intro(
+        &all_notes,
+        &data.ledger,
+        &spec_names,
+        overrides.get(PROMPT_EXPORT_AGENT_FIX).map(String::as_str),
+    );
     Ok(Json(ExportPromptResponse { prompt }))
 }
 
@@ -301,7 +309,7 @@ pub async fn export_markdown(
     Ok(Json(ExportMarkdownResponse { markdown }))
 }
 
-async fn resolve_runtime_provider(
+pub(super) async fn resolve_runtime_provider(
     state: &AppState,
     review: &Review,
     req_provider: Option<&str>,
@@ -371,13 +379,17 @@ pub async fn explain_selection(
     )
     .await?;
     let data = review.data();
-    let mut payload = generate_explanation(
-        &req,
-        &data.ledger,
-        &data.repos,
-        provider.as_ref(),
-        &model_name,
-        &review.store,
+    let overrides = state.prompt_overrides();
+    let mut payload = scope_prompt_overrides(
+        overrides,
+        generate_explanation(
+            &req,
+            &data.ledger,
+            &data.repos,
+            provider.as_ref(),
+            &model_name,
+            &review.store,
+        ),
     )
     .await?;
 
@@ -455,6 +467,7 @@ pub async fn explain_selection_stream(
     let (tx, rx) = tokio::sync::mpsc::channel::<Event>(256);
     let state_clone = state.clone();
     let review_clone = review.clone();
+    let overrides = state.prompt_overrides();
 
     tokio::spawn(async move {
         let _ = tx
@@ -468,15 +481,18 @@ pub async fn explain_selection_stream(
 
         let (on_progress, on_delta) = build_sse_callbacks(&tx);
         let data = review_clone.data();
-        match generate_explanation_streaming(
-            &req,
-            &data.ledger,
-            &data.repos,
-            provider.as_ref(),
-            &model_name,
-            &review_clone.store,
-            Some(on_progress),
-            Some(on_delta),
+        match scope_prompt_overrides(
+            overrides,
+            generate_explanation_streaming(
+                &req,
+                &data.ledger,
+                &data.repos,
+                provider.as_ref(),
+                &model_name,
+                &review_clone.store,
+                Some(on_progress),
+                Some(on_delta),
+            ),
         )
         .await
         {
@@ -525,12 +541,16 @@ pub async fn summarize_file(
     )
     .await?;
     let data = review.data();
-    let resp = generate_file_summary(
-        &req,
-        &data.ledger,
-        provider.as_ref(),
-        &model_name,
-        &review.store,
+    let overrides = state.prompt_overrides();
+    let resp = scope_prompt_overrides(
+        overrides,
+        generate_file_summary(
+            &req,
+            &data.ledger,
+            provider.as_ref(),
+            &model_name,
+            &review.store,
+        ),
     )
     .await?;
     Ok(Json(resp))
@@ -552,6 +572,7 @@ pub async fn file_summary_stream(
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Event>(256);
     let review_clone = review.clone();
+    let overrides = state.prompt_overrides();
 
     tokio::spawn(async move {
         let _ = tx
@@ -572,14 +593,17 @@ pub async fn file_summary_stream(
 
         let (on_progress, on_delta) = build_sse_callbacks(&tx);
         let data = review_clone.data();
-        match stream_file_summary(
-            &req,
-            &data.ledger,
-            provider.as_ref(),
-            &model_name,
-            &review_clone.store,
-            Some(on_progress),
-            Some(on_delta),
+        match scope_prompt_overrides(
+            overrides,
+            stream_file_summary(
+                &req,
+                &data.ledger,
+                provider.as_ref(),
+                &model_name,
+                &review_clone.store,
+                Some(on_progress),
+                Some(on_delta),
+            ),
         )
         .await
         {
@@ -631,6 +655,7 @@ pub async fn explain_chat_stream(
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Event>(256);
     let review_clone = review.clone();
+    let overrides = state.prompt_overrides();
 
     tokio::spawn(async move {
         let _ = tx
@@ -643,14 +668,17 @@ pub async fn explain_chat_stream(
 
         let (on_progress, on_delta) = build_sse_callbacks(&tx);
         let data = review_clone.data();
-        match stream_ask_chat(
-            &req,
-            &data.ledger,
-            &data.repos,
-            provider.as_ref(),
-            &model_name,
-            Some(on_progress),
-            Some(on_delta),
+        match scope_prompt_overrides(
+            overrides,
+            stream_ask_chat(
+                &req,
+                &data.ledger,
+                &data.repos,
+                provider.as_ref(),
+                &model_name,
+                Some(on_progress),
+                Some(on_delta),
+            ),
         )
         .await
         {

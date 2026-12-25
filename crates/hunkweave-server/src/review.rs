@@ -48,6 +48,8 @@ pub struct Review {
     pub active_provider_name: RwLock<String>,
     pub active_model_name: RwLock<Option<String>>,
     pub base_config: Config,
+    /// Active built-in prompt overrides synced from `AppState`.
+    pub prompt_overrides: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
     pub editor_uri_template: String,
     pub sse_tx: broadcast::Sender<AnalysisProgress>,
     pub analysis_running: AtomicBool,
@@ -96,6 +98,7 @@ impl Review {
             active_provider_name: RwLock::new(active_provider_name),
             active_model_name: RwLock::new(base_config.default_model.clone()),
             editor_uri_template: base_config.editor_uri_template.clone(),
+            prompt_overrides: std::sync::RwLock::new(base_config.prompts.clone()),
             base_config,
             sse_tx,
             analysis_running: AtomicBool::new(false),
@@ -127,6 +130,20 @@ impl Review {
 
     pub fn title(&self) -> String {
         self.title.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn prompt_overrides(&self) -> std::collections::BTreeMap<String, String> {
+        self.prompt_overrides
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_prompt_overrides(&self, overrides: std::collections::BTreeMap<String, String>) {
+        *self
+            .prompt_overrides
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = overrides;
     }
 
     pub fn set_title(&self, title: impl Into<String>) {

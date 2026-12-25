@@ -5,7 +5,14 @@ import type {
   ExplainSelectionContext,
 } from "../components/explain/ExplainDrawer";
 import type { HunkweaveApi } from "../lib/api";
-import type { ExplainMode, ExplainPayload, SessionResponse } from "../types/api";
+import { buildFunctionExplainPrompt } from "../lib/functionExplain";
+import type {
+  ExplainDepth,
+  ExplainMode,
+  ExplainPayload,
+  ExplainUiMode,
+  SessionResponse,
+} from "../types/api";
 
 export function explainSelectionKey(ctx: ExplainSelectionContext): string {
   return `${ctx.repoId}:${ctx.filePath}:${ctx.startLine}-${ctx.endLine}:${ctx.selectedText}`;
@@ -13,18 +20,23 @@ export function explainSelectionKey(ctx: ExplainSelectionContext): string {
 
 export interface UseExplainAndChatArgs {
   api: HunkweaveApi;
+  depth?: ExplainDepth;
   onBeforeOpenExplain: () => void;
 }
 
 /** Manages Explain Drawer state, cached Explain outputs, and Ask multi-turn streaming chat. */
-export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndChatArgs) {
+export function useExplainAndChat({
+  api,
+  depth = "guided",
+  onBeforeOpenExplain,
+}: UseExplainAndChatArgs) {
   const [explainOpen, setExplainOpen] = useState(false);
   const [explainSelection, setExplainSelection] = useState<ExplainSelectionContext | null>(null);
-  const [explainMode, setExplainMode] = useState<ExplainMode>("auto");
+  const [explainMode, setExplainMode] = useState<ExplainUiMode>("auto");
   const [explainLoading, setExplainLoading] = useState(false);
   const [explainError, setExplainError] = useState<string | null>(null);
   const [explainCache, setExplainCache] = useState<
-    Record<string, Partial<Record<ExplainMode, ExplainPayload>>>
+    Record<string, Partial<Record<ExplainUiMode, ExplainPayload>>>
   >({});
   const [explainProgressLogs, setExplainProgressLogs] = useState<string[]>([]);
   const [explainStartedAt, setExplainStartedAt] = useState<number | null>(null);
@@ -65,7 +77,7 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
   );
 
   const runExplain = useCallback(
-    async (ctx: ExplainSelectionContext, mode: ExplainMode, opts?: ExplainRunOptions) => {
+    async (ctx: ExplainSelectionContext, mode: ExplainUiMode, opts?: ExplainRunOptions) => {
       const seq = ++explainSeqRef.current;
       explainAbortRef.current?.abort();
       const abort = new AbortController();
@@ -86,6 +98,7 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
       const runtimeProvider =
         explainProvider && explainProvider !== "none" ? explainProvider : undefined;
       const runtimeModel = explainModel.trim() || undefined;
+      const isSlidesMode = mode === "slides";
       const reqBody = {
         repo_id: ctx.repoId,
         file_path: ctx.filePath,
@@ -93,23 +106,41 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
         start_line: ctx.startLine,
         end_line: ctx.endLine,
         selected_text: ctx.selectedText,
-        mode,
+        mode: (isSlidesMode ? "ask" : mode) as ExplainMode,
         chapter_summary: ctx.chapterSummary ?? null,
         symbol_name: ctx.symbolName ?? null,
         ...(runtimeProvider ? { provider: runtimeProvider } : {}),
         ...(runtimeModel ? { model: runtimeModel } : {}),
-        ...(opts?.question ? { question: opts.question } : {}),
-        ...(opts?.followUp ? { follow_up: opts.followUp } : {}),
-        ...(opts?.followUp && priorPayload?.markdown
-          ? { prior_markdown: priorPayload.markdown }
-          : {}),
-        ...(opts?.followUp && priorPayload?.mermaid
-          ? { prior_mermaid: priorPayload.mermaid }
-          : {}),
-        ...(opts?.followUp && priorPayload?.sanitized_html
-          ? { prior_html: priorPayload.sanitized_html }
-          : {}),
+        ...(isSlidesMode
+          ? {
+              question: buildFunctionExplainPrompt({
+                repoId: ctx.repoId,
+                filePath: ctx.filePath,
+                symbolName: ctx.symbolName ?? "",
+                startLine: ctx.startLine,
+                endLine: ctx.endLine,
+                code: ctx.selectedText,
+                contentHash: ctx.contentHash ?? null,
+                chapterSummary: ctx.chapterSummary ?? null,
+                kind: "selection",
+                followUp: opts?.followUp,
+              }),
+            }
+          : {
+              ...(opts?.question ? { question: opts.question } : {}),
+              ...(opts?.followUp ? { follow_up: opts.followUp } : {}),
+              ...(opts?.followUp && priorPayload?.markdown
+                ? { prior_markdown: priorPayload.markdown }
+                : {}),
+              ...(opts?.followUp && priorPayload?.mermaid
+                ? { prior_mermaid: priorPayload.mermaid }
+                : {}),
+              ...(opts?.followUp && priorPayload?.sanitized_html
+                ? { prior_html: priorPayload.sanitized_html }
+                : {}),
+            }),
         ...(opts?.refresh ? { refresh: true } : {}),
+        depth,
       };
 
       try {
@@ -151,7 +182,7 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
         }
       }
     },
-    [api, explainCache, explainProvider, explainModel]
+    [api, depth, explainCache, explainProvider, explainModel]
   );
 
   const sendAskMessage = useCallback(
@@ -222,6 +253,7 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
               ...(runtimeModel ? { model: runtimeModel } : {}),
               ...(activeSessionId ? { session_id: activeSessionId } : {}),
               messages: nextHistory,
+              depth,
             },
             {
               signal: abort.signal,
@@ -289,6 +321,7 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
             ...(runtimeProvider ? { provider: runtimeProvider } : {}),
             ...(runtimeModel ? { model: runtimeModel } : {}),
             question: trimmed,
+            depth,
           });
           if (seq === askChatSeqRef.current) {
             setAskChatsBySelection((prev) => ({
@@ -330,7 +363,7 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
         }));
       }
     },
-    [api, askChatsBySelection, askSessionBySelection, explainProvider, explainModel]
+    [api, askChatsBySelection, askSessionBySelection, depth, explainProvider, explainModel]
   );
 
   const stopAskChat = useCallback(() => {
@@ -373,7 +406,7 @@ export function useExplainAndChat({ api, onBeforeOpenExplain }: UseExplainAndCha
   const modesForSelection = selKey ? explainCache[selKey] : undefined;
   const currentExplainPayload = modesForSelection?.[explainMode] ?? null;
   const availableExplainModes = modesForSelection
-    ? (Object.keys(modesForSelection) as ExplainMode[])
+    ? (Object.keys(modesForSelection) as ExplainUiMode[])
     : [];
   const currentAskTurns = selKey ? askChatsBySelection[selKey] ?? [] : [];
   const currentProviderKey =

@@ -2,11 +2,13 @@ import { useCallback, useRef, useState } from "react";
 import type { FileSummaryState } from "../components/chapters/FileSummaryDrawer";
 import type { HunkweaveApi } from "../lib/api";
 import { fileKey } from "../lib/diff";
+import type { ExplainDepth } from "../types/api";
 
 export interface UseFileSummariesArgs {
   api: HunkweaveApi;
   explainProvider: string;
   explainModel: string;
+  depth?: ExplainDepth;
   onBeforeOpenSummary: () => void;
 }
 
@@ -15,6 +17,7 @@ export function useFileSummaries({
   api,
   explainProvider,
   explainModel,
+  depth = "guided",
   onBeforeOpenSummary,
 }: UseFileSummariesArgs) {
   const [fileSummaries, setFileSummaries] = useState<Record<string, FileSummaryState>>({});
@@ -58,6 +61,7 @@ export function useFileSummaries({
         ...(runtimeProvider ? { provider: runtimeProvider } : {}),
         ...(runtimeModel ? { model: runtimeModel } : {}),
         ...(refresh ? { refresh: true } : {}),
+        depth,
       };
       try {
         const res = api.summarizeFileStream
@@ -117,7 +121,7 @@ export function useFileSummaries({
         }));
       }
     },
-    [api, explainModel, explainProvider, fileSummaries, onBeforeOpenSummary]
+    [api, depth, explainModel, explainProvider, fileSummaries, onBeforeOpenSummary]
   );
 
   const closeSummaryDrawer = useCallback(() => {

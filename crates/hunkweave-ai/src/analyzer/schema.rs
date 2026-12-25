@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use hunkweave_core::ledger::SanitizedFileDigest;
 use hunkweave_core::noise::redact_sensitive_content;
 use hunkweave_core::types::{
-    Chapter, ChapterEdge, ChapterKind, CoverageStats, DecisionCard, EdgeKind, NoiseClass,
-    ReviewPlan, RiskLevel, SpecTraceItem,
+    Chapter, ChapterEdge, ChapterKind, CoverageStats, DecisionCard, DriftAlert, EdgeKind,
+    NoiseClass, ReviewPlan, RiskLevel, SpecTraceItem, VerificationQuestion,
 };
 
 use crate::provider::AiError;
@@ -95,6 +95,31 @@ pub(super) fn bounded_spec_texts(specs: &[(String, String)], max_chars: usize) -
         .collect()
 }
 
+pub(super) fn bounded_repo_conventions(
+    repos: &[hunkweave_core::git::RepoInput],
+    max_total_chars: usize,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut remaining = max_total_chars;
+    for repo in repos {
+        if remaining == 0 {
+            break;
+        }
+        for (source, excerpt) in
+            hunkweave_core::context::discover_repo_conventions(&repo.root, remaining)
+        {
+            let taken = excerpt.chars().count();
+            remaining = remaining.saturating_sub(taken);
+            out.push(json!({
+                "repo_id": repo.repo_id,
+                "source": clip_chars(&source, MAX_MODEL_LABEL_CHARS),
+                "excerpt": excerpt,
+            }));
+        }
+    }
+    out
+}
+
 fn clip_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
@@ -151,6 +176,33 @@ pub(super) fn review_plan_json_schema() -> Value {
                                 "properties": {
                                     "title": { "type": "string" },
                                     "rationale": { "type": "string" },
+                                    "hunk_ids": { "type": "array", "items": { "type": "string" } }
+                                }
+                            }
+                        },
+                        "verification_questions": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["question"],
+                                "properties": {
+                                    "id": { "type": "string" },
+                                    "question": { "type": "string" },
+                                    "risk_area": { "type": "string" },
+                                    "hunk_ids": { "type": "array", "items": { "type": "string" } }
+                                }
+                            }
+                        },
+                        "drift_alerts": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["title", "detail"],
+                                "properties": {
+                                    "title": { "type": "string" },
+                                    "detail": { "type": "string" },
+                                    "rule_source": { "type": "string" },
+                                    "severity": { "type": "string" },
                                     "hunk_ids": { "type": "array", "items": { "type": "string" } }
                                 }
                             }
@@ -222,6 +274,10 @@ struct RawChapter {
     summary: String,
     #[serde(default)]
     key_decisions: Vec<DecisionCard>,
+    #[serde(default)]
+    verification_questions: Vec<VerificationQuestion>,
+    #[serde(default)]
+    drift_alerts: Vec<DriftAlert>,
     hunk_ids: Vec<String>,
     #[serde(default)]
     spec_refs: Vec<String>,
@@ -262,6 +318,41 @@ pub(super) fn parse_raw_review_plan(
                 .map(|mut d| {
                     d.title = clip_chars(&d.title, MAX_MODEL_TITLE_CHARS);
                     d
+                })
+                .collect(),
+            verification_questions: ch
+                .verification_questions
+                .into_iter()
+                .enumerate()
+                .filter_map(|(q_idx, mut q)| {
+                    let text = q.question.trim();
+                    if text.is_empty() {
+                        return None;
+                    }
+                    q.id = if q.id.trim().is_empty() {
+                        format!("vq-{}-{}", idx + 1, q_idx + 1)
+                    } else {
+                        clip_chars(&q.id, MAX_MODEL_ID_CHARS)
+                    };
+                    q.risk_area = clip_chars(&q.risk_area, MAX_MODEL_LABEL_CHARS);
+                    Some(q)
+                })
+                .collect(),
+            drift_alerts: ch
+                .drift_alerts
+                .into_iter()
+                .filter_map(|mut a| {
+                    if a.title.trim().is_empty() || a.detail.trim().is_empty() {
+                        return None;
+                    }
+                    a.title = clip_chars(&a.title, MAX_MODEL_TITLE_CHARS);
+                    a.rule_source = clip_chars(&a.rule_source, MAX_MODEL_LABEL_CHARS);
+                    a.severity = if a.severity.trim().is_empty() {
+                        "warning".to_string()
+                    } else {
+                        clip_chars(&a.severity, 32)
+                    };
+                    Some(a)
                 })
                 .collect(),
             hunk_ids: ch.hunk_ids,

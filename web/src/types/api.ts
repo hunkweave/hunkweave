@@ -18,6 +18,128 @@ export type FileStatus = "added" | "modified" | "deleted" | "renamed" | "untrack
 
 export type ExplainMode = "auto" | "example" | "diagram" | "interactive_html" | "ask";
 
+export type ExplainUiMode = ExplainMode | "slides";
+
+export type ExplainDepth = "guided" | "senior";
+
+export interface VerificationQuestion {
+  id: string;
+  question: string;
+  risk_area?: string;
+  hunk_ids: string[];
+}
+
+export interface DriftAlert {
+  title: string;
+  detail: string;
+  rule_source?: string;
+  severity?: string;
+  hunk_ids: string[];
+}
+
+export interface CallSiteMatch {
+  rel_path: string;
+  line: number;
+  snippet: string;
+  in_diff: boolean;
+}
+
+export interface SymbolCallSites {
+  symbol: string;
+  total_callers: number;
+  outside_diff_count: number;
+  truncated: boolean;
+  callers: CallSiteMatch[];
+}
+
+export interface RepoMapModule {
+  id: string;
+  label: string;
+  file_count: number;
+  recent_commits: number;
+  heat: "hot" | "warm" | "cool" | string;
+  sample_files: string[];
+  context_files: string[];
+}
+
+export interface RepoMapEdge {
+  from_module: string;
+  to_module: string;
+  weight: number;
+}
+
+export interface RepoMap {
+  repo_name: string;
+  total_files: number;
+  truncated: boolean;
+  modules: RepoMapModule[];
+  edges: RepoMapEdge[];
+}
+
+export interface ContextFileStatus {
+  rel_path: string;
+  kind: "ai_rules" | "docs" | "readme" | "ignore" | string;
+  bytes: number;
+  last_updated_unix: number | null;
+  commits_since_update: number;
+  status: "fresh" | "stale" | string;
+}
+
+export interface ModuleContextCoverage {
+  module: string;
+  has_context: boolean;
+  recent_commits: number;
+  status: "covered" | "missing" | string;
+}
+
+export interface RepoContextHealth {
+  repo_name: string;
+  files: ContextFileStatus[];
+  modules: ModuleContextCoverage[];
+  fresh_count: number;
+  stale_count: number;
+  missing_module_count: number;
+}
+
+export interface ContextSyncResponse {
+  target_file: string;
+  suggested_markdown: string;
+  used_ai: boolean;
+}
+
+export interface WalkthroughLine {
+  line_number: number;
+  text: string;
+  kind: "add" | "del" | "ctx" | string;
+}
+
+export interface WalkthroughStep {
+  id: string;
+  start_line: number;
+  end_line: number;
+  title: string;
+  badge: string;
+  explanation: string;
+}
+
+export interface WalkthroughRequest {
+  repo_id: string;
+  file_path: string;
+  scope?: "diff" | "full";
+  depth?: ExplainDepth;
+  provider?: string;
+  model?: string;
+}
+
+export interface WalkthroughResponse {
+  repo_id: string;
+  file_path: string;
+  scope: "diff" | "full" | string;
+  lines: WalkthroughLine[];
+  steps: WalkthroughStep[];
+  used_ai: boolean;
+}
+
 export interface BulkSummary {
   added_lines: number;
   removed_lines: number;
@@ -90,6 +212,8 @@ export interface Chapter {
   kind: ChapterKind;
   summary: string;
   key_decisions: DecisionCard[];
+  verification_questions?: VerificationQuestion[];
+  drift_alerts?: DriftAlert[];
   hunk_ids: string[];
   spec_refs: string[];
 }
@@ -181,6 +305,7 @@ export interface ExplainRequest {
   prior_mermaid?: string | null;
   prior_html?: string | null;
   refresh?: boolean;
+  depth?: ExplainDepth;
 }
 
 export interface FileSummaryRequest {
@@ -189,6 +314,7 @@ export interface FileSummaryRequest {
   provider?: string | null;
   model?: string | null;
   refresh?: boolean;
+  depth?: ExplainDepth;
 }
 
 export interface FileSummaryResponse {
@@ -221,6 +347,7 @@ export interface AskChatRequest {
   model?: string | null;
   session_id?: string | null;
   messages: ChatMessage[];
+  depth?: ExplainDepth;
 }
 
 export interface AskChatResponse {
@@ -405,4 +532,20 @@ export interface CliUpgradeResponse {
   supported: boolean;
   binary_path: string | null;
   message: string;
+}
+
+export interface PromptItem {
+  id: string;
+  category: string;
+  name: string;
+  description: string;
+  structured: boolean;
+  variables: string[];
+  default_template: string;
+  override_template: string | null;
+  effective_template: string;
+}
+
+export interface PromptsResponse {
+  prompts: PromptItem[];
 }

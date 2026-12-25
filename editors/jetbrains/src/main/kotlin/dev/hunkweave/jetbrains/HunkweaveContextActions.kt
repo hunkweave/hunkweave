@@ -184,3 +184,63 @@ class AddSelectionContextAction : AnAction(), DumbAware {
         addContextToChosenTarget(project, name, content)
     }
 }
+
+abstract class NativeHunkweaveReviewAction(
+    private val actionKind: String
+) : AnAction(), DumbAware {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+    override fun update(event: AnActionEvent) {
+        val project = event.project
+        val file = event.getData(CommonDataKeys.VIRTUAL_FILE)
+        val editor = event.getData(CommonDataKeys.EDITOR)
+        event.presentation.isEnabledAndVisible =
+            project != null &&
+                file != null &&
+                !file.isDirectory &&
+                editor != null &&
+                HunkweaveCockpitEditorProvider.findOpenReviewFile(project) != null
+    }
+
+    override fun actionPerformed(event: AnActionEvent) {
+        val project = event.project ?: return
+        val editor = event.getData(CommonDataKeys.EDITOR) ?: return
+        val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
+        val doc = editor.document
+        val selection = editor.selectionModel
+        val startLine: Int
+        val endLine: Int
+        val selectedText: String
+        if (selection.hasSelection()) {
+            val s = doc.getLineNumber(selection.selectionStart)
+            val e = doc.getLineNumber(selection.selectionEnd)
+            val endCol = selection.selectionEnd - doc.getLineStartOffset(e)
+            startLine = s + 1
+            endLine = if (e > s && endCol == 0) e else e + 1
+            selectedText = selection.selectedText.orEmpty()
+        } else {
+            val caretLine = editor.caretModel.logicalPosition.line.coerceIn(0, maxOf(0, doc.lineCount - 1))
+            startLine = caretLine + 1
+            endLine = startLine
+            selectedText = if (doc.lineCount > 0) {
+                val ls = doc.getLineStartOffset(caretLine)
+                val le = doc.getLineEndOffset(caretLine)
+                doc.charsSequence.subSequence(ls, le).toString()
+            } else {
+                ""
+            }
+        }
+        HunkweaveCockpitEditorProvider.dispatchNativeEditorAction(
+            project = project,
+            action = actionKind,
+            absPath = file.path,
+            startLine = startLine,
+            endLine = endLine,
+            selectedText = selectedText
+        )
+    }
+}
+
+class ExplainInHunkweaveAction : NativeHunkweaveReviewAction("explain")
+class AddNoteInHunkweaveAction : NativeHunkweaveReviewAction("note")
+class WalkthroughInHunkweaveAction : NativeHunkweaveReviewAction("walkthrough")

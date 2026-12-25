@@ -1,14 +1,27 @@
-import { useState } from "react";
-import { hunkRefLabel, type FocusFileItem } from "../../lib/diff";
-import { renderInline } from "../../lib/markdown";
-import type { Chapter, FileEntry, HunkEntry, SpecTraceItem } from "../../types/api";
+import type { ReactNode } from "react";
+import { splitPath, type FocusFileItem } from "../../lib/diff";
+import type { Chapter, FileEntry } from "../../types/api";
+import type { DiffViewMode } from "../diff/HunkViewer";
+import { StoryBriefToggleButton } from "./ChapterStoryBrief";
 import {
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
+  IconColumns,
+  IconComment,
+  IconCopy,
+  IconExternalLink,
+  IconFileSummary,
+  IconReading,
+  IconRibbon,
   IconSidebar,
   IconSkipBack,
   IconSkipForward,
+  IconSliders,
+  IconSparkles,
+  IconSplit,
+  IconThreeWay,
+  IconUnified,
 } from "../ui/Icons";
 
 export interface FocusHeaderBarProps {
@@ -19,13 +32,31 @@ export interface FocusHeaderBarProps {
   currentOverallIndex: number;
   remainingUnreviewedFiles: number;
   sidebarOpen: boolean;
-  specItems: SpecTraceItem[];
-  hunksById: Map<string, { hunk: HunkEntry; file: FileEntry }>;
+  hasStoryBrief: boolean;
+  storyBriefOpen: boolean;
+  storyBriefContent: ReactNode;
+  activeFile?: FileEntry | null;
+  activeFileCopied?: boolean;
+  activeFileSummaryLoading?: boolean;
+  activeFileHasSummary?: boolean;
+  viewMode?: DiffViewMode;
+  ribbonFullFile?: boolean;
+  aiDockOpen?: boolean;
   onToggleSidebar: () => void;
-  onSelectHunk: (hunkId: string, scroll?: boolean) => void;
+  onToggleStoryBrief: () => void;
+  onCopyActiveFile?: () => void;
+  onSummarizeActiveFile?: () => void;
+  onExplainActiveFile?: () => void;
+  onAddNoteActiveFile?: () => void;
+  onOpenActiveFileInIde?: () => void;
+  onSelectViewMode?: (mode: DiffViewMode) => void;
+  onToggleRibbonFullFile?: () => void;
+  onToggleAiDock?: () => void;
+  onPauseFocus?: () => void;
+  onOpenSettings?: () => void;
 }
 
-/** Slim top bar shown during Focused Review Mode with file-tree toggle and collapsible chapter info. */
+/** Single-deck Zen top bar for Focused Review Mode (Concept B) merging chapter, file, diff modes, and quick actions. */
 export function FocusHeaderBar({
   chapter,
   chapterCount,
@@ -34,123 +65,269 @@ export function FocusHeaderBar({
   currentOverallIndex,
   remainingUnreviewedFiles,
   sidebarOpen,
-  specItems,
-  hunksById,
+  hasStoryBrief,
+  storyBriefOpen,
+  storyBriefContent,
+  activeFile,
+  activeFileCopied = false,
+  activeFileSummaryLoading = false,
+  activeFileHasSummary = false,
+  viewMode = "ribbon",
+  ribbonFullFile = false,
+  aiDockOpen = false,
   onToggleSidebar,
-  onSelectHunk,
+  onToggleStoryBrief,
+  onCopyActiveFile,
+  onSummarizeActiveFile,
+  onExplainActiveFile,
+  onAddNoteActiveFile,
+  onOpenActiveFileInIde,
+  onSelectViewMode,
+  onToggleRibbonFullFile,
+  onToggleAiDock,
+  onPauseFocus,
+  onOpenSettings,
 }: FocusHeaderBarProps) {
-  const [infoOpen, setInfoOpen] = useState(false);
-  const hasContextInfo =
-    Boolean(chapter.summary) || specItems.length > 0 || chapter.key_decisions.length > 0;
+  const fileParts = activeFile ? splitPath(activeFile.rel_path) : null;
+  const showRibbonToggle = Boolean(
+    viewMode === "ribbon" &&
+      activeFile &&
+      !activeFile.is_binary &&
+      activeFile.noise !== "bulk_data" &&
+      activeFile.bulk_summary === null &&
+      onToggleRibbonFullFile
+  );
 
   return (
     <div
       data-testid="focus-header-bar"
-      className="shrink-0 border-b border-slate-200 bg-white px-4 py-1.5 text-xs shadow-2xs"
+      className="shrink-0 border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-2.5 py-1 text-xs shadow-2xs"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex h-[34px] flex-nowrap items-center justify-between gap-2 overflow-x-auto">
+        <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             onClick={onToggleSidebar}
             aria-pressed={sidebarOpen}
             aria-label="Toggle file tree"
             title="Show or hide the chapter & file tree to jump directly to any file"
-            className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+            className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
               sidebarOpen
-                ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+                : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
             }`}
           >
             <IconSidebar className="h-3.5 w-3.5" />
-            <span>Files tree</span>
           </button>
 
-          <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600">
+          <span
+            title={chapter.title}
+            className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-1.5 py-0.5 font-mono text-[11px] text-slate-600"
+          >
             Ch {chapter.order}/{chapterCount}
           </span>
-          <span className="min-w-0 truncate font-semibold text-slate-900" title={chapter.title}>
-            {chapter.title}
-          </span>
 
-          {hasContextInfo && (
-            <button
-              type="button"
-              aria-expanded={infoOpen}
-              onClick={() => setInfoOpen((v) => !v)}
-              className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100"
-            >
-              {infoOpen ? "Hide chapter info ▴" : "Chapter info ▾"}
-            </button>
+          {hasStoryBrief && (
+            <StoryBriefToggleButton open={storyBriefOpen} onToggle={onToggleStoryBrief} />
+          )}
+
+          {activeFile && fileParts && (
+            <>
+              <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--hw-border)]" aria-hidden="true" />
+              <span
+                className="min-w-0 truncate font-mono text-xs font-semibold text-slate-900"
+                title={activeFile.rel_path}
+              >
+                {fileParts.name}
+              </span>
+              {onCopyActiveFile && (
+                <button
+                  type="button"
+                  onClick={onCopyActiveFile}
+                  aria-label={`Copy path ${fileParts.name}`}
+                  title={activeFileCopied ? "Copied relative path" : `Copy ${activeFile.rel_path}`}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
+                >
+                  {activeFileCopied ? (
+                    <IconCheck className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <IconCopy className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+              <span className="shrink-0 font-mono text-[11px]">
+                <span className="text-emerald-700">+{activeFile.added_lines}</span>{" "}
+                <span className="text-rose-700">−{activeFile.removed_lines}</span>
+              </span>
+              {showRibbonToggle && (
+                <button
+                  type="button"
+                  onClick={onToggleRibbonFullFile}
+                  aria-pressed={ribbonFullFile}
+                  aria-label="Toggle full file in Ribbon"
+                  className={`hidden shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium transition md:inline-flex ${
+                    ribbonFullFile
+                      ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+                      : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-600 hover:bg-[var(--hw-subtle)]"
+                  }`}
+                >
+                  {ribbonFullFile ? "Full file" : "Changes only"}
+                </button>
+              )}
+            </>
+          )}
+
+          {current && (
+            <span className="hidden shrink-0 font-mono text-[10.5px] text-slate-500 xl:inline">
+              · {currentOverallIndex + 1}/{totalFiles} · {remainingUnreviewedFiles} unreviewed left
+            </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {current && (
-            <span className="font-mono text-[11px] text-slate-600">
-              File {current.indexInChapter + 1}/{current.chapterFileCount} in chapter ·{" "}
-              <span className="text-slate-500">
-                {currentOverallIndex + 1}/{totalFiles} overall
-              </span>{" "}
-              ·{" "}
-              <span className="font-semibold text-sky-700">
-                {remainingUnreviewedFiles} unreviewed left
-              </span>
-            </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onSelectViewMode && (
+            <div
+              className="inline-flex h-7 shrink-0 items-center rounded border border-slate-300 bg-slate-100 p-0.5 text-xs"
+              role="group"
+              aria-label="Diff layout"
+            >
+              {(
+                [
+                  { mode: "unified", title: "Unified diff view (1)", Icon: IconUnified },
+                  { mode: "split", title: "Split side-by-side diff view (2)", Icon: IconSplit },
+                  { mode: "ribbon", title: "Connected ribbon split with move links (3)", Icon: IconRibbon },
+                  { mode: "clean", title: "Clean reading view with change gutter (4)", Icon: IconReading },
+                  { mode: "three_way", title: "3-way diff (Base | Result | HEAD) (5)", Icon: IconThreeWay },
+                ] as const
+              ).map(({ mode, title: modeTitle, Icon }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={viewMode === mode}
+                  aria-label={mode}
+                  title={modeTitle}
+                  onClick={() => onSelectViewMode(mode)}
+                  className={`inline-flex h-6 w-6 items-center justify-center rounded transition ${
+                    viewMode === mode
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {onSummarizeActiveFile && activeFile && !activeFile.is_sensitive && (
+            <button
+              type="button"
+              onClick={onSummarizeActiveFile}
+              aria-label={`Summarize ${fileParts?.name ?? "file"}`}
+              title="Quick AI summary of this file"
+              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
+                activeFileHasSummary
+                  ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+                  : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
+              }`}
+            >
+              <IconFileSummary
+                className={`h-3.5 w-3.5 ${activeFileSummaryLoading ? "animate-pulse" : ""}`}
+              />
+            </button>
+          )}
+
+          {onExplainActiveFile && activeFile && (
+            <button
+              type="button"
+              onClick={onExplainActiveFile}
+              disabled={activeFile.is_sensitive}
+              aria-label="Explain"
+              title={
+                activeFile.is_sensitive
+                  ? "Sensitive files stay local and cannot be sent to AI providers"
+                  : "Explain changes in this file (e)"
+              }
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <IconSparkles className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {onAddNoteActiveFile && activeFile && (
+            <button
+              type="button"
+              onClick={onAddNoteActiveFile}
+              aria-label="Add note"
+              title="Add a review note (n)"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
+            >
+              <IconComment className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {onOpenActiveFileInIde && activeFile && (
+            <button
+              type="button"
+              onClick={onOpenActiveFileInIde}
+              aria-label="Open in Editor"
+              title={`Open ${activeFile.rel_path} in your editor`}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
+            >
+              <IconExternalLink className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {onToggleAiDock && (
+            <button
+              type="button"
+              aria-label="Toggle AI dock"
+              aria-pressed={aiDockOpen}
+              title={aiDockOpen ? "Hide docked AI Copilot pane" : "Open docked AI Copilot pane"}
+              onClick={onToggleAiDock}
+              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
+                aiDockOpen
+                  ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+                  : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
+              }`}
+            >
+              <IconColumns className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {onPauseFocus && (
+            <button
+              type="button"
+              data-testid="focus-review-toggle"
+              aria-label="Pause focused review"
+              onClick={onPauseFocus}
+              title="Exit focused review and restore full chapter view"
+              className="h-7 shrink-0 whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+            >
+              Exit
+            </button>
+          )}
+
+          {onOpenSettings && (
+            <button
+              type="button"
+              aria-label="Settings"
+              title="Settings, Map, Context Health & Shortcuts"
+              onClick={onOpenSettings}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
+            >
+              <IconSliders className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
       </div>
 
-      {infoOpen && hasContextInfo && (
-        <div className="mt-2 space-y-2 border-t border-slate-100 pt-2">
-          {chapter.summary && (
-            <p className="text-xs leading-relaxed text-slate-700">{renderInline(chapter.summary)}</p>
-          )}
-          {specItems.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Spec
-              </span>
-              {specItems.map((spec) => (
-                <span
-                  key={spec.requirement}
-                  className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[11px] text-indigo-800"
-                >
-                  {spec.requirement} ({spec.status})
-                </span>
-              ))}
-            </div>
-          )}
-          {chapter.key_decisions.length > 0 && (
-            <div className="grid gap-2 md:grid-cols-2">
-              {chapter.key_decisions.map((card, idx) => (
-                <div key={`${card.title}-${idx}`} className="rounded border border-slate-200 bg-slate-50 p-2">
-                  <div className="text-[11px] font-semibold text-slate-900">
-                    {renderInline(card.title)}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-slate-600">{renderInline(card.rationale)}</p>
-                  {card.hunk_ids.length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {card.hunk_ids.map((hunkId) => {
-                        const match = hunksById.get(hunkId);
-                        if (!match) return null;
-                        return (
-                          <button
-                            key={hunkId}
-                            type="button"
-                            onClick={() => onSelectHunk(hunkId, true)}
-                            className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono text-[10px] text-sky-700 hover:border-sky-400"
-                          >
-                            {hunkRefLabel(match.file, match.hunk)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
+      {storyBriefOpen && hasStoryBrief && (
+        <div
+          data-testid="focus-story-brief-panel"
+          className="-mx-2.5 mt-1 max-h-[55vh] overflow-y-auto border-t border-[var(--hw-border)] bg-[var(--hw-card)] px-5 pb-3.5 pt-1"
+        >
+          {storyBriefContent}
         </div>
       )}
     </div>
@@ -164,14 +341,14 @@ export interface FocusNavFooterProps {
   nextAny: FocusFileItem | null;
   prevUnreviewed: FocusFileItem | null;
   nextUnreviewed: FocusFileItem | null;
+  inlineChangeNav?: ReactNode;
   onNavigate: (item: FocusFileItem) => void;
   onApproveCurrent: () => void;
 }
 
 /**
- * Bottom navigation bar for Focused Review Mode with separate controls for:
- * 1) All files (regardless of review status), and
- * 2) Unreviewed files only — both adapting label at chapter boundaries.
+ * Bottom navigation bar for Focused Review Mode combining file stepping, Approve & Next,
+ * and optional inline hunk change navigation into a single streamlined bar.
  */
 export function FocusNavFooter({
   current,
@@ -180,6 +357,7 @@ export function FocusNavFooter({
   nextAny,
   prevUnreviewed,
   nextUnreviewed,
+  inlineChangeNav,
   onNavigate,
   onApproveCurrent,
 }: FocusNavFooterProps) {
@@ -195,7 +373,7 @@ export function FocusNavFooter({
   return (
     <div
       data-testid="focus-nav-bar"
-      className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-200 bg-white px-3 py-1.5 text-xs shadow-xs"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--hw-border)] bg-[var(--hw-chrome)] px-3 py-1.5 text-xs"
     >
       {/* All files navigation */}
       <div className="flex items-center gap-1" role="group" aria-label="All files navigation">
@@ -213,7 +391,7 @@ export function FocusNavFooter({
               ? `${prevAnyCrossChapter ? "Previous chapter" : "Previous file"}: ${prevAny.file.rel_path} (${prevAny.chapterTitle})`
               : "First file"
           }
-          className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <IconChevronLeft className="h-4 w-4" />
         </button>
@@ -228,11 +406,14 @@ export function FocusNavFooter({
               ? `${nextAnyCrossChapter ? "Next chapter" : "Next file"}: ${nextAny.file.rel_path} (${nextAny.chapterTitle})`
               : "Last file"
           }
-          className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <IconChevronRight className="h-4 w-4" />
         </button>
       </div>
+
+      {/* Inline hunk change navigator (keeps Focus Mode to 2 bars total) */}
+      {inlineChangeNav && <div className="min-w-0 flex-1 overflow-x-auto">{inlineChangeNav}</div>}
 
       {/* Primary Approve action */}
       <button
@@ -245,7 +426,7 @@ export function FocusNavFooter({
             ? "File approved — click to unmark"
             : "Mark file reviewed and advance to next unreviewed file"
         }
-        className={`inline-flex h-7 items-center gap-1.5 rounded border px-3 text-xs font-semibold transition ${
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded border px-3 text-xs font-semibold transition ${
           isCurrentReviewed
             ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
             : "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
@@ -257,7 +438,7 @@ export function FocusNavFooter({
 
       {/* Unreviewed-only navigation */}
       <div className="flex items-center gap-1" role="group" aria-label="Unreviewed files navigation">
-        <span className="mr-0.5 hidden text-[10px] font-semibold uppercase tracking-wide text-sky-600 sm:inline">
+        <span className="mr-0.5 hidden text-[10px] font-semibold uppercase tracking-wide text-[var(--hw-accent-text)] sm:inline">
           Unreviewed
         </span>
         <button
@@ -273,7 +454,7 @@ export function FocusNavFooter({
               ? `${prevUnrevCrossChapter ? "Previous unreviewed chapter" : "Previous unreviewed file"}: ${prevUnreviewed.file.rel_path} (${prevUnreviewed.chapterTitle})`
               : "No earlier unreviewed files"
           }
-          className="inline-flex h-7 w-7 items-center justify-center rounded border border-sky-200 bg-sky-50/70 text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <IconSkipBack className="h-3.5 w-3.5" />
         </button>
@@ -288,7 +469,7 @@ export function FocusNavFooter({
               ? `${nextUnrevCrossChapter ? "Next unreviewed chapter" : "Next unreviewed file"}: ${nextUnreviewed.file.rel_path} (${nextUnreviewed.chapterTitle})`
               : "No further unreviewed files"
           }
-          className="inline-flex h-7 w-7 items-center justify-center rounded border border-sky-200 bg-sky-50/70 text-sky-800 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <IconSkipForward className="h-3.5 w-3.5" />
         </button>

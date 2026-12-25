@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { MinimapStyle } from "../../lib/diff";
 import { useTheme, type ThemePreference } from "../../lib/theme";
-import { IconEye, IconEyeOff, IconFile, IconSliders } from "../ui/Icons";
+import { AccentPicker } from "../settings/AccentPicker";
+import { BuiltInPromptsModal } from "../settings/BuiltInPromptsModal";
+import { IconCode, IconEye, IconEyeOff, IconFile, IconSliders } from "../ui/Icons";
 import { CliUpdateSection } from "../ui/CliUpdateSection";
 
 function readPref(key: string): string | null {
@@ -37,15 +39,16 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
   const [markdownPreview, setMarkdownPreview] = useState(
     () => readPref("markdownPreview") === "on"
   );
+  const [promptsOpen, setPromptsOpen] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || promptsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, promptsOpen, onClose]);
 
   if (!open) return null;
 
@@ -114,6 +117,8 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
                 ))}
               </div>
             </div>
+
+            <AccentPicker />
 
             <label className="flex cursor-pointer items-center justify-between gap-2">
               <span>
@@ -269,9 +274,31 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
             </label>
           </section>
 
+          <section className="space-y-2 border-t border-slate-200 pt-4">
+            <div className="flex items-center gap-1.5">
+              <IconCode className="h-3.5 w-3.5 text-slate-500" />
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Built-in Prompts
+              </h3>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              View, customize, diff against defaults, or reset any prompt used for story analysis,
+              summaries, Explain, Ask chat, and Agent Fix export.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPromptsOpen(true)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-3 py-1.5 text-xs font-medium text-[var(--hw-text)] transition hover:bg-[var(--hw-subtle)]"
+            >
+              <IconCode className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
+              Customize prompts…
+            </button>
+          </section>
+
           <CliUpdateSection open={open} />
         </div>
       </aside>
+      <BuiltInPromptsModal open={promptsOpen} onClose={() => setPromptsOpen(false)} />
     </div>
   );
 }

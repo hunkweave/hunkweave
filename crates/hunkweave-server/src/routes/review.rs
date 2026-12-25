@@ -475,6 +475,7 @@ pub async fn rerun_analysis(
 
     // Save before marking running: a store error must not leave the review stuck running.
     save_choices(&review, strategy).await?;
+    review.set_prompt_overrides(state.prompt_overrides());
     if strategy == StrategyKind::None {
         if !state.reviews.mark_running(&review) {
             return Err(ApiError::conflict(ReviewReplaced.to_string()));

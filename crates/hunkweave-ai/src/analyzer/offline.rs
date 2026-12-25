@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use hunkweave_core::types::{
     Chapter, ChapterKind, CoverageStats, FileRole, NoiseClass, ReviewPlan, RiskLevel,
+    VerificationQuestion,
 };
 use hunkweave_core::verifier::{VerificationReport, verify_and_repair_plan};
 
@@ -62,11 +63,22 @@ pub fn deterministic_none_plan(
             role_title(group.role).to_string()
         };
         let id = format!("ch-{}-{}", slugify(&group.repo_id), role_slug(group.role));
+        let risk = role_risk(group.role);
+        let verification_questions = vec![VerificationQuestion {
+            id: format!("vq-{}-1", id),
+            question: format!(
+                "Are error paths, edge cases, and callers checked for these {} {} file(s)?",
+                group.file_count,
+                role_slug(group.role)
+            ),
+            risk_area: format!("{risk:?}").to_lowercase(),
+            hunk_ids: group.hunk_ids.iter().take(2).cloned().collect(),
+        }];
         chapters.push(Chapter {
             id,
             order: idx + 1,
             title,
-            risk: role_risk(group.role),
+            risk,
             kind: ChapterKind::Feature,
             summary: format!(
                 "{} hand-written {} file(s) (+{} / -{} lines).",
@@ -76,6 +88,8 @@ pub fn deterministic_none_plan(
                 group.removed_lines
             ),
             key_decisions: Vec::new(),
+            verification_questions,
+            drift_alerts: Vec::new(),
             hunk_ids: group.hunk_ids,
             spec_refs: Vec::new(),
         });

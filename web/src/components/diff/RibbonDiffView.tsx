@@ -13,6 +13,15 @@ import {
   type WordSegment,
 } from "../../lib/diff";
 import type { HighlightedToken } from "../../lib/shiki";
+import {
+  computeBlockFoldRanges,
+  computeHiddenLines,
+  countFoldedVisibleLines,
+  filterVisibleFoldRanges,
+  mergeFoldRanges,
+} from "../../lib/folding";
+import type { FoldRange, IdeDiagnostic } from "../../types/ideIntel";
+import { IconChevronDown, IconChevronRight, IconSparkles } from "../ui/Icons";
 import { FileMinimap } from "./FileMinimap";
 import { renderCodeContent, renderPlainTokens } from "./diffCodeRender";
 
@@ -45,6 +54,17 @@ export interface RibbonDiffViewProps {
   minimapEnabled?: boolean;
   minimapStyle?: MinimapStyle;
   minimapModel?: FileMinimapModel;
+  diagnosticsByLine?: Map<number, IdeDiagnostic[]>;
+  modifierHeld?: boolean;
+  canIdeNavigate?: boolean;
+  onLineHover?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
+  onLineHoverLeave?: () => void;
+  onLineTokenClick?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
+  foldRanges?: FoldRange[];
+  collapsedFoldStarts?: Set<number>;
+  onToggleFoldStart?: (startLine: number) => void;
+  onExplainFunction?: (startLine: number, endLine: number, label: string) => void;
+  fillHeight?: boolean;
 }
 
 const ROW_HEIGHT_FALLBACK = 20;
@@ -59,25 +79,25 @@ const CONNECTOR_STYLE: Record<
     fill: "rgba(14, 165, 233, 0.16)",
     hoverFill: "rgba(14, 165, 233, 0.34)",
     stroke: "rgba(2, 132, 199, 0.72)",
-    activeRing: "ring-1 ring-inset ring-sky-400/80",
+    activeRing: "",
   },
   add: {
     fill: "rgba(16, 185, 129, 0.16)",
     hoverFill: "rgba(16, 185, 129, 0.34)",
     stroke: "rgba(5, 150, 105, 0.72)",
-    activeRing: "ring-1 ring-inset ring-emerald-400/80",
+    activeRing: "",
   },
   del: {
     fill: "rgba(244, 63, 94, 0.16)",
     hoverFill: "rgba(244, 63, 94, 0.34)",
     stroke: "rgba(225, 29, 72, 0.72)",
-    activeRing: "ring-1 ring-inset ring-rose-400/80",
+    activeRing: "",
   },
   move: {
     fill: "rgba(139, 92, 246, 0.2)",
     hoverFill: "rgba(139, 92, 246, 0.4)",
     stroke: "rgba(124, 58, 237, 0.85)",
-    activeRing: "ring-1 ring-inset ring-violet-400/80",
+    activeRing: "",
   },
 };
 
@@ -203,13 +223,23 @@ export function RibbonDiffView({
   onActivateHunk,
   foldsBeforeRow,
   onExpandFold,
-  ribbonFullFile = false,
-  onToggleRibbonFullFile,
   minimapEnabled = false,
   minimapStyle = "ruler",
   minimapModel: minimapModelProp,
+  diagnosticsByLine,
+  modifierHeld = false,
+  canIdeNavigate = false,
+  onLineHover,
+  onLineHoverLeave,
+  onLineTokenClick,
+  foldRanges,
+  collapsedFoldStarts,
+  onToggleFoldStart,
+  onExplainFunction,
+  fillHeight = false,
 }: RibbonDiffViewProps) {
   const model = useMemo(() => buildRibbonDiffModel(rows), [rows]);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const leftContentRef = useRef<HTMLDivElement | null>(null);
@@ -383,8 +413,11 @@ export function RibbonDiffView({
 
     const { totalHeight } = computeRibbonTimelineOffsets(0, pixelSegments);
     const totalTimelineH = Math.max(1, totalHeight, totalLeftH, totalRightH);
+    const stageHeight = fillHeight ? stageRef.current?.clientHeight ?? 0 : 0;
     const winCap =
-      typeof window !== "undefined" && window.innerHeight > 0
+      stageHeight > 0
+        ? Math.max(160, stageHeight)
+        : typeof window !== "undefined" && window.innerHeight > 0
         ? Math.max(240, Math.round(window.innerHeight * 0.65))
         : DEFAULT_MAX_VIEWPORT;
     const viewportH = Math.min(totalTimelineH, winCap);
@@ -423,14 +456,14 @@ export function RibbonDiffView({
         : { spacer: spacerH, viewport: viewportH }
     );
     applyScrollFrame();
-  }, [applyScrollFrame, leftCount, model.connectors, offset, rightCount, segmentRowBounds]);
+  }, [applyScrollFrame, fillHeight, leftCount, model.connectors, offset, rightCount, segmentRowBounds]);
 
   useLayoutEffect(() => {
     measureLayout();
   }, [measureLayout]);
 
   useEffect(() => {
-    const target = viewportRef.current ?? scrollerRef.current;
+    const target = (fillHeight ? stageRef.current : null) ?? viewportRef.current ?? scrollerRef.current;
     if (!target) return;
     const ro =
       typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measureLayout()) : null;
@@ -441,7 +474,7 @@ export function RibbonDiffView({
       ro?.disconnect();
       window.removeEventListener("resize", onResize);
     };
-  }, [measureLayout]);
+  }, [fillHeight, measureLayout]);
 
   const handleMasterScroll = useCallback(() => {
     applyScrollFrame();
@@ -463,10 +496,6 @@ export function RibbonDiffView({
   );
 
   const activeConnectorId = hoveredId ?? selectedId;
-  const activeConnector = useMemo(
-    () => model.connectors.find((c) => c.id === activeConnectorId) ?? null,
-    [model.connectors, activeConnectorId]
-  );
 
   const fallbackMinimapModel = useMemo<FileMinimapModel | null>(() => {
     if (!minimapEnabled || minimapModelProp) return null;
@@ -495,34 +524,47 @@ export function RibbonDiffView({
   const effectiveMinimapModel = minimapModelProp ?? fallbackMinimapModel;
   const trailingFold = foldsBeforeRow?.get(rows.length);
 
-  return (
-    <div data-testid="ribbon-diff" className="border-collapse">
-      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-2.5 py-1 font-sans text-[11px] text-slate-500">
-        <span className="font-medium text-slate-600">Before</span>
-        <span data-testid="ribbon-status" className="truncate px-2 text-center font-medium text-slate-600">
-          {activeConnector ? describeConnector(activeConnector) : ""}
-        </span>
-        <div className="flex items-center gap-2">
-          {onToggleRibbonFullFile && (
-            <button
-              type="button"
-              onClick={onToggleRibbonFullFile}
-              aria-pressed={ribbonFullFile}
-              aria-label="Toggle full file in Ribbon"
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
-                ribbonFullFile
-                  ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
-                  : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
-              }`}
-            >
-              {ribbonFullFile ? "Full file" : "Changes only"}
-            </button>
-          )}
-          <span className="font-medium text-slate-600">After</span>
-        </div>
-      </div>
+  const visibleRightLines = useMemo(() => {
+    const set = new Set<number>();
+    above.forEach((_, i) => set.add(aboveStart + i));
+    model.rightLines.forEach(({ row }) => {
+      if (row.newLine != null) set.add(row.newLine);
+    });
+    below.forEach((_, i) => set.add(newLast + 1 + i));
+    return set;
+  }, [above, aboveStart, below, model.rightLines, newLast]);
 
-      <div className="flex items-stretch">
+  const effectiveFoldRanges = useMemo(
+    () =>
+      mergeFoldRanges(
+        foldRanges,
+        computeBlockFoldRanges(
+          model.rightLines
+            .filter((e) => e.row.newLine != null)
+            .map((e) => ({ lineNo: e.row.newLine!, text: e.row.text }))
+        )
+      ),
+    [foldRanges, model.rightLines]
+  );
+  const activeFolds = useMemo(
+    () => filterVisibleFoldRanges(effectiveFoldRanges, visibleRightLines),
+    [effectiveFoldRanges, visibleRightLines]
+  );
+  const hiddenFoldLines = useMemo(
+    () => computeHiddenLines(effectiveFoldRanges, collapsedFoldStarts),
+    [effectiveFoldRanges, collapsedFoldStarts]
+  );
+  const hasFoldGutter = activeFolds.size > 0 && Boolean(onToggleFoldStart);
+
+  return (
+    <div
+      data-testid="ribbon-diff"
+      className={fillHeight ? "flex min-h-0 flex-1 flex-col border-collapse bg-white" : "border-collapse"}
+    >
+      <div
+        ref={stageRef}
+        className={fillHeight ? "flex min-h-0 flex-1 items-stretch" : "flex items-stretch"}
+      >
         <div
           ref={scrollerRef}
           data-testid="ribbon-scroller"
@@ -558,8 +600,15 @@ export function RibbonDiffView({
                         {oldLine}
                       </span>
                       <span className="w-4 shrink-0 select-none" />
-                      <div className="min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere]">
-                        {renderPlainTokens(text, highlightedAbove?.[i])}
+                      <div
+                        onMouseMove={onLineHover ? (e) => onLineHover(e, newLine, text) : undefined}
+                        onMouseLeave={onLineHoverLeave}
+                        onClick={onLineTokenClick ? (e) => onLineTokenClick(e, newLine, text) : undefined}
+                        className={`min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere] ${
+                          modifierHeld && canIdeNavigate ? "cursor-pointer" : ""
+                        }`}
+                      >
+                        {renderCodeContent(text, highlightedAbove?.[i], undefined, undefined, diagnosticsByLine?.get(newLine))}
                       </div>
                     </div>
                   );
@@ -761,15 +810,26 @@ export function RibbonDiffView({
                         {newLine}
                       </span>
                       <span className="w-4 shrink-0 select-none" />
-                      <div className="min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere]">
-                        {renderPlainTokens(text, highlightedAbove?.[i])}
+                      <div
+                        onMouseMove={onLineHover ? (e) => onLineHover(e, newLine, text) : undefined}
+                        onMouseLeave={onLineHoverLeave}
+                        onClick={onLineTokenClick ? (e) => onLineTokenClick(e, newLine, text) : undefined}
+                        className={`min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere] ${
+                          modifierHeld && canIdeNavigate ? "cursor-pointer" : ""
+                        }`}
+                      >
+                        {renderCodeContent(text, highlightedAbove?.[i], undefined, undefined, diagnosticsByLine?.get(newLine))}
                       </div>
                     </div>
                   );
                 })}
 
                 {model.rightLines.map(({ row, rowIndex }, idx) => {
+                  if (row.newLine != null && hiddenFoldLines.has(row.newLine)) return null;
                   const foldBefore = row.kind === "context" ? foldsBeforeRow?.get(rowIndex) : undefined;
+                  const foldRange = row.newLine != null ? activeFolds.get(row.newLine) : undefined;
+                  const isFoldCollapsed = row.newLine != null && Boolean(collapsedFoldStarts?.has(row.newLine));
+                  const isFnLine = foldRange?.kind === "function";
                   const isAdd = row.kind === "add";
                   const isMoved = movedRightRows.has(idx);
                   const rowConn = rightRowConnector.get(idx);
@@ -824,10 +884,32 @@ export function RibbonDiffView({
                             ? () => setHoveredId((curr) => (curr === rowConn.id ? null : curr))
                             : undefined
                         }
-                        className={`flex min-h-[20px] transition-shadow ${bg} ${activeClass} ${markerStripe} ${
+                        className={`group flex min-h-[20px] transition-shadow ${bg} ${activeClass} ${markerStripe} ${
                           hasDeletionBefore ? "border-t-2 border-t-rose-500" : ""
                         }`}
                       >
+                        {hasFoldGutter && (
+                          <span className="flex w-4 shrink-0 select-none items-center justify-center">
+                            {foldRange && row.newLine != null && (
+                              <button
+                                type="button"
+                                aria-label={isFoldCollapsed ? `Expand block at line ${row.newLine}` : `Fold block at line ${row.newLine}`}
+                                aria-expanded={!isFoldCollapsed}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleFoldStart?.(row.newLine!);
+                                }}
+                                className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-800"
+                              >
+                                {isFoldCollapsed ? (
+                                  <IconChevronRight className="h-3 w-3" />
+                                ) : (
+                                  <IconChevronDown className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
+                          </span>
+                        )}
                         <span
                           className={`w-11 shrink-0 select-none border-r border-slate-200 px-1.5 text-right ${gutter}`}
                         >
@@ -840,16 +922,60 @@ export function RibbonDiffView({
                         >
                           {isMoved ? "⇄" : isAdd ? "+" : ""}
                         </span>
-                        <div className="min-w-0 flex-1 whitespace-pre-wrap px-2 text-slate-900 [overflow-wrap:anywhere]">
+                        <div
+                          onMouseMove={
+                            onLineHover && row.newLine != null
+                              ? (e) => onLineHover(e, row.newLine, row.text)
+                              : undefined
+                          }
+                          onMouseLeave={onLineHoverLeave}
+                          onClick={
+                            onLineTokenClick && row.newLine != null
+                              ? (e) => onLineTokenClick(e, row.newLine, row.text)
+                              : undefined
+                          }
+                          className={`min-w-0 flex-1 whitespace-pre-wrap px-2 text-slate-900 [overflow-wrap:anywhere] ${
+                            modifierHeld && canIdeNavigate && row.newLine != null ? "cursor-pointer" : ""
+                          }`}
+                        >
                           {renderCodeContent(
                             row.text,
                             highlightedRows?.[rowIndex],
                             intralinePairs.get(rowIndex),
                             isMoved
                               ? "rounded-xs bg-violet-200/80 text-inherit"
-                              : "rounded-xs bg-emerald-200/80 text-inherit"
+                              : "rounded-xs bg-emerald-200/80 text-inherit",
+                            row.newLine != null ? diagnosticsByLine?.get(row.newLine) : undefined
+                          )}
+                          {isFoldCollapsed && foldRange && row.newLine != null && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleFoldStart?.(row.newLine!);
+                              }}
+                              className="ml-2 inline-flex items-center gap-0.5 rounded-full border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-1.5 py-0 font-sans text-[9.5px] font-medium text-slate-600 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
+                            >
+                              <IconChevronRight className="h-2.5 w-2.5" />
+                              <span>{countFoldedVisibleLines(foldRange, visibleRightLines)} folded</span>
+                            </button>
                           )}
                         </div>
+                        {isFnLine && onExplainFunction && foldRange && row.newLine != null && (
+                          <button
+                            type="button"
+                            data-testid="line-explain-fn-btn"
+                            aria-label="Explain function"
+                            title="Explain this function (Black Box + Slides)"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onExplainFunction(row.newLine!, foldRange.end_line, foldRange.label ?? row.text.trim());
+                            }}
+                            className="mr-1.5 hidden h-5 w-5 shrink-0 items-center justify-center self-center rounded text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)] group-hover:inline-flex"
+                          >
+                            <IconSparkles className="h-3 w-3" />
+                          </button>
+                        )}
                       </div>
                     </Fragment>
                   );
@@ -874,24 +1000,36 @@ export function RibbonDiffView({
                   />
                 )}
 
-                {below.map((text, i) => (
-                  <div
-                    key={`rb-${newLast + 1 + i}`}
-                    data-line={newLast + 1 + i}
-                    ref={(el) => {
-                      rightRowRefs.current[offset + model.rightLines.length + i] = el;
-                    }}
-                    className="flex min-h-[20px] bg-slate-50/40 text-slate-600"
-                  >
-                    <span className="w-11 shrink-0 select-none border-r border-slate-200 px-1.5 text-right text-slate-400">
-                      {newLast + 1 + i}
-                    </span>
-                    <span className="w-4 shrink-0 select-none" />
-                    <div className="min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere]">
-                      {renderPlainTokens(text, highlightedBelow?.[i])}
+                {below.map((text, i) => {
+                  const belowLine = newLast + 1 + i;
+                  return (
+                    <div
+                      key={`rb-${belowLine}`}
+                      data-line={belowLine}
+                      ref={(el) => {
+                        rightRowRefs.current[offset + model.rightLines.length + i] = el;
+                      }}
+                      className="flex min-h-[20px] bg-slate-50/40 text-slate-600"
+                    >
+                      <span className="w-11 shrink-0 select-none border-r border-slate-200 px-1.5 text-right text-slate-400">
+                        {belowLine}
+                      </span>
+                      <span className="w-4 shrink-0 select-none" />
+                      <div
+                        onMouseMove={onLineHover ? (e) => onLineHover(e, belowLine, text) : undefined}
+                        onMouseLeave={onLineHoverLeave}
+                        onClick={onLineTokenClick ? (e) => onLineTokenClick(e, belowLine, text) : undefined}
+                        className={`min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere] ${
+                          modifierHeld && canIdeNavigate ? "cursor-pointer" : ""
+                        }`}
+                      >
+                        {diagnosticsByLine?.get(belowLine)?.length
+                          ? renderCodeContent(text, highlightedBelow?.[i], undefined, undefined, diagnosticsByLine.get(belowLine))
+                          : renderPlainTokens(text, highlightedBelow?.[i])}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>

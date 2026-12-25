@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import type { HunkweaveApi } from "../../lib/api";
 import type { MinimapStyle } from "../../lib/diff";
 import { parseExcludeInput } from "../../lib/exclude";
@@ -8,12 +8,23 @@ import {
   type AnalysisWorkflowState,
 } from "../analysis/AnalysisProgressTree";
 import { ExcludePresets } from "../ui/ExcludePresets";
+import { ExcludeFileTree } from "../start/ExcludeFileTree";
+import { matchesLocalExclude } from "../start/startHelpers";
+import type { FileEntry } from "../../types/api";
+import type { PreviewFileItem } from "../../types/start";
+import type { FolderNode } from "../../lib/fileTree";
 import { CliUpdateSection } from "../ui/CliUpdateSection";
+import { AccentPicker } from "../settings/AccentPicker";
+import { BuiltInPromptsModal } from "../settings/BuiltInPromptsModal";
 import {
+  IconBook,
+  IconCode,
   IconCpu,
+  IconDatabase,
   IconEye,
   IconEyeOff,
   IconFile,
+  IconHelp,
   IconSliders,
   IconSparkles,
 } from "../ui/Icons";
@@ -42,6 +53,9 @@ export interface SettingsDrawerProps {
   minimapStyle: MinimapStyle;
   ribbonFullFile: boolean;
   onChangeViewSettings: (next: ViewSettings) => void;
+  nativeDiffAvailable?: boolean;
+  diffSurface?: "web" | "native";
+  onChangeDiffSurface?: (mode: "web" | "native") => void;
   hideReviewed: boolean;
   onToggleHideReviewed: () => void;
   ignoreWhitespace?: boolean;
@@ -62,6 +76,10 @@ export interface SettingsDrawerProps {
   onModelChange: (model: string) => void;
   excludeGlobsInput: string;
   onExcludeGlobsInputChange: (value: string) => void;
+  ledgerFiles?: FileEntry[];
+  multiRepo?: boolean;
+  appliedExcludeGlobs?: string[];
+  fileFiltersDefaultOpen?: boolean;
   analysisRunning: boolean;
   analysisError: string | null;
   analysisChip: string;
@@ -70,6 +88,9 @@ export interface SettingsDrawerProps {
   onRerun: () => void;
   workflow: AnalysisWorkflowState | null;
   activityLogs: string[];
+  onOpenCodebaseMap?: () => void;
+  onOpenContextHealth?: () => void;
+  onOpenHelp?: () => void;
 }
 
 /** Slide-over settings drawer for diff display, Markdown defaults, runtime AI models, and story analysis. */
@@ -80,6 +101,9 @@ export function SettingsDrawer({
   minimapStyle,
   ribbonFullFile,
   onChangeViewSettings,
+  nativeDiffAvailable = false,
+  diffSurface = "web",
+  onChangeDiffSurface,
   hideReviewed,
   onToggleHideReviewed,
   ignoreWhitespace = false,
@@ -100,6 +124,10 @@ export function SettingsDrawer({
   onModelChange,
   excludeGlobsInput,
   onExcludeGlobsInputChange,
+  ledgerFiles = [],
+  multiRepo = false,
+  appliedExcludeGlobs = [],
+  fileFiltersDefaultOpen = false,
   analysisRunning,
   analysisError,
   analysisChip,
@@ -108,10 +136,20 @@ export function SettingsDrawer({
   onRerun,
   workflow,
   activityLogs,
+  onOpenCodebaseMap,
+  onOpenContextHealth,
+  onOpenHelp,
 }: SettingsDrawerProps) {
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
+  const [promptsOpen, setPromptsOpen] = useState(false);
+  const [fileTreeOpen, setFileTreeOpen] = useState(fileFiltersDefaultOpen);
   useEffect(() => {
-    if (!open) return;
+    if (open && fileFiltersDefaultOpen) {
+      setFileTreeOpen(true);
+    }
+  }, [open, fileFiltersDefaultOpen]);
+  useEffect(() => {
+    if (!open || promptsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         onClose();
@@ -119,7 +157,7 @@ export function SettingsDrawer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, promptsOpen, onClose]);
 
   if (!open) return null;
 
@@ -198,6 +236,50 @@ export function SettingsDrawer({
                 ))}
               </div>
             </div>
+
+            <AccentPicker />
+
+            {nativeDiffAvailable && onChangeDiffSurface && (
+              <div>
+                <div className="mb-1 text-[11px] font-medium text-slate-700">Diff surface</div>
+                <div
+                  data-testid="diff-surface-toggle"
+                  role="group"
+                  aria-label="Diff surface"
+                  className="grid grid-cols-2 overflow-hidden rounded border border-slate-300 bg-slate-100 p-0.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={diffSurface === "web"}
+                    onClick={() => onChangeDiffSurface("web")}
+                    className={`rounded px-2 py-1 font-medium transition ${
+                      diffSurface === "web"
+                        ? "bg-[var(--hw-accent)] text-white shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Web Cockpit
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={diffSurface === "native"}
+                    onClick={() => onChangeDiffSurface("native")}
+                    className={`rounded px-2 py-1 font-medium transition ${
+                      diffSurface === "native"
+                        ? "bg-[var(--hw-accent)] text-white shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Native IDE Diff
+                  </button>
+                </div>
+                <p className="mt-1 text-[10.5px] text-slate-500">
+                  {diffSurface === "native"
+                    ? "Embeds IntelliJ's native diff editor beside Hunkweave's Chapters & AI dock."
+                    : "Uses Hunkweave's multi-file chapter diff with folding, hover docs, and inline peek."}
+                </p>
+              </div>
+            )}
 
             <label className="flex cursor-pointer items-center justify-between gap-2">
               <span>
@@ -513,9 +595,22 @@ export function SettingsDrawer({
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="ds-exclude" className="block text-[11px] font-medium text-slate-600">
-                  Exclude
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="ds-exclude" className="block text-[11px] font-medium text-slate-600">
+                    Exclude
+                  </label>
+                  {(() => {
+                    const current = parseExcludeInput(excludeGlobsInput);
+                    const dirty =
+                      current.length !== appliedExcludeGlobs.length ||
+                      current.some((p, i) => p !== appliedExcludeGlobs[i]);
+                    return dirty ? (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Unsaved filter changes
+                      </span>
+                    ) : null;
+                  })()}
+                </div>
                 <input
                   id="ds-exclude"
                   type="text"
@@ -529,6 +624,89 @@ export function SettingsDrawer({
                   patterns={parseExcludeInput(excludeGlobsInput)}
                   onChange={(next) => onExcludeGlobsInputChange(next.join(", "))}
                 />
+                {ledgerFiles.length > 0 && (() => {
+                  const currentPatterns = parseExcludeInput(excludeGlobsInput);
+                  const repoIds = new Set(ledgerFiles.map((f) => f.repo_id));
+                  const previewItems: PreviewFileItem[] = ledgerFiles.map((f) => {
+                    const base: PreviewFileItem = {
+                      repo_id: f.repo_id,
+                      repo_name: f.repo_id,
+                      rel_path: f.rel_path,
+                      noise: f.noise,
+                      role: f.role,
+                      is_sensitive: f.is_sensitive,
+                      added: f.added_lines,
+                      removed: f.removed_lines,
+                      excluded: false,
+                    };
+                    return {
+                      ...base,
+                      excluded: matchesLocalExclude(base, currentPatterns, repoIds),
+                    };
+                  });
+                  const includedCount = previewItems.filter((item) => !item.excluded).length;
+                  const toggleFile = (item: PreviewFileItem) => {
+                    const scoped = `${item.repo_id}:${item.rel_path}`;
+                    const candidate = multiRepo ? scoped : item.rel_path;
+                    const exactPos = new Set([item.rel_path, scoped]);
+                    const negSet = new Set([`!${item.rel_path}`, `!${scoped}`, `${item.repo_id}:!${item.rel_path}`]);
+                    if (item.excluded) {
+                      const hadExact = currentPatterns.some((p) => exactPos.has(p));
+                      const cleaned = currentPatterns.filter((p) => !exactPos.has(p) && !negSet.has(p));
+                      const hasBroad = cleaned.some((p) => !p.startsWith("!") && (/[*?[\]]/.test(p) || p.startsWith("@")));
+                      onExcludeGlobsInputChange((!hadExact || hasBroad ? [...cleaned, `!${candidate}`] : cleaned).join(", "));
+                    } else {
+                      const hadNeg = currentPatterns.some((p) => negSet.has(p));
+                      const cleaned = currentPatterns.filter((p) => !negSet.has(p));
+                      const hasBroad = cleaned.some((p) => !p.startsWith("!") && (/[*?[\]]/.test(p) || p.startsWith("@")));
+                      onExcludeGlobsInputChange((hadNeg && hasBroad ? cleaned : [...cleaned, candidate]).join(", "));
+                    }
+                  };
+                  const toggleFolder = (folder: FolderNode<PreviewFileItem>, exclude: boolean) => {
+                    const prefix = folder.dirPath ? `${folder.dirPath}/**` : "**";
+                    const scopedPrefix = multiRepo ? `${folder.repoId}:${prefix}` : prefix;
+                    const target = exclude ? scopedPrefix : `!${scopedPrefix}`;
+                    const cleaned = currentPatterns.filter(
+                      (p) => p !== scopedPrefix && p !== `!${scopedPrefix}` && p !== prefix && p !== `!${prefix}`
+                    );
+                    onExcludeGlobsInputChange([...cleaned, target].join(", "));
+                  };
+                  const onlyFile = (item: PreviewFileItem) => {
+                    const target = multiRepo ? `${item.repo_id}:${item.rel_path}` : item.rel_path;
+                    onExcludeGlobsInputChange(`*, !${target}`);
+                  };
+                  const setAllExcluded = (excludeAll: boolean) => {
+                    onExcludeGlobsInputChange(excludeAll ? "*" : "");
+                  };
+                  return (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        aria-expanded={fileTreeOpen}
+                        onClick={() => setFileTreeOpen((v) => !v)}
+                        className="inline-flex w-full items-center justify-between rounded-md border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-card)]"
+                      >
+                        <span>Browse &amp; filter files</span>
+                        <span className="font-mono text-[10px] text-[var(--hw-accent-text)]">
+                          {includedCount}/{previewItems.length} included
+                        </span>
+                      </button>
+                      {fileTreeOpen && (
+                        <div className="mt-1.5 max-h-64 overflow-y-auto rounded-md border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-2">
+                          <ExcludeFileTree
+                            files={previewItems}
+                            multiRepo={multiRepo}
+                            onToggleFile={toggleFile}
+                            onToggleFolder={toggleFolder}
+                            onOnlyFile={onlyFile}
+                            onSetAllExcluded={setAllExcluded}
+                            onInspectFile={() => undefined}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -543,7 +721,7 @@ export function SettingsDrawer({
                 type="button"
                 onClick={onRerun}
                 disabled={runDisabled}
-                className="rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
               >
                 {analysisRunning ? "Analyzing…" : runButtonLabel}
               </button>
@@ -571,9 +749,80 @@ export function SettingsDrawer({
             )}
           </section>
 
+          <section className="space-y-2 border-t border-slate-200 pt-4">
+            <div className="flex items-center gap-1.5">
+              <IconCode className="h-3.5 w-3.5 text-slate-500" />
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Built-in Prompts
+              </h3>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              View, customize, diff against defaults, or reset any prompt used for story analysis,
+              summaries, Explain, Ask chat, and Agent Fix export.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPromptsOpen(true)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-3 py-1.5 text-xs font-medium text-[var(--hw-text)] transition hover:bg-[var(--hw-subtle)]"
+            >
+              <IconCode className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
+              Customize prompts…
+            </button>
+          </section>
+
+          {(onOpenCodebaseMap || onOpenContextHealth || onOpenHelp) && (
+            <section className="space-y-2 border-t border-slate-200 pt-4">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Workspace &amp; Tools
+              </h3>
+              <div className="grid grid-cols-2 gap-1.5">
+                {onOpenCodebaseMap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenCodebaseMap();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+                  >
+                    <IconDatabase className="h-3.5 w-3.5" />
+                    <span>Codebase map</span>
+                  </button>
+                )}
+                {onOpenContextHealth && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenContextHealth();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+                  >
+                    <IconBook className="h-3.5 w-3.5" />
+                    <span>Context health</span>
+                  </button>
+                )}
+                {onOpenHelp && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenHelp();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+                  >
+                    <IconHelp className="h-3.5 w-3.5" />
+                    <span>Shortcuts</span>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
           <CliUpdateSection open={open} />
         </div>
       </aside>
+      <BuiltInPromptsModal open={promptsOpen} onClose={() => setPromptsOpen(false)} />
     </div>
   );
 }

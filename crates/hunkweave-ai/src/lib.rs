@@ -5,6 +5,7 @@ pub mod analyzer;
 pub mod cli_adapter;
 pub mod explain;
 pub mod models;
+pub mod prompts;
 pub mod provider;
 
 pub use agy_session::AgySessionPool;
@@ -21,6 +22,10 @@ pub use explain::{
     stream_file_summary,
 };
 pub use models::{ModelInfo, ProviderModels, discover_provider_models, is_valid_model_id};
+pub use prompts::{
+    BUILTIN_PROMPTS, PromptDefinition, builtin_prompts, find_prompt, is_valid_prompt_id,
+    resolve_active_prompt, resolve_prompt, scope_prompt_overrides,
+};
 pub use provider::{
     AiError, AiJsonResponse, AiProvider, AiTextResponse, AiUsage, ProgressCallback, ProviderChoice,
     ProviderKind, ProviderProbe, TextDeltaCallback, resolve_provider, resolve_provider_with,

@@ -24,7 +24,14 @@ type WebviewInboundMessage =
   | { type: "sse-get-start"; id: string; url: string }
   | { type: "sse-post-start"; id: string; url: string; body?: string }
   | { type: "sse-abort"; id: string }
-  | { type: "open-file"; repoRoot: string; relPath: string; line?: number }
+  | { type: "open-file"; repoRoot: string; relPath: string; line?: number; column?: number }
+  | { type: "open-abs-file"; absPath: string; line?: number; column?: number }
+  | {
+      type: "ide-intel-request";
+      id: string;
+      method: "capabilities" | "folding" | "hover" | "definition" | "diagnostics" | "references";
+      params?: Record<string, unknown>;
+    }
   | {
       type: "code-action";
       repoRoot: string;
@@ -390,7 +397,17 @@ export class CockpitPanelManager implements vscode.Disposable {
       }
 
       case "open-file": {
-        await this.openWorkspaceFile(msg.repoRoot, msg.relPath, msg.line ?? 1);
+        await this.openWorkspaceFile(msg.repoRoot, msg.relPath, msg.line ?? 1, msg.column ?? 1);
+        break;
+      }
+
+      case "open-abs-file": {
+        await this.openAbsoluteWorkspaceFile(msg.absPath, msg.line ?? 1, msg.column ?? 1);
+        break;
+      }
+
+      case "ide-intel-request": {
+        void this.handleIntelRequest(panel, msg);
         break;
       }
 
@@ -465,7 +482,8 @@ export class CockpitPanelManager implements vscode.Disposable {
   private async openWorkspaceFile(
     repoRoot: string,
     relPath: string,
-    line: number
+    line: number,
+    column = 1
   ): Promise<void> {
     const absPath = resolveRepoPath(repoRoot, relPath);
     if (!absPath) {
@@ -475,7 +493,8 @@ export class CockpitPanelManager implements vscode.Disposable {
     try {
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absPath));
       const targetLine = Math.max(0, line - 1);
-      const pos = new vscode.Position(targetLine, 0);
+      const targetCol = Math.max(0, column - 1);
+      const pos = new vscode.Position(targetLine, targetCol);
       await vscode.window.showTextDocument(doc, {
         viewColumn: vscode.ViewColumn.Beside,
         selection: new vscode.Range(pos, pos),
@@ -484,6 +503,250 @@ export class CockpitPanelManager implements vscode.Disposable {
     } catch (err) {
       this.output.appendLine(`[open-file] failed for ${absPath}: ${String(err)}`);
       void vscode.window.showErrorMessage(`Could not open ${relPath}: ${String(err)}`);
+    }
+  }
+
+  private async openAbsoluteWorkspaceFile(
+    absPath: string,
+    line: number,
+    column = 1
+  ): Promise<void> {
+    if (!absPath || absPath.includes("\0")) return;
+    const resolved = path.resolve(absPath);
+    const inWorkspace = (vscode.workspace.workspaceFolders ?? []).some((folder) => {
+      const rel = path.relative(path.resolve(folder.uri.fsPath), resolved);
+      return !rel.startsWith("..") && !path.isAbsolute(rel);
+    });
+    if (!inWorkspace) {
+      this.output.appendLine(`[open-abs-file] refusing path outside workspace: ${resolved}`);
+      return;
+    }
+    try {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolved));
+      const pos = new vscode.Position(Math.max(0, line - 1), Math.max(0, column - 1));
+      await vscode.window.showTextDocument(doc, {
+        viewColumn: vscode.ViewColumn.Beside,
+        selection: new vscode.Range(pos, pos),
+        preserveFocus: false,
+      });
+    } catch (err) {
+      this.output.appendLine(`[open-abs-file] failed for ${resolved}: ${String(err)}`);
+    }
+  }
+
+  private async handleIntelRequest(
+    panel: vscode.WebviewPanel,
+    msg: Extract<WebviewInboundMessage, { type: "ide-intel-request" }>
+  ): Promise<void> {
+    const params = msg.params ?? {};
+    const str = (k: string): string => (typeof params[k] === "string" ? (params[k] as string) : "");
+    const num = (k: string): number => (typeof params[k] === "number" ? (params[k] as number) : 1);
+    const reply = (ok: boolean, payload?: unknown, error?: string) => {
+      void panel.webview.postMessage({
+        type: "ide-intel-response",
+        id: msg.id,
+        ok,
+        ...(ok ? { payload } : { error }),
+      });
+    };
+
+    try {
+      if (msg.method === "capabilities") {
+        reply(true, {
+          ide: "vscode",
+          hover: true,
+          definition: true,
+          folding: true,
+          diagnostics: true,
+          references: true,
+          nativeDiffEmbed: false,
+        });
+        return;
+      }
+
+      const repoRoot = str("repoRoot");
+      const relPath = str("relPath");
+      const absPath = resolveRepoPath(repoRoot, relPath);
+      if (!absPath) {
+        reply(false, undefined, `Refusing path outside repository: ${relPath}`);
+        return;
+      }
+      const uri = vscode.Uri.file(absPath);
+
+      if (msg.method === "diagnostics") {
+        const diags = vscode.languages.getDiagnostics(uri).slice(0, 200).map((d) => ({
+          line: d.range.start.line + 1,
+          startCol: d.range.start.character + 1,
+          endCol:
+            d.range.end.line === d.range.start.line
+              ? d.range.end.character + 1
+              : d.range.start.character + 1,
+          severity:
+            d.severity === vscode.DiagnosticSeverity.Error
+              ? "error"
+              : d.severity === vscode.DiagnosticSeverity.Warning
+              ? "warning"
+              : "info",
+          message: d.message,
+          source: d.source ?? null,
+        }));
+        reply(true, { diagnostics: diags });
+        return;
+      }
+
+      if (msg.method === "folding") {
+        const ranges =
+          (await vscode.commands.executeCommand<vscode.FoldingRange[]>(
+            "vscode.executeFoldingRangeProvider",
+            uri
+          )) ?? [];
+        const mapped = ranges
+          .filter((r) => r.end > r.start)
+          .map((r) => ({
+            start_line: r.start + 1,
+            end_line: r.end + 1,
+            kind:
+              r.kind === vscode.FoldingRangeKind.Imports
+                ? "imports"
+                : r.kind === vscode.FoldingRangeKind.Comment
+                ? "comment"
+                : r.kind === vscode.FoldingRangeKind.Region
+                ? "region"
+                : "block",
+          }));
+        reply(true, { ranges: mapped, source: "ide" });
+        return;
+      }
+
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const lineIdx = Math.max(0, Math.min(num("line") - 1, Math.max(0, doc.lineCount - 1)));
+      const colIdx = Math.max(0, num("column") - 1);
+      const pos = new vscode.Position(lineIdx, colIdx);
+
+      if (msg.method === "hover") {
+        const hovers =
+          (await vscode.commands.executeCommand<vscode.Hover[]>(
+            "vscode.executeHoverProvider",
+            uri,
+            pos
+          )) ?? [];
+        const parts: string[] = [];
+        for (const h of hovers) {
+          for (const c of h.contents) {
+            if (typeof c === "string") parts.push(c);
+            else if (typeof c === "object" && c !== null && "value" in c) {
+              const lang = "language" in c && typeof c.language === "string" ? c.language : "";
+              parts.push(lang ? `\`\`\`${lang}\n${c.value}\n\`\`\`` : c.value);
+            }
+          }
+        }
+        const wordRange = doc.getWordRangeAtPosition(pos);
+        reply(true, {
+          docsMarkdown: parts.join("\n\n").trim() || null,
+          symbolName: wordRange ? doc.getText(wordRange) : null,
+        });
+        return;
+      }
+
+      if (msg.method === "definition") {
+        const defs =
+          (await vscode.commands.executeCommand<Array<vscode.Location | vscode.LocationLink>>(
+            "vscode.executeDefinitionProvider",
+            uri,
+            pos
+          )) ?? [];
+        const rootNorm = path.resolve(repoRoot);
+        const targets = [];
+        const seen = new Set<string>();
+        for (const d of defs) {
+          if (targets.length >= 10) break;
+          const targetUri = "targetUri" in d ? d.targetUri : d.uri;
+          const targetRange = "targetSelectionRange" in d && d.targetSelectionRange
+            ? d.targetSelectionRange
+            : "targetRange" in d
+            ? d.targetRange
+            : d.range;
+          const targetAbs = path.resolve(targetUri.fsPath);
+          const key = `${targetAbs}:${targetRange.start.line}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const rel = path.relative(rootNorm, targetAbs);
+          const repoRelPath = !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : null;
+          let previewLines: string[] = [];
+          let previewTruncated = false;
+          const previewStartLine = Math.max(1, targetRange.start.line);
+          try {
+            const targetDoc = await vscode.workspace.openTextDocument(targetUri);
+            const startIdx = Math.max(0, previewStartLine - 1);
+            const rawEndIdx = Math.min(
+              targetDoc.lineCount - 1,
+              Math.max(targetRange.end.line, startIdx + 14)
+            );
+            const maxEndIdx = Math.min(targetDoc.lineCount - 1, startIdx + 119);
+            const endIdx = Math.min(rawEndIdx, maxEndIdx);
+            previewTruncated = rawEndIdx > maxEndIdx;
+            for (let i = startIdx; i <= endIdx; i++) {
+              previewLines.push(targetDoc.lineAt(i).text);
+            }
+          } catch {
+            previewLines = [];
+          }
+          targets.push({
+            repoRelPath,
+            absPath: targetAbs,
+            line: targetRange.start.line + 1,
+            column: targetRange.start.character + 1,
+            previewStartLine,
+            previewLines,
+            previewTruncated,
+          });
+        }
+        reply(true, { targets });
+        return;
+      }
+
+      if (msg.method === "references") {
+        const refs =
+          (await vscode.commands.executeCommand<vscode.Location[]>(
+            "vscode.executeReferenceProvider",
+            uri,
+            pos
+          )) ?? [];
+        const wordRange = doc.getWordRangeAtPosition(pos);
+        const rootNorm = path.resolve(repoRoot);
+        const truncated = refs.length > 60;
+        const references = [];
+        const seen = new Set<string>();
+        for (const r of refs.slice(0, 60)) {
+          const refAbs = path.resolve(r.uri.fsPath);
+          const key = `${refAbs}:${r.range.start.line}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const rel = path.relative(rootNorm, refAbs);
+          const repoRelPath = !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : null;
+          let snippet = "";
+          try {
+            const refDoc = await vscode.workspace.openTextDocument(r.uri);
+            snippet = refDoc.lineAt(r.range.start.line).text.trim().slice(0, 180);
+          } catch {
+            snippet = "";
+          }
+          references.push({
+            repoRelPath,
+            absPath: refAbs,
+            line: r.range.start.line + 1,
+            column: r.range.start.character + 1,
+            snippet,
+          });
+        }
+        reply(true, {
+          symbol: wordRange ? doc.getText(wordRange) : "",
+          references,
+          truncated,
+        });
+      }
+    } catch (err) {
+      reply(false, undefined, err instanceof Error ? err.message : String(err));
     }
   }
 

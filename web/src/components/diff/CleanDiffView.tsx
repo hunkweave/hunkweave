@@ -1,8 +1,16 @@
 import { useMemo, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
 import { buildCleanReadingModel, type DiffLineRow, type WordSegment } from "../../lib/diff";
+import {
+  computeHiddenLines,
+  countFoldedVisibleLines,
+  filterVisibleFoldRanges,
+} from "../../lib/folding";
 import { highlightLinesSync, type HighlightedToken } from "../../lib/shiki";
 import { useTheme } from "../../lib/theme";
+import type { FoldRange, IdeDefinitionTarget, IdeDiagnostic } from "../../types/ideIntel";
+import { IconChevronDown, IconChevronRight } from "../ui/Icons";
+import { PeekDefinitionCard } from "./PeekDefinitionCard";
 import { renderCodeContent, renderPlainTokens } from "./diffCodeRender";
 
 export interface CleanDiffViewProps {
@@ -18,6 +26,19 @@ export interface CleanDiffViewProps {
   highlightedAbove: HighlightedToken[][] | null;
   highlightedBelow: HighlightedToken[][] | null;
   intralinePairs: Map<number, WordSegment[]>;
+  foldRanges?: FoldRange[];
+  collapsedFoldStarts?: Set<number>;
+  onToggleFoldStart?: (startLine: number) => void;
+  diagnosticsByLine?: Map<number, IdeDiagnostic[]>;
+  modifierHeld?: boolean;
+  canIdeNavigate?: boolean;
+  onLineHover?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
+  onLineHoverLeave?: () => void;
+  onLineTokenClick?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
+  peekState?: { line: number; word: string; loading: boolean; indexing?: boolean; targets: IdeDefinitionTarget[] } | null;
+  onOpenDefinitionTarget?: (target: IdeDefinitionTarget) => void;
+  onExplainPeekFunction?: (target: IdeDefinitionTarget, symbolWord: string) => void;
+  onClosePeek?: () => void;
 }
 
 /**
@@ -37,10 +58,88 @@ export function CleanDiffView({
   highlightedAbove,
   highlightedBelow,
   intralinePairs,
+  foldRanges,
+  collapsedFoldStarts,
+  onToggleFoldStart,
+  diagnosticsByLine,
+  modifierHeld = false,
+  canIdeNavigate = false,
+  onLineHover,
+  onLineHoverLeave,
+  onLineTokenClick,
+  peekState,
+  onOpenDefinitionTarget,
+  onExplainPeekFunction,
+  onClosePeek,
 }: CleanDiffViewProps) {
   const { resolved: theme } = useTheme();
   const items = useMemo(() => buildCleanReadingModel(rows), [rows]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+
+  const visibleLines = useMemo(() => {
+    const set = new Set<number>();
+    above.forEach((_, i) => set.add(aboveStart + i));
+    items.forEach((it) => {
+      if (it.kind !== "deleted_marker" && it.row.newLine != null) set.add(it.row.newLine);
+    });
+    below.forEach((_, i) => set.add(newLast + 1 + i));
+    return set;
+  }, [above, aboveStart, below, items, newLast]);
+
+  const activeFolds = useMemo(
+    () => filterVisibleFoldRanges(foldRanges, visibleLines),
+    [foldRanges, visibleLines]
+  );
+  const hiddenLines = useMemo(
+    () => computeHiddenLines(foldRanges, collapsedFoldStarts),
+    [foldRanges, collapsedFoldStarts]
+  );
+  const hasFoldGutter = activeFolds.size > 0 && Boolean(onToggleFoldStart);
+
+  const renderFoldControl = (lineNo: number | null) => {
+    if (!hasFoldGutter || lineNo == null) return null;
+    const range = activeFolds.get(lineNo);
+    const isCollapsed = Boolean(collapsedFoldStarts?.has(lineNo));
+    return (
+      <span className="flex w-5 shrink-0 select-none items-center justify-center">
+        {range && (
+          <button
+            type="button"
+            aria-label={isCollapsed ? `Expand block at line ${lineNo}` : `Fold block at line ${lineNo}`}
+            aria-expanded={!isCollapsed}
+            title={range.label ? `${isCollapsed ? "Expand" : "Fold"} ${range.label}` : isCollapsed ? "Expand block" : "Fold block"}
+            onClick={() => onToggleFoldStart?.(lineNo)}
+            className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:bg-slate-200/80 hover:text-slate-800"
+          >
+            {isCollapsed ? (
+              <IconChevronRight className="h-3 w-3" />
+            ) : (
+              <IconChevronDown className="h-3 w-3" />
+            )}
+          </button>
+        )}
+      </span>
+    );
+  };
+
+  const renderFoldPill = (lineNo: number | null) => {
+    if (!hasFoldGutter || lineNo == null || !collapsedFoldStarts?.has(lineNo)) return null;
+    const range = activeFolds.get(lineNo);
+    if (!range) return null;
+    const hiddenCount = countFoldedVisibleLines(range, visibleLines);
+    return (
+      <button
+        type="button"
+        onClick={() => onToggleFoldStart?.(lineNo)}
+        className="ml-16 my-0.5 inline-flex items-center gap-1 rounded-full border border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] px-2 py-0.5 font-sans text-[10px] font-medium text-slate-600 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
+      >
+        <IconChevronRight className="h-2.5 w-2.5" />
+        <span>
+          {hiddenCount} line{hiddenCount === 1 ? "" : "s"} folded — click to expand
+        </span>
+      </button>
+    );
+  };
 
   const toggle = (key: string) =>
     setExpanded((prev) => {
@@ -81,15 +180,38 @@ export function CleanDiffView({
     <div data-testid="clean-diff" data-shiki-tick={shikiLangTick} className="overflow-x-auto bg-white">
       {above.map((text, i) => {
         const lineNo = aboveStart + i;
+        if (hiddenLines.has(lineNo)) return null;
         return (
-          <div key={`ca-${lineNo}`} data-line={lineNo} className="flex min-h-[20px] bg-slate-50/40 text-slate-600">
-            <span className="w-12 shrink-0 select-none border-r border-slate-200 px-2 text-right text-slate-400">
-              {lineNo}
-            </span>
-            <span className="w-1 shrink-0" />
-            <div className="min-w-0 flex-1 whitespace-pre px-3 text-slate-700">
-              {renderPlainTokens(text, highlightedAbove?.[i])}
+          <div key={`ca-${lineNo}`}>
+            <div data-line={lineNo} className="flex min-h-[20px] bg-slate-50/40 text-slate-600">
+              {renderFoldControl(lineNo)}
+              <span className="w-12 shrink-0 select-none border-r border-slate-200 px-2 text-right text-slate-400">
+                {lineNo}
+              </span>
+              <span className="w-1 shrink-0" />
+              <div
+                onMouseMove={onLineHover ? (e) => onLineHover(e, lineNo, text) : undefined}
+                onMouseLeave={onLineHoverLeave}
+                onClick={onLineTokenClick ? (e) => onLineTokenClick(e, lineNo, text) : undefined}
+                className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-700 ${modifierHeld && canIdeNavigate ? "cursor-pointer" : ""}`}
+              >
+                {renderCodeContent(text, highlightedAbove?.[i], undefined, undefined, diagnosticsByLine?.get(lineNo))}
+              </div>
             </div>
+            {renderFoldPill(lineNo)}
+            {peekState && peekState.line === lineNo && (
+              <div className="px-3 py-1" data-testid="peek-definition-row">
+                <PeekDefinitionCard
+                  symbolWord={peekState.word}
+                  loading={peekState.loading}
+                  indexing={peekState.indexing}
+                  targets={peekState.targets}
+                  onOpenTarget={(t) => onOpenDefinitionTarget?.(t)}
+                  onExplainFunction={onExplainPeekFunction}
+                  onClose={() => onClosePeek?.()}
+                />
+              </div>
+            )}
           </div>
         );
       })}
@@ -116,6 +238,8 @@ export function CleanDiffView({
           );
         }
 
+        const lineNo = item.row.newLine ?? null;
+        if (lineNo != null && hiddenLines.has(lineNo)) return null;
         const key = `line-${item.rowIndex}`;
         const hasOld = Boolean(item.replacedOldLines && item.replacedOldLines.length > 0);
         const isOpen = hasOld && expanded.has(key);
@@ -135,17 +259,30 @@ export function CleanDiffView({
         return (
           <div key={key}>
             {hasOld && isOpen && item.replacedOldLines && renderOldDrawer(item.replacedOldLines)}
-            <div data-line={item.row.newLine ?? undefined} className={`flex min-h-[20px] items-start ${rowBg}`}>
+            <div data-line={lineNo ?? undefined} className={`flex min-h-[20px] items-start ${rowBg}`}>
+              {renderFoldControl(lineNo)}
               <span className="w-12 shrink-0 select-none border-r border-slate-200 px-2 text-right text-slate-400">
-                {item.row.newLine ?? ""}
+                {lineNo ?? ""}
               </span>
               <span className={`w-1 shrink-0 self-stretch ${gutterBar}`} />
-              <div className="min-w-0 flex-1 whitespace-pre px-3 text-slate-900">
+              <div
+                onMouseMove={
+                  onLineHover && lineNo != null ? (e) => onLineHover(e, lineNo, item.row.text) : undefined
+                }
+                onMouseLeave={onLineHoverLeave}
+                onClick={
+                  onLineTokenClick && lineNo != null ? (e) => onLineTokenClick(e, lineNo, item.row.text) : undefined
+                }
+                className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-900 ${
+                  modifierHeld && canIdeNavigate && lineNo != null ? "cursor-pointer" : ""
+                }`}
+              >
                 {renderCodeContent(
                   item.row.text,
                   highlightedRows?.[item.rowIndex],
                   intralinePairs.get(item.rowIndex),
-                  "rounded-xs bg-amber-200/70 text-inherit"
+                  "rounded-xs bg-amber-200/70 text-inherit",
+                  lineNo != null ? diagnosticsByLine?.get(lineNo) : undefined
                 )}
               </div>
               {hasOld && item.replacedOldLines && (
@@ -160,21 +297,58 @@ export function CleanDiffView({
                 </button>
               )}
             </div>
+            {renderFoldPill(lineNo)}
+            {peekState && lineNo != null && peekState.line === lineNo && (
+              <div className="px-3 py-1" data-testid="peek-definition-row">
+                <PeekDefinitionCard
+                  symbolWord={peekState.word}
+                  loading={peekState.loading}
+                  indexing={peekState.indexing}
+                  targets={peekState.targets}
+                  onOpenTarget={(t) => onOpenDefinitionTarget?.(t)}
+                  onExplainFunction={onExplainPeekFunction}
+                  onClose={() => onClosePeek?.()}
+                />
+              </div>
+            )}
           </div>
         );
       })}
 
       {below.map((text, i) => {
         const lineNo = newLast + 1 + i;
+        if (hiddenLines.has(lineNo)) return null;
         return (
-          <div key={`cb-${lineNo}`} data-line={lineNo} className="flex min-h-[20px] bg-slate-50/40 text-slate-600">
-            <span className="w-12 shrink-0 select-none border-r border-slate-200 px-2 text-right text-slate-400">
-              {lineNo}
-            </span>
-            <span className="w-1 shrink-0" />
-            <div className="min-w-0 flex-1 whitespace-pre px-3 text-slate-700">
-              {renderPlainTokens(text, highlightedBelow?.[i])}
+          <div key={`cb-${lineNo}`}>
+            <div data-line={lineNo} className="flex min-h-[20px] bg-slate-50/40 text-slate-600">
+              {renderFoldControl(lineNo)}
+              <span className="w-12 shrink-0 select-none border-r border-slate-200 px-2 text-right text-slate-400">
+                {lineNo}
+              </span>
+              <span className="w-1 shrink-0" />
+              <div
+                onMouseMove={onLineHover ? (e) => onLineHover(e, lineNo, text) : undefined}
+                onMouseLeave={onLineHoverLeave}
+                onClick={onLineTokenClick ? (e) => onLineTokenClick(e, lineNo, text) : undefined}
+                className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-700 ${modifierHeld && canIdeNavigate ? "cursor-pointer" : ""}`}
+              >
+                {renderCodeContent(text, highlightedBelow?.[i], undefined, undefined, diagnosticsByLine?.get(lineNo))}
+              </div>
             </div>
+            {renderFoldPill(lineNo)}
+            {peekState && peekState.line === lineNo && (
+              <div className="px-3 py-1" data-testid="peek-definition-row">
+                <PeekDefinitionCard
+                  symbolWord={peekState.word}
+                  loading={peekState.loading}
+                  indexing={peekState.indexing}
+                  targets={peekState.targets}
+                  onOpenTarget={(t) => onOpenDefinitionTarget?.(t)}
+                  onExplainFunction={onExplainPeekFunction}
+                  onClose={() => onClosePeek?.()}
+                />
+              </div>
+            )}
           </div>
         );
       })}

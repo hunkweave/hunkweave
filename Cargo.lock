@@ -758,6 +758,7 @@ dependencies = [
  "blake3",
  "futures",
  "hunkweave-ai",
+ "hunkweave-ast",
  "hunkweave-core",
  "mime_guess",
  "rand",

@@ -2,7 +2,7 @@ import type { FolderNode } from "../../lib/fileTree";
 import type { StartApi } from "../../lib/startApi";
 import type { PreviewFileItem, StartContext, StartOptions, StartPreview } from "../../types/start";
 import { ExcludePresets } from "../ui/ExcludePresets";
-import { IconFilter, IconRefresh } from "../ui/Icons";
+import { IconFilter, IconGitBranch, IconRefresh, IconSparkles, IconZap } from "../ui/Icons";
 import { ModelPicker } from "../ui/ModelPicker";
 import { ExcludeFileTree } from "./ExcludeFileTree";
 import { parseSpecs, resolveProvider, sendText, type PreviewResult } from "./startHelpers";
@@ -70,43 +70,103 @@ export function AnalysisOptionsPanel({
   fetchModels,
 }: AnalysisOptionsPanelProps) {
   return (
-    <section aria-label="Analysis" className="space-y-3 rounded-md border border-slate-200 bg-white p-3.5 shadow-2xs">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-800">
-        <label
-          htmlFor="start-strategy"
-          className="text-[11px] font-semibold uppercase tracking-wide text-slate-500"
-        >
-          Strategy
-        </label>
-        <select
-          id="start-strategy"
-          value={options.strategy}
-          onChange={(e) => {
-            const next = e.target.value;
-            onUpdateOptions((o) => ({
-              ...o,
-              strategy: next,
-              ...(next !== "none" && !resolveProvider(context, o.provider)
-                ? { provider: "auto" }
-                : {}),
-            }));
-          }}
-          className="min-w-[16rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 sm:flex-none"
-        >
-          <option
-            value="digest-ai"
-            disabled={!providerName && !context?.auto_provider}
+    <section aria-label="Analysis" className="space-y-3 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3.5 shadow-2xs">
+      <div className="space-y-2 text-xs text-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor="start-strategy"
+            className="text-[11px] font-semibold uppercase tracking-wide text-slate-500"
           >
-            digest-ai — AI story ({providerName ?? "no provider installed"})
-          </option>
-          <option
-            value="ast-hybrid"
-            disabled={!providerName && !context?.auto_provider}
+            Strategy
+          </label>
+          <select
+            id="start-strategy"
+            value={options.strategy}
+            onChange={(e) => {
+              const next = e.target.value;
+              onUpdateOptions((o) => ({
+                ...o,
+                strategy: next,
+                ...(next !== "none" && !resolveProvider(context, o.provider)
+                  ? { provider: "auto" }
+                  : {}),
+              }));
+            }}
+            className="sr-only"
           >
-            ast-hybrid — AST + AI story ({providerName ?? "no provider installed"})
-          </option>
-          <option value="none">none — Offline grouping</option>
-        </select>
+            <option
+              value="digest-ai"
+              disabled={!providerName && !context?.auto_provider}
+            >
+              digest-ai — AI story ({providerName ?? "no provider installed"})
+            </option>
+            <option
+              value="ast-hybrid"
+              disabled={!providerName && !context?.auto_provider}
+            >
+              ast-hybrid — AST + AI story ({providerName ?? "no provider installed"})
+            </option>
+            <option value="none">none — Offline grouping</option>
+          </select>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {(
+            [
+              {
+                value: "digest-ai",
+                title: "AI Story",
+                desc: "Chapters, risk tags & decisions",
+                Icon: IconSparkles,
+                disabled: !providerName && !context?.auto_provider,
+              },
+              {
+                value: "ast-hybrid",
+                title: "AST + AI",
+                desc: "Local symbol graph + story",
+                Icon: IconGitBranch,
+                disabled: !providerName && !context?.auto_provider,
+              },
+              {
+                value: "none",
+                title: "Offline",
+                desc: "Zero tokens, stays on disk",
+                Icon: IconZap,
+                disabled: false,
+              },
+            ] as const
+          ).map(({ value, title, desc, Icon, disabled }) => {
+            const active = options.strategy === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                disabled={disabled}
+                aria-pressed={active}
+                onClick={() =>
+                  onUpdateOptions((o) => ({
+                    ...o,
+                    strategy: value,
+                    ...(value !== "none" && !resolveProvider(context, o.provider)
+                      ? { provider: "auto" }
+                      : {}),
+                  }))
+                }
+                className={`rounded-lg border p-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                  active
+                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)] ring-1 ring-[var(--hw-accent)]"
+                    : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-800 hover:bg-[var(--hw-subtle)]"
+                }`}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{title}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] opacity-80">{desc}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
       {isAi && (
         <p className="text-[11px] leading-relaxed text-slate-600" data-testid="send-summary">
@@ -155,8 +215,8 @@ export function AnalysisOptionsPanel({
                 title={filesOpen ? "Hide file list" : "Browse & exclude individual files"}
                 className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs transition disabled:opacity-40 ${
                   filesOpen
-                    ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
-                    : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+                    : "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-700 hover:bg-[var(--hw-card)]"
                 }`}
               >
                 <IconFilter className="h-3.5 w-3.5" />
@@ -171,13 +231,13 @@ export function AnalysisOptionsPanel({
         </div>
 
         {filesOpen && (
-          <div className="relative rounded border border-slate-200 bg-slate-50 p-2">
+          <div className="relative max-h-[420px] overflow-y-auto rounded-lg border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-2.5">
             {previewUpdating && (
               <span
                 role="status"
                 aria-label="Syncing preview"
                 title="Syncing preview…"
-                className="pointer-events-none absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full border border-sky-200 bg-white/95 text-sky-600 shadow-xs"
+                className="pointer-events-none absolute right-2 top-2 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--hw-border)] bg-[var(--hw-card)]/95 text-[var(--hw-accent-text)] shadow-xs"
               >
                 <IconRefresh className="h-3.5 w-3.5 animate-spin" />
               </span>

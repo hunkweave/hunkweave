@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetIdeBridgeForTests } from "./ideBridge";
 import {
+  getAccentPreference,
   getResolvedTheme,
   getThemePreference,
   initThemeSync,
   resetThemeForTests,
+  setAccentPreference,
   setThemePreference,
 } from "./theme";
 
@@ -62,5 +64,19 @@ describe("theme manager", () => {
     );
     expect(getResolvedTheme()).toBe("dark");
     stop();
+  });
+
+  it("defaults accent to cobalt and persists/applies accent changes", () => {
+    resetThemeForTests();
+    expect(getAccentPreference()).toBe("cobalt");
+    expect(document.documentElement.dataset.accent).toBe("cobalt");
+
+    setAccentPreference("teal");
+    expect(getAccentPreference()).toBe("teal");
+    expect(document.documentElement.dataset.accent).toBe("teal");
+
+    setAccentPreference("graphite");
+    expect(getAccentPreference()).toBe("graphite");
+    expect(document.documentElement.dataset.accent).toBe("graphite");
   });
 });

@@ -23,9 +23,17 @@ import type {
   HunkEntry,
   ReviewNote,
   ReviewNoteDraft,
+  SymbolCallSites,
 } from "../../types/api";
+import type { FoldRange, IdeDefinitionResponse, IdeDefinitionTarget, IdeDiagnostic, IdeHoverResponse, IdeReferencesResponse } from "../../types/ideIntel";
+import type { FunctionExplainRequest } from "../../lib/functionExplain";
+import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReviewContext";
+import { resolveCodeTokenAtPoint } from "../../lib/codeHitTest";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
+import { IconCrosshair, IconListOrdered, IconX } from "../ui/Icons";
+import { CodeIntelPopover } from "./CodeIntelPopover";
 import { HunkNotesSection } from "./HunkNotesSection";
+import { PeekDefinitionCard } from "./PeekDefinitionCard";
 import { RibbonDiffView, type RibbonHunkMarker } from "./RibbonDiffView";
 import { lineOfNode, useNearViewport } from "./diffCodeRender";
 
@@ -47,6 +55,7 @@ export interface FileRibbonDiffViewProps {
   onToggleNoteResolved: (noteId: string, resolved: boolean) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onExplainSelection: (ctx: ExplainSelectionContext) => void;
+  onExplainSelectionSlides?: (ctx: ExplainSelectionContext) => void;
   onLoadFileContext: (
     repoId: string,
     path: string,
@@ -54,6 +63,24 @@ export interface FileRibbonDiffViewProps {
     endLine: number,
     side?: "old" | "base" | "head" | "head_commit"
   ) => Promise<FileContextResponse>;
+  repoRoot?: string | null;
+  diagnostics?: IdeDiagnostic[];
+  canIdeNavigate?: boolean;
+  onRequestHover?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeHoverResponse | null>;
+  onRequestHoverLink?: (repoRoot: string, relPath: string, line: number, col: number, link: string) => Promise<IdeHoverResponse | null>;
+  onRequestDefinition?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeDefinitionResponse | null>;
+  onRequestReferences?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeReferencesResponse | null>;
+  onOpenDefinitionTarget?: (target: IdeDefinitionTarget) => void;
+  onOpenIdeLocation?: (repoRoot: string, relPath: string, line: number, col?: number) => void;
+  onLookupCallSites?: (repoId: string, filePath: string, symbol: string) => Promise<SymbolCallSites>;
+  resolveSymbolContext?: (hover: IdeHoverResponse | null, symbolWord: string) => SymbolReviewContext | null;
+  onJumpToReviewHunk?: (hunkId: string) => void;
+  onMicroExplain?: MicroExplainFn;
+  onExplainFunction?: (req: FunctionExplainRequest) => void;
+  foldRanges?: FoldRange[];
+  collapsedFoldStarts?: Set<number>;
+  onToggleFoldStart?: (startLine: number) => void;
+  fillHeight?: boolean;
 }
 
 interface LineSelection {
@@ -86,7 +113,26 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   onToggleNoteResolved,
   onDeleteNote,
   onExplainSelection,
+  onExplainSelectionSlides,
   onLoadFileContext,
+  repoRoot = null,
+  diagnostics,
+  canIdeNavigate = false,
+  onRequestHover,
+  onRequestHoverLink,
+  onRequestDefinition,
+  onRequestReferences,
+  onOpenDefinitionTarget,
+  onOpenIdeLocation,
+  onLookupCallSites,
+  resolveSymbolContext,
+  onJumpToReviewHunk,
+  onMicroExplain,
+  onExplainFunction,
+  foldRanges,
+  collapsedFoldStarts,
+  onToggleFoldStart,
+  fillHeight = false,
 }: FileRibbonDiffViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const diffContainerRef = useRef<HTMLDivElement | null>(null);
@@ -101,6 +147,183 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   const [noteRange, setNoteRange] = useState<{ start: number; end: number } | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
   const [expandedFoldIds, setExpandedFoldIds] = useState<Set<string>>(() => new Set());
+  const [modifierHeld, setModifierHeld] = useState(false);
+  const [intelPopover, setIntelPopover] = useState<{
+    x: number;
+    y: number;
+    line: number;
+    column: number;
+    word: string;
+    loading: boolean;
+    hover: IdeHoverResponse | null;
+    pinned?: boolean;
+  } | null>(null);
+  const [peekState, setPeekState] = useState<{
+    line: number;
+    word: string;
+    loading: boolean;
+    indexing?: boolean;
+    targets: IdeDefinitionTarget[];
+  } | null>(null);
+  const [blastOpen, setBlastOpen] = useState(false);
+  const [blastLoading, setBlastLoading] = useState(false);
+  const [blastSymbolLabel, setBlastSymbolLabel] = useState<string | null>(null);
+  const [blastIdeRefs, setBlastIdeRefs] = useState<IdeReferencesResponse | null>(null);
+  const [blastServerData, setBlastServerData] = useState<SymbolCallSites | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverSeqRef = useRef(0);
+  const popoverHoveredRef = useRef(false);
+  const intelPinnedRef = useRef(false);
+  intelPinnedRef.current = Boolean(intelPopover?.pinned);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta") setModifierHeld(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Control" || e.key === "Meta") setModifierHeld(false);
+    };
+    const onBlur = () => setModifierHeld(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  const diagnosticsByLine = useMemo(() => {
+    const map = new Map<number, IdeDiagnostic[]>();
+    if (!diagnostics) return map;
+    for (const d of diagnostics) {
+      const list = map.get(d.line);
+      if (list) list.push(d);
+      else map.set(d.line, [d]);
+    }
+    return map;
+  }, [diagnostics]);
+
+  const scheduleHoverQuery = (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => {
+    if (!lineNo || file.is_sensitive || intelPinnedRef.current) return;
+    const hasDiags = Boolean(diagnosticsByLine.get(lineNo)?.length);
+    if (!onRequestHover && !hasDiags) return;
+    const el = e.currentTarget;
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => {
+      const hit = resolveCodeTokenAtPoint(el, clientX, clientY, lineText);
+      if (!hit || intelPinnedRef.current) return;
+      const seq = ++hoverSeqRef.current;
+      if (hasDiags) {
+        setIntelPopover({ x: clientX, y: clientY, line: lineNo, column: hit.column, word: hit.word, loading: Boolean(repoRoot && onRequestHover), hover: null });
+      }
+      if (repoRoot && onRequestHover) {
+        onRequestHover(repoRoot, file.rel_path, lineNo, hit.column).then(
+          (res) => {
+            if (seq !== hoverSeqRef.current || intelPinnedRef.current) return;
+            const hasContent = Boolean(res && (res.signature || res.docsHtml || res.docsMarkdown || res.indexing || (res.externalUrls?.length ?? 0) > 0));
+            if (hasDiags) {
+              setIntelPopover((prev) => (prev && prev.line === lineNo && prev.word === hit.word ? { ...prev, loading: false, hover: res } : prev));
+            } else if (hasContent) {
+              setIntelPopover({ x: clientX, y: clientY, line: lineNo, column: hit.column, word: hit.word, loading: false, hover: res });
+            }
+          },
+          () => {
+            if (seq !== hoverSeqRef.current) return;
+            if (hasDiags) setIntelPopover((prev) => (prev ? { ...prev, loading: false } : prev));
+          }
+        );
+      }
+    }, 550);
+  };
+
+  const cancelHoverSchedule = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = setTimeout(() => {
+      if (!popoverHoveredRef.current && !intelPinnedRef.current) setIntelPopover(null);
+    }, 220);
+  };
+
+  const openPeekAt = (line: number, column: number, word: string) => {
+    if (!repoRoot || !onRequestDefinition) return;
+    setIntelPopover(null);
+    setPeekState({ line, word, loading: true, targets: [] });
+    onRequestDefinition(repoRoot, file.rel_path, line, column).then(
+      (res) => setPeekState({ line, word, loading: false, indexing: res?.indexing, targets: res?.targets ?? [] }),
+      () => setPeekState({ line, word, loading: false, targets: [] })
+    );
+  };
+
+  const handleTokenClick = (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => {
+    if (!lineNo || file.is_sensitive || !repoRoot) return;
+    if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
+    const hit = resolveCodeTokenAtPoint(e.currentTarget, e.clientX, e.clientY, lineText);
+    if (!hit) return;
+    e.stopPropagation();
+    if (e.altKey) {
+      openPeekAt(lineNo, hit.column, hit.word);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && onRequestDefinition) {
+      onRequestDefinition(repoRoot, file.rel_path, lineNo, hit.column).then((res) => {
+        const first = res?.targets[0];
+        if (first && onOpenDefinitionTarget) onOpenDefinitionTarget(first);
+        else if (onOpenIdeLocation) onOpenIdeLocation(repoRoot, file.rel_path, lineNo, hit.column);
+      });
+    }
+  };
+
+  const triggerBlast = (line: number, column: number, word: string) => {
+    setIntelPopover(null);
+    setBlastSymbolLabel(word);
+    setBlastOpen(true);
+    setBlastLoading(true);
+    setBlastIdeRefs(null);
+    setBlastServerData(null);
+    if (repoRoot && onRequestReferences) {
+      onRequestReferences(repoRoot, file.rel_path, line, column).then(
+        (res) => {
+          if (res && !res.indexing && res.references.length > 0) {
+            setBlastIdeRefs(res);
+            setBlastLoading(false);
+          } else if (onLookupCallSites) {
+            onLookupCallSites(file.repo_id, file.rel_path, word).then(
+              (srv) => {
+                setBlastServerData(srv);
+                setBlastLoading(false);
+              },
+              () => setBlastLoading(false)
+            );
+          } else {
+            setBlastIdeRefs(res);
+            setBlastLoading(false);
+          }
+        },
+        () => setBlastLoading(false)
+      );
+    } else if (onLookupCallSites) {
+      onLookupCallSites(file.repo_id, file.rel_path, word).then(
+        (srv) => {
+          setBlastServerData(srv);
+          setBlastLoading(false);
+        },
+        () => setBlastLoading(false)
+      );
+    } else {
+      setBlastLoading(false);
+    }
+  };
 
   useEffect(() => {
     setExpandedFoldIds(new Set());
@@ -261,7 +484,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
     );
   };
 
-  const captureSelection = () => {
+  const captureSelection = (e?: React.MouseEvent | React.KeyboardEvent) => {
     if (file.is_sensitive || hunks.length === 0) {
       setSelection(null);
       return;
@@ -283,19 +506,38 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
     const endLine = Math.max(a, b);
     const rect =
       typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null;
-    const hostRect = container.getBoundingClientRect();
     const hasRect = Boolean(rect && (rect.width > 0 || rect.height > 0));
-    const maxX = Math.max(4, (hostRect.width || 300) - 210);
-    const relX = hasRect && rect ? rect.right - hostRect.left - 190 : maxX;
-    const relTop = hasRect && rect ? rect.top - hostRect.top : 0;
-    const relBottom = hasRect && rect ? rect.bottom - hostRect.top : 24;
-    const y = hasRect ? (relTop >= 38 ? relTop - 34 : relBottom + 6) : 8;
+    const vw = typeof window !== "undefined" ? window.innerWidth || 1200 : 1200;
+    const vh = typeof window !== "undefined" ? window.innerHeight || 800 : 800;
+    let rawX: number;
+    let rawY: number;
+    if (
+      e &&
+      "clientX" in e &&
+      Number.isFinite(e.clientX) &&
+      Number.isFinite(e.clientY) &&
+      (e.clientX !== 0 || e.clientY !== 0)
+    ) {
+      rawX = e.clientX - 110;
+      rawY = e.clientY + 54 > vh ? e.clientY - 42 : e.clientY + 12;
+    } else if (hasRect && rect) {
+      rawX = rect.right - 220;
+      rawY =
+        rect.bottom <= vh - 52 && rect.bottom >= 52
+          ? rect.bottom + 8
+          : rect.top >= 52 && rect.top <= vh - 52
+          ? rect.top - 40
+          : Math.min(vh - 56, Math.max(56, rect.bottom));
+    } else {
+      rawX = Math.max(12, vw - 260);
+      rawY = 56;
+    }
     setSelection({
       text,
       startLine,
       endLine,
-      x: Math.max(4, Math.min(relX, maxX)),
-      y: Math.max(4, y),
+      x: Math.max(12, Math.min(rawX, Math.max(12, vw - 260))),
+      y: Math.max(52, Math.min(rawY, Math.max(52, vh - 52))),
       hunk: hunkForLine(startLine),
     });
   };
@@ -309,7 +551,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   );
 
   return (
-    <div ref={rootRef} className="bg-white">
+    <div ref={rootRef} className={fillHeight ? "flex min-h-0 flex-1 flex-col bg-white" : "bg-white"}>
       {viewerError && (
         <div role="alert" className="border-b border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-800">
           {viewerError}
@@ -323,7 +565,11 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
           ref={diffContainerRef}
           onMouseUp={captureSelection}
           onKeyUp={captureSelection}
-          className="relative font-mono text-xs leading-5"
+          className={
+            fillHeight
+              ? "relative flex min-h-0 flex-1 flex-col font-mono text-xs leading-5"
+              : "relative font-mono text-xs leading-5"
+          }
         >
           <RibbonDiffView
             rows={rows}
@@ -354,14 +600,292 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
             minimapEnabled={minimapEnabled}
             minimapStyle={minimapStyle}
             minimapModel={minimapModel}
+            diagnosticsByLine={diagnosticsByLine}
+            modifierHeld={modifierHeld}
+            canIdeNavigate={canIdeNavigate}
+            onLineHover={scheduleHoverQuery}
+            onLineHoverLeave={cancelHoverSchedule}
+            onLineTokenClick={handleTokenClick}
+            foldRanges={foldRanges}
+            collapsedFoldStarts={collapsedFoldStarts}
+            onToggleFoldStart={onToggleFoldStart}
+            onExplainFunction={
+              onExplainFunction
+                ? (startLine, endLine, label) => {
+                    const snippet = rows
+                      .filter((r) => r.newLine != null && r.newLine >= startLine && r.newLine <= endLine)
+                      .map((r) => r.text)
+                      .join("\n");
+                    const symMatch = /\b(?:fn|function|def|fun|func)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(label);
+                    const owner = hunks.find((h) => h.new_start <= startLine && hunkEndLine(h) >= startLine) ?? hunks[0];
+                    onExplainFunction({
+                      repoId: file.repo_id,
+                      filePath: file.rel_path,
+                      symbolName: symMatch?.[1] ?? label.slice(0, 48),
+                      startLine,
+                      endLine: Math.max(startLine, endLine),
+                      code: snippet || owner?.lines.join("\n") || label,
+                      contentHash: owner?.content_hash ?? null,
+                      chapterSummary: chapterSummary ?? null,
+                    });
+                  }
+                : undefined
+            }
+            fillHeight={fillHeight}
           />
+
+          {peekState && (
+            <div className="border-t border-[var(--hw-border)] bg-[var(--hw-canvas)] px-3 py-1" data-testid="peek-definition-row">
+              <PeekDefinitionCard
+                symbolWord={peekState.word}
+                loading={peekState.loading}
+                indexing={peekState.indexing}
+                targets={peekState.targets}
+                onOpenTarget={(t) => onOpenDefinitionTarget?.(t)}
+                onExplainFunction={
+                  onExplainFunction
+                    ? (target, symbolWord) => {
+                        if (!target.previewLines?.length) return;
+                        const start = target.previewStartLine ?? target.line;
+                        const owner = hunks.find((h) => h.new_start <= peekState.line && hunkEndLine(h) >= peekState.line) ?? hunks[0];
+                        onExplainFunction({
+                          repoId: file.repo_id,
+                          filePath: target.repoRelPath || file.rel_path,
+                          symbolName: symbolWord,
+                          startLine: start,
+                          endLine: start + target.previewLines.length - 1,
+                          code: target.previewLines.join("\n"),
+                          contentHash: owner?.content_hash ?? null,
+                          chapterSummary: chapterSummary ?? null,
+                        });
+                      }
+                    : undefined
+                }
+                onClose={() => setPeekState(null)}
+              />
+            </div>
+          )}
+
+          {blastOpen && (
+            <div
+              role="region"
+              data-testid="blast-radius-panel"
+              aria-label="Blast radius call sites"
+              className="border-t border-[var(--hw-border-strong)] bg-[var(--hw-card)]"
+            >
+              <div className="flex items-center justify-between border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-3 py-1.5">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <IconCrosshair className="h-3.5 w-3.5 shrink-0 text-[var(--hw-accent-text)]" />
+                  <span className="truncate font-mono text-[11px] font-semibold text-slate-900">
+                    {blastIdeRefs?.symbol || blastServerData?.symbol || blastSymbolLabel || "Usages"}
+                  </span>
+                  {blastIdeRefs && (
+                    <span className="shrink-0 rounded-full bg-[var(--hw-accent-soft)] px-1.5 py-0 text-[9px] font-semibold uppercase text-[var(--hw-accent-text)]">
+                      IDE semantic
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close blast radius"
+                  onClick={() => setBlastOpen(false)}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
+                >
+                  <IconX className="h-3 w-3" />
+                </button>
+              </div>
+              <div className="max-h-56 space-y-1.5 overflow-y-auto p-2.5 text-[11px]">
+                {blastLoading && <p className="text-slate-500">Scanning repository references…</p>}
+                {!blastLoading && blastIdeRefs && (
+                  blastIdeRefs.references.length === 0 ? (
+                    <p className="text-slate-500">No references found in project scope.</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {blastIdeRefs.references.map((ref, idx) => (
+                        <li key={`${ref.absPath}:${ref.line}:${idx}`}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenDefinitionTarget?.({
+                                repoRelPath: ref.repoRelPath,
+                                absPath: ref.absPath,
+                                line: ref.line,
+                                column: ref.column,
+                              })
+                            }
+                            className="w-full rounded border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-1.5 text-left transition hover:border-[var(--hw-accent)]"
+                          >
+                            <div className="truncate font-mono text-[10px] font-medium text-slate-800">
+                              {ref.repoRelPath || ref.absPath}:{ref.line}
+                            </div>
+                            <code className="mt-0.5 block truncate font-mono text-[10px] text-slate-600">{ref.snippet}</code>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                )}
+                {!blastLoading && !blastIdeRefs && blastServerData && (
+                  <ul className="space-y-1">
+                    {blastServerData.callers.map((c, idx) => (
+                      <li key={`${c.rel_path}:${c.line}:${idx}`} className="rounded border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-1.5">
+                        <div className="truncate font-mono text-[10px] font-medium text-slate-800">{c.rel_path}:{c.line}</div>
+                        <code className="mt-0.5 block truncate font-mono text-[10px] text-slate-600">{c.snippet}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
+
+          {intelPopover && (
+            <CodeIntelPopover
+              x={intelPopover.x}
+              y={intelPopover.y}
+              symbolWord={intelPopover.word}
+              loading={intelPopover.loading}
+              hover={intelPopover.hover}
+              diagnostics={diagnosticsByLine.get(intelPopover.line) ?? []}
+              canIdeNavigate={canIdeNavigate}
+              reviewContext={resolveSymbolContext?.(intelPopover.hover, intelPopover.word) ?? null}
+              onJumpToReviewHunk={onJumpToReviewHunk}
+              pinned={Boolean(intelPopover.pinned)}
+              onTogglePin={() =>
+                setIntelPopover((prev) => (prev ? { ...prev, pinned: !prev.pinned } : prev))
+              }
+              onMicroExplain={
+                onMicroExplain
+                  ? (opts) => {
+                      const targetLine = intelPopover.line;
+                      const owner = hunks.find((h) => h.new_start <= targetLine && hunkEndLine(h) >= targetLine) ?? hunks[0];
+                      return onMicroExplain(
+                        {
+                          repoId: file.repo_id,
+                          filePath: file.rel_path,
+                          contentHash: owner?.content_hash ?? null,
+                          startLine: targetLine,
+                          endLine: targetLine,
+                          selectedText: owner ? owner.lines.join("\n") : intelPopover.word,
+                          chapterSummary: chapterSummary ?? null,
+                          symbolName: intelPopover.word,
+                        },
+                        opts
+                      );
+                    }
+                  : undefined
+              }
+              onNavigateDocLink={
+                repoRoot && onRequestHoverLink
+                  ? (link) => onRequestHoverLink(repoRoot, file.rel_path, intelPopover.line, intelPopover.column, link)
+                  : undefined
+              }
+              onOpenSource={(target) => {
+                setIntelPopover(null);
+                if (target && onOpenDefinitionTarget) onOpenDefinitionTarget(target);
+                else if (repoRoot && onOpenIdeLocation) {
+                  onOpenIdeLocation(repoRoot, file.rel_path, intelPopover.line, intelPopover.column);
+                }
+              }}
+              onPeekDef={() => openPeekAt(intelPopover.line, intelPopover.column, intelPopover.word)}
+              onGoToDef={() => {
+                const { line, column } = intelPopover;
+                setIntelPopover(null);
+                if (repoRoot && onRequestDefinition) {
+                  onRequestDefinition(repoRoot, file.rel_path, line, column).then((res) => {
+                    const first = res?.targets[0];
+                    if (first && onOpenDefinitionTarget) onOpenDefinitionTarget(first);
+                    else if (onOpenIdeLocation) onOpenIdeLocation(repoRoot, file.rel_path, line, column);
+                  });
+                }
+              }}
+              onFindUsages={() => triggerBlast(intelPopover.line, intelPopover.column, intelPopover.word)}
+              onExplain={() => {
+                const targetLine = intelPopover.line;
+                const targetWord = intelPopover.word;
+                const owner = hunks.find((h) => h.new_start <= targetLine && hunkEndLine(h) >= targetLine) ?? hunks[0];
+                setIntelPopover(null);
+                if (owner) {
+                  onExplainSelection({
+                    repoId: file.repo_id,
+                    filePath: file.rel_path,
+                    contentHash: owner.content_hash,
+                    startLine: targetLine,
+                    endLine: targetLine,
+                    selectedText: owner.lines.join("\n"),
+                    chapterSummary: chapterSummary ?? null,
+                    symbolName: targetWord,
+                  });
+                }
+              }}
+              onExplainFunction={
+                onExplainFunction
+                  ? () => {
+                      const targetLine = intelPopover.line;
+                      const targetWord = intelPopover.word;
+                      const owner = hunks.find((h) => h.new_start <= targetLine && hunkEndLine(h) >= targetLine) ?? hunks[0];
+                      setIntelPopover(null);
+                      if (repoRoot && onRequestDefinition) {
+                        onRequestDefinition(repoRoot, file.rel_path, targetLine, intelPopover.column).then((res) => {
+                          const first = res?.targets[0];
+                          if (first?.previewLines?.length) {
+                            const start = first.previewStartLine ?? first.line;
+                            onExplainFunction({
+                              repoId: file.repo_id,
+                              filePath: first.repoRelPath || file.rel_path,
+                              symbolName: targetWord,
+                              startLine: start,
+                              endLine: start + first.previewLines.length - 1,
+                              code: first.previewLines.join("\n"),
+                              contentHash: owner?.content_hash ?? null,
+                              chapterSummary: chapterSummary ?? null,
+                            });
+                          } else if (owner) {
+                            onExplainFunction({
+                              repoId: file.repo_id,
+                              filePath: file.rel_path,
+                              symbolName: targetWord,
+                              startLine: owner.new_start,
+                              endLine: hunkEndLine(owner),
+                              code: owner.lines.join("\n"),
+                              contentHash: owner.content_hash,
+                              chapterSummary: chapterSummary ?? null,
+                            });
+                          }
+                        });
+                      } else if (owner) {
+                        onExplainFunction({
+                          repoId: file.repo_id,
+                          filePath: file.rel_path,
+                          symbolName: targetWord,
+                          startLine: owner.new_start,
+                          endLine: hunkEndLine(owner),
+                          code: owner.lines.join("\n"),
+                          contentHash: owner.content_hash,
+                          chapterSummary: chapterSummary ?? null,
+                        });
+                      }
+                    }
+                  : undefined
+              }
+              onMouseEnter={() => {
+                popoverHoveredRef.current = true;
+                if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+              }}
+              onMouseLeave={() => {
+                popoverHoveredRef.current = false;
+                cancelHoverSchedule();
+              }}
+              onClose={() => setIntelPopover(null)}
+            />
+          )}
 
           {selection && !file.is_sensitive && (
             <div
               role="toolbar"
               aria-label="Selection actions"
-              style={{ position: "absolute", left: selection.x, top: selection.y }}
-              className="z-30 flex overflow-hidden rounded-md border border-sky-600 bg-white text-xs shadow-lg"
+              style={{ position: "fixed", left: selection.x, top: selection.y }}
+              className="z-50 flex overflow-hidden rounded-md border border-sky-600 bg-white text-xs shadow-lg"
             >
               <button
                 type="button"
@@ -381,6 +905,31 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
               >
                 Explain selection
               </button>
+              {onExplainSelectionSlides && (
+                <button
+                  type="button"
+                  data-testid="selection-slides-btn"
+                  title="Explain selection as Black Box & Step-by-Step Slides"
+                  onClick={() => {
+                    const sel = selection;
+                    setSelection(null);
+                    onExplainSelectionSlides({
+                      repoId: file.repo_id,
+                      filePath: file.rel_path,
+                      contentHash: sel.hunk.content_hash,
+                      startLine: sel.startLine,
+                      endLine: sel.endLine,
+                      selectedText: sel.text,
+                      chapterSummary: chapterSummary ?? null,
+                      symbolName: sel.hunk.context_hint ?? null,
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 border-l border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  <IconListOrdered className="h-3.5 w-3.5" />
+                  <span>Slides</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

@@ -50,9 +50,13 @@ use crate::routes::{
     api_health, api_not_found, auth_handshake, check_cli_upgrade, close_ask_chat_session,
     close_review, create_note, delete_note, explain_chat_stream, explain_selection,
     explain_selection_stream, export_agent_prompt, export_markdown, file_summary_stream,
-    get_explain_widget, get_file_context, get_revision, get_session, list_reviews, refresh_review,
-    rerun_analysis, resolve_all_notes, run_cli_upgrade, set_chapter_reviewed, set_hunk_status,
-    static_spa_handler, stream_analysis, summarize_file, update_note, watch_review,
+    generate_walkthrough, get_call_sites, get_explain_widget, get_file_context, get_file_folding,
+    get_review_context_health,
+    get_review_repo_map, get_revision, get_session, get_start_context_health, get_start_repo_map,
+    list_prompts, list_reviews,
+    refresh_review, rerun_analysis, reset_all_prompts, reset_prompt, resolve_all_notes,
+    run_cli_upgrade, set_chapter_reviewed, set_hunk_status, static_spa_handler, stream_analysis,
+    summarize_file, sync_context_from_review, update_note, update_prompt, watch_review,
 };
 use crate::selection::ReviewSelection;
 
@@ -150,6 +154,10 @@ pub struct AppState {
     pub(crate) upgrade_lock: Mutex<()>,
     /// Test override for the executable invoked by CLI upgrade endpoints.
     upgrade_bin_override: std::sync::RwLock<Option<std::path::PathBuf>>,
+    /// Active built-in prompt overrides persisted in `config.toml`.
+    pub prompt_overrides: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
+    /// Optional explicit `config.toml` path (used by tests and `--config`).
+    config_path: std::sync::RwLock<Option<std::path::PathBuf>>,
 }
 
 /// Another review now holds this id (it was reloaded); the caller's copy must not run.
@@ -187,6 +195,7 @@ impl AppState {
             },
             flags_given: crate::start::FlagsGiven::default(),
         };
+        let initial_prompts = base_config.prompts.clone();
         Self {
             reviews: ReviewRegistry::new(MAX_OPEN_REVIEWS),
             launch_review_id: std::sync::RwLock::new(None),
@@ -218,6 +227,8 @@ impl AppState {
             explain_widgets: std::sync::Mutex::new(std::collections::VecDeque::new()),
             upgrade_lock: Mutex::new(()),
             upgrade_bin_override: std::sync::RwLock::new(None),
+            prompt_overrides: std::sync::RwLock::new(initial_prompts),
+            config_path: std::sync::RwLock::new(None),
         }
     }
 
@@ -254,6 +265,25 @@ impl AppState {
             .start_defaults
             .write()
             .unwrap_or_else(|e| e.into_inner()) = defaults;
+    }
+
+    pub fn prompt_overrides(&self) -> std::collections::BTreeMap<String, String> {
+        self.prompt_overrides
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn config_path(&self) -> Option<std::path::PathBuf> {
+        self.config_path
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn with_config_path(self, path: std::path::PathBuf) -> Self {
+        *self.config_path.write().unwrap_or_else(|e| e.into_inner()) = Some(path);
+        self
     }
 
     pub fn set_pr_host(&self, host: Arc<dyn crate::pr::PrMetadataFetcher>) {
@@ -600,6 +630,7 @@ impl AppState {
         {
             forward_progress_lines(&review, move |line| sink(line));
         }
+        review.set_prompt_overrides(self.prompt_overrides());
         let analysis = spawn_analysis(review, refresh);
         let reviews = self.reviews.clone();
         Ok(tokio::spawn(async move {
@@ -816,6 +847,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/analysis/stream", get(stream_analysis))
         .route("/analysis/rerun", post(rerun_analysis))
         .route("/file-context", get(get_file_context))
+        .route("/call-sites", get(get_call_sites))
+        .route("/repo-map", get(get_review_repo_map))
+        .route("/context-health", get(get_review_context_health))
+        .route("/context-sync", post(sync_context_from_review))
+        .route("/walkthrough", post(generate_walkthrough))
+        .route("/folding", post(get_file_folding))
         .route("/hunks/{content_hash}/status", put(set_hunk_status))
         .route("/chapters/{id}/reviewed", post(set_chapter_reviewed))
         .route("/notes", post(create_note))
@@ -839,9 +876,27 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/health", get(api_health))
         .route("/cli/upgrade/check", post(check_cli_upgrade))
         .route("/cli/upgrade", post(run_cli_upgrade))
+        .route(
+            "/prompts",
+            get(list_prompts).delete(reset_all_prompts),
+        )
+        .route(
+            "/prompts/{id}",
+            put(update_prompt).delete(reset_prompt),
+        )
+        .route(
+            "/v1/prompts",
+            get(list_prompts).delete(reset_all_prompts),
+        )
+        .route(
+            "/v1/prompts/{id}",
+            put(update_prompt).delete(reset_prompt),
+        )
         .route("/reviews", get(list_reviews))
         .route("/providers/models", get(crate::start::list_provider_models))
         .route("/start/context", get(crate::start::start_context))
+        .route("/start/repo-map", get(get_start_repo_map))
+        .route("/start/context-health", get(get_start_context_health))
         .route(
             "/start/draft",
             get(crate::start::get_context_draft)
@@ -1093,7 +1148,8 @@ pub(crate) async fn run_analysis_once_for_generation(
     });
 
     // A panic becomes an error so the forwarder drains first and `Failed` is published last.
-    let analysis = AssertUnwindSafe(async {
+    let overrides = review.prompt_overrides();
+    let analysis = AssertUnwindSafe(hunkweave_ai::scope_prompt_overrides(overrides, async {
         match strategy {
             StrategyKind::DigestAi => {
                 DigestAiAnalyzer
@@ -1107,7 +1163,7 @@ pub(crate) async fn run_analysis_once_for_generation(
             }
             StrategyKind::None => unreachable!(),
         }
-    });
+    }));
     let result = analysis
         .catch_unwind()
         .await

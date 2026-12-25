@@ -4,6 +4,7 @@ import type {
   AskChatRequest,
   AskChatResponse,
   ChapterReviewedResponse,
+  ContextSyncResponse,
   DeleteNoteResponse,
   ExplainPayload,
   ExplainRequest,
@@ -16,14 +17,21 @@ import type {
   HealthResponse,
   CliUpgradeResponse,
   HunkStatusResponse,
+  PromptsResponse,
   ProviderModels,
+  RepoContextHealth,
+  RepoMap,
   RerunResponse,
   ResolveAllNotesResponse,
   ReviewNote,
   ReviewNoteDraft,
   SessionResponse,
+  SymbolCallSites,
   UpdateNoteRequest,
+  WalkthroughRequest,
+  WalkthroughResponse,
 } from "../types/api";
+import type { FoldRange } from "../types/ideIntel";
 import type { ForkContextPreview } from "../types/start";
 import {
   idePostSseStream,
@@ -45,6 +53,24 @@ export interface HunkweaveApi {
   ): () => void;
   rerunAnalysis(opts: AnalyzeOptions): Promise<RerunResponse>;
   getFileContext(query: FileContextQuery): Promise<FileContextResponse>;
+  getCallSites?(query: {
+    repo_id: string;
+    file_path: string;
+    symbol: string;
+  }): Promise<SymbolCallSites>;
+  getRepoMap?(repoId?: string): Promise<RepoMap>;
+  getContextHealth?(repoId?: string): Promise<RepoContextHealth>;
+  syncContextFromReview?(req?: {
+    target_file?: string;
+    repo_id?: string;
+    provider?: string;
+    model?: string;
+  }): Promise<ContextSyncResponse>;
+  generateWalkthrough?(req: WalkthroughRequest): Promise<WalkthroughResponse>;
+  getFileFolding?(req: {
+    repo_id: string;
+    file_path: string;
+  }): Promise<{ ranges: FoldRange[]; source: "ast" | "heuristic" | string }>;
   setHunkStatus(contentHash: string, reviewed: boolean): Promise<HunkStatusResponse>;
   setChapterReviewed(chapterId: string, reviewed: boolean): Promise<ChapterReviewedResponse>;
   createNote(draft: ReviewNoteDraft): Promise<ReviewNote>;
@@ -110,6 +136,29 @@ export function runCliUpgrade(opts?: {
       prerelease: Boolean(opts?.prerelease),
       force: Boolean(opts?.force),
     }),
+  });
+}
+
+export function fetchPrompts(): Promise<PromptsResponse> {
+  return requestJson<PromptsResponse>("/api/prompts");
+}
+
+export function updatePrompt(id: string, template: string): Promise<PromptsResponse> {
+  return requestJson<PromptsResponse>(`/api/prompts/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ template }),
+  });
+}
+
+export function resetPrompt(id: string): Promise<PromptsResponse> {
+  return requestJson<PromptsResponse>(`/api/prompts/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function resetAllPrompts(): Promise<PromptsResponse> {
+  return requestJson<PromptsResponse>("/api/prompts", {
+    method: "DELETE",
   });
 }
 
@@ -405,6 +454,49 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
       if (query.end_line !== undefined) params.set("end_line", String(query.end_line));
       if (query.full_diff !== undefined) params.set("full_diff", String(query.full_diff));
       return requestJson<FileContextResponse>(u(`/file-context?${params.toString()}`));
+    },
+
+    getCallSites(query) {
+      const params = new URLSearchParams({
+        repo_id: query.repo_id,
+        file_path: query.file_path,
+        symbol: query.symbol,
+      });
+      return requestJson<SymbolCallSites>(u(`/call-sites?${params.toString()}`));
+    },
+
+    getRepoMap(repoId) {
+      const params = repoId ? `?${new URLSearchParams({ repo_id: repoId }).toString()}` : "";
+      return requestJson<RepoMap>(u(`/repo-map${params}`));
+    },
+
+    getContextHealth(repoId) {
+      const params = repoId ? `?${new URLSearchParams({ repo_id: repoId }).toString()}` : "";
+      return requestJson<RepoContextHealth>(u(`/context-health${params}`));
+    },
+
+    syncContextFromReview(req) {
+      return requestJson<ContextSyncResponse>(u("/context-sync"), {
+        method: "POST",
+        body: JSON.stringify(req ?? {}),
+      });
+    },
+
+    generateWalkthrough(req) {
+      return requestJson<WalkthroughResponse>(u("/walkthrough"), {
+        method: "POST",
+        body: JSON.stringify(req),
+      });
+    },
+
+    getFileFolding(req) {
+      return requestJson<{ ranges: FoldRange[]; source: "ast" | "heuristic" | string }>(
+        u("/folding"),
+        {
+          method: "POST",
+          body: JSON.stringify(req),
+        }
+      );
     },
 
     setHunkStatus(contentHash, reviewed) {

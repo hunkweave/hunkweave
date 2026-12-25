@@ -467,3 +467,195 @@ export function IconCrosshair(props: IconProps) {
     </IconBase>
   );
 }
+
+export function IconSearch(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="11" cy="11" r="7.5" />
+      <path d="m20 20-3.8-3.8" />
+    </IconBase>
+  );
+}
+
+export function IconLock(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="3" y="11" width="18" height="10" rx="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </IconBase>
+  );
+}
+
+export function IconShield(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+    </IconBase>
+  );
+}
+
+export function IconLightbulb(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.2 1 2v.3h6v-.3c0-.8.3-1.5 1-2A7 7 0 0 0 12 2z" />
+    </IconBase>
+  );
+}
+
+export function IconAlertTriangle(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+      <path d="M12 9v4M12 17h.01" />
+    </IconBase>
+  );
+}
+
+export function IconOctagonAlert(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2" />
+      <path d="M12 8v4M12 16h.01" />
+    </IconBase>
+  );
+}
+
+export function IconRotateCcw(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+    </IconBase>
+  );
+}
+
+export function IconCode(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m16 18 6-6-6-6M8 6l-6 6 6 6" />
+    </IconBase>
+  );
+}
+
+export function IconDiff(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 3v14M5 10h14M5 21h14" />
+    </IconBase>
+  );
+}
+
+export function IconTerminal(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m4 17 6-6-6-6M12 19h8" />
+    </IconBase>
+  );
+}
+
+export function IconBookmark(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+    </IconBase>
+  );
+}
+
+export function IconSend(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />
+    </IconBase>
+  );
+}
+
+export function IconMoreHorizontal(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" />
+    </IconBase>
+  );
+}
+
+export function IconArrowRight(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 12h14M12 5l7 7-7 7" />
+    </IconBase>
+  );
+}
+
+export function IconArrowLeft(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M19 12H5M12 19l-7-7 7-7" />
+    </IconBase>
+  );
+}
+
+export function IconArrowUp(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 19V5M5 12l7-7 7 7" />
+    </IconBase>
+  );
+}
+
+export function IconArrowDown(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 5v14M19 12l-7 7-7-7" />
+    </IconBase>
+  );
+}
+
+export function IconArrowUpRight(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M7 17 17 7M7 7h10v10" />
+    </IconBase>
+  );
+}
+
+export function IconX(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M18 6 6 18M6 6l12 12" />
+    </IconBase>
+  );
+}
+
+export function IconCircle(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="7" />
+    </IconBase>
+  );
+}
+
+export function IconDotFill(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="4.5" fill="currentColor" stroke="none" />
+    </IconBase>
+  );
+}
+
+export function IconEdit(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+    </IconBase>
+  );
+}
+
+export function IconPin(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z" />
+    </IconBase>
+  );
+}

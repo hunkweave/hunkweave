@@ -1,7 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import type { FileEntry, HunkEntry, ReviewNote, ReviewNoteDraft } from "../../types/api";
 import { hunkEndLine } from "../../lib/diff";
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconCopy,
+  IconLightbulb,
+  IconOctagonAlert,
+} from "../ui/Icons";
 import { SEVERITY_STYLES } from "./diffCodeRender";
+
+const SEVERITY_PILLS = [
+  {
+    value: "suggestion",
+    label: "Suggestion",
+    Icon: IconLightbulb,
+    activeClass: "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]",
+  },
+  {
+    value: "warning",
+    label: "Warning",
+    Icon: IconAlertTriangle,
+    activeClass: "border-amber-400 bg-amber-50 text-amber-800",
+  },
+  {
+    value: "blocker",
+    label: "Blocker",
+    Icon: IconOctagonAlert,
+    activeClass: "border-rose-400 bg-rose-50 text-rose-800",
+  },
+] as const;
 
 interface HunkNotesSectionProps {
   hunk: HunkEntry;
@@ -14,6 +42,7 @@ interface HunkNotesSectionProps {
   onCreateNote: (draft: ReviewNoteDraft) => Promise<void>;
   onToggleNoteResolved: (noteId: string, resolved: boolean) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
+  onCopyNotePrompt?: (noteId: string) => Promise<void>;
   onError: (msg: string | null) => void;
 }
 
@@ -28,12 +57,14 @@ export function HunkNotesSection({
   onCreateNote,
   onToggleNoteResolved,
   onDeleteNote,
+  onCopyNotePrompt,
   onError,
 }: HunkNotesSectionProps) {
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [noteBody, setNoteBody] = useState("");
   const [noteSeverity, setNoteSeverity] = useState("suggestion");
   const [submittingNote, setSubmittingNote] = useState(false);
+  const [copiedNoteId, setCopiedNoteId] = useState<string | null>(null);
 
   useEffect(() => {
     if (noteComposerOpen) noteInputRef.current?.focus();
@@ -50,6 +81,17 @@ export function HunkNotesSection({
     } catch (err) {
       onError(err instanceof Error ? err.message : fallback);
     }
+  };
+
+  const handleCopyPrompt = async (noteId: string) => {
+    if (!onCopyNotePrompt) return;
+    await runNoteAction(async () => {
+      await onCopyNotePrompt(noteId);
+      setCopiedNoteId(noteId);
+      window.setTimeout(() => {
+        setCopiedNoteId((curr) => (curr === noteId ? null : curr));
+      }, 1500);
+    }, "Failed to copy agent prompt");
   };
 
   const handleSaveNote = async (e?: { preventDefault: () => void }) => {
@@ -79,78 +121,121 @@ export function HunkNotesSection({
   };
 
   return (
-    <div className="space-y-2 border-t border-slate-200 bg-slate-50 p-2.5">
-      {attachedNotes.map((note) => (
-        <div
-          key={note.id}
-          className={`rounded border p-2 text-xs ${
-            note.resolved
-              ? "border-slate-200 bg-white text-slate-500"
-              : "border-amber-300 bg-amber-50/70 text-slate-900"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5">
-              <span
-                className={`rounded border px-1.5 py-0.5 text-[10px] uppercase ${
-                  SEVERITY_STYLES[note.severity ?? ""] ?? SEVERITY_STYLES.suggestion
-                }`}
-              >
-                {note.severity ?? "note"}
-              </span>
-              {note.line_start !== null && (
-                <span className="font-mono text-[11px] text-slate-500">
-                  L{note.line_start}
-                  {note.line_end !== null && note.line_end !== note.line_start ? `–${note.line_end}` : ""}
+    <div className="space-y-2 border-t border-[var(--hw-border)] bg-[var(--hw-subtle)]/60 p-2.5">
+      {attachedNotes.map((note) => {
+        const SevIcon =
+          note.severity === "blocker"
+            ? IconOctagonAlert
+            : note.severity === "warning"
+            ? IconAlertTriangle
+            : IconLightbulb;
+        return (
+          <div
+            key={note.id}
+            className={`rounded-md border p-2.5 text-xs ${
+              note.resolved
+                ? "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-500"
+                : "border-amber-300 bg-amber-50/70 text-slate-900"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    SEVERITY_STYLES[note.severity ?? ""] ?? SEVERITY_STYLES.suggestion
+                  }`}
+                >
+                  <SevIcon className="h-3 w-3" />
+                  <span>{note.severity ?? "note"}</span>
                 </span>
-              )}
-              {note.resolved && <span className="text-[11px] font-medium text-emerald-700">resolved</span>}
-            </span>
-            <span className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  void runNoteAction(
-                    () => onToggleNoteResolved(note.id, !note.resolved),
-                    "Failed to update note"
-                  )
-                }
-                className="text-sky-700 hover:underline"
-              >
-                {note.resolved ? "Reopen" : "Resolve"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void runNoteAction(() => onDeleteNote(note.id), "Failed to delete note")}
-                className="text-rose-700 hover:underline"
-              >
-                Delete
-              </button>
-            </span>
+                {note.line_start !== null && (
+                  <span className="font-mono text-[11px] text-slate-500">
+                    L{note.line_start}
+                    {note.line_end !== null && note.line_end !== note.line_start ? `–${note.line_end}` : ""}
+                  </span>
+                )}
+                {note.resolved && <span className="text-[11px] font-medium text-emerald-700">resolved</span>}
+              </span>
+              <span className="flex items-center gap-2">
+                {onCopyNotePrompt && !note.resolved && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPrompt(note.id)}
+                    title="Copy focused AI agent fix prompt for this note"
+                    className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+                  >
+                    {copiedNoteId === note.id ? (
+                      <>
+                        <IconCheck className="h-3 w-3 text-emerald-600" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconCopy className="h-3 w-3" />
+                        <span>Agent Prompt</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void runNoteAction(
+                      () => onToggleNoteResolved(note.id, !note.resolved),
+                      "Failed to update note"
+                    )
+                  }
+                  className="text-[var(--hw-accent-text)] hover:underline"
+                >
+                  {note.resolved ? "Reopen" : "Resolve"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runNoteAction(() => onDeleteNote(note.id), "Failed to delete note")}
+                  className="text-rose-700 hover:underline"
+                >
+                  Delete
+                </button>
+              </span>
+            </div>
+            <p className="mt-1.5 whitespace-pre-wrap">{note.body}</p>
           </div>
-          <p className="mt-1 whitespace-pre-wrap">{note.body}</p>
-        </div>
-      ))}
+        );
+      })}
 
       {noteComposerOpen && (
-        <form onSubmit={handleSaveNote} className="space-y-2 rounded border border-sky-300 bg-white p-2.5 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
+        <form
+          onSubmit={handleSaveNote}
+          className="space-y-2.5 rounded-lg border border-[var(--hw-accent)] bg-[var(--hw-card)] p-3 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor={`note-${hunk.id}`} className="text-xs font-semibold text-slate-900">
               New review note
               <span className="ml-1.5 font-mono font-normal text-slate-500">
                 L{noteRange?.start ?? hunk.new_start}–{noteRange?.end ?? hunkEndLine(hunk)}
               </span>
             </label>
-            <select
-              aria-label="Note severity"
-              value={noteSeverity}
-              onChange={(e) => setNoteSeverity(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800"
-            >
-              <option value="suggestion">suggestion</option>
-              <option value="warning">warning</option>
-              <option value="blocker">blocker</option>
-            </select>
+            <div role="group" aria-label="Note severity" className="flex flex-wrap items-center gap-1">
+              {SEVERITY_PILLS.map(({ value, label, Icon, activeClass }) => {
+                const active = noteSeverity === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setNoteSeverity(value)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition ${
+                      active
+                        ? activeClass
+                        : "border-[var(--hw-border)] bg-transparent text-slate-600 hover:bg-[var(--hw-subtle)]"
+                    }`}
+                  >
+                    <Icon className="h-3 w-3" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <textarea
             id={`note-${hunk.id}`}
@@ -165,7 +250,7 @@ export function HunkNotesSection({
               }
             }}
             placeholder="Describe the issue, question or requested fix…"
-            className="w-full rounded border border-slate-300 bg-white p-2 font-sans text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none"
+            className="w-full rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-canvas)] p-2 font-sans text-xs text-slate-900 placeholder:text-slate-400 focus:border-[var(--hw-accent)] focus:outline-none"
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-slate-500">Ctrl/⌘ + Enter to save · Esc to cancel</span>
@@ -173,14 +258,14 @@ export function HunkNotesSection({
               <button
                 type="button"
                 onClick={() => onToggleNoteComposer(false)}
-                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50"
+                className="rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-2.5 py-1 text-xs text-slate-700 hover:bg-[var(--hw-subtle)]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submittingNote || !noteBody.trim()}
-                className="rounded bg-sky-600 px-3 py-1 text-xs font-medium text-white hover:bg-sky-700 disabled:opacity-50"
+                className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] transition hover:opacity-90 disabled:opacity-50"
               >
                 {submittingNote ? "Saving…" : "Save note"}
               </button>

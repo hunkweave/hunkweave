@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import type { FileEntry } from "../../types/api";
+import type { IdeDiagnostic } from "../../types/ideIntel";
 import type { WordSegment } from "../../lib/diff";
 import type { HighlightedToken } from "../../lib/shiki";
 
@@ -28,8 +29,83 @@ export function renderCodeContent(
   text: string,
   tokens: HighlightedToken[] | undefined,
   segments?: WordSegment[],
-  markClass?: string
+  markClass?: string,
+  diagnostics?: IdeDiagnostic[]
 ) {
+  if (diagnostics && diagnostics.length > 0 && text.length > 0) {
+    // Wrap diagnostic character ranges with wavy underlines while preserving Shiki token colors.
+    const sorted = [...diagnostics].sort((a, b) => a.startCol - b.startCol);
+    const hasWordDiff = Boolean(segments && segments.length > 0 && segments.some((s) => s.changed));
+    if (!hasWordDiff) {
+      const sourceTokens: HighlightedToken[] =
+        tokens && tokens.length > 0 ? tokens : [{ content: text }];
+      let pos = 0;
+      const tokSpans = sourceTokens.map((tok) => {
+        const start = pos;
+        pos += tok.content.length;
+        return { start, end: pos, color: tok.color };
+      });
+      if (pos === text.length) {
+        const marks: Array<{ start: number; end: number; severity: "error" | "warning" | "info"; title: string }> =
+          sorted.map((d) => {
+            const firstNonWs = text.search(/\S/);
+            const s = Math.max(0, Math.min(text.length - 1, d.startCol - 1));
+            const rawEnd = d.endCol > d.startCol ? d.endCol - 1 : firstNonWs >= 0 && s <= firstNonWs ? text.length : Math.min(text.length, s + 1);
+            return {
+              start: s,
+              end: Math.max(s + 1, Math.min(text.length, rawEnd)),
+              severity: d.severity,
+              title: d.message,
+            };
+          });
+        const points = new Set<number>([0, text.length]);
+        for (const t of tokSpans) {
+          points.add(t.start);
+          points.add(t.end);
+        }
+        for (const m of marks) {
+          points.add(m.start);
+          points.add(m.end);
+        }
+        const cuts = [...points].sort((a, b) => a - b);
+        const nodes = [];
+        for (let i = 0; i < cuts.length - 1; i += 1) {
+          const a = cuts[i];
+          const b = cuts[i + 1];
+          if (b <= a) continue;
+          const tok = tokSpans.find((t) => t.start <= a && t.end >= b);
+          const matching = marks.filter((m) => m.start <= a && m.end >= b);
+          const worst = matching.some((m) => m.severity === "error")
+            ? "error"
+            : matching.some((m) => m.severity === "warning")
+            ? "warning"
+            : null;
+          const slice = text.slice(a, b);
+          if (worst) {
+            nodes.push(
+              <span
+                key={a}
+                title={matching.map((m) => m.title).join("\n")}
+                style={tok?.color ? { color: tok.color } : undefined}
+                className={`underline decoration-wavy underline-offset-2 ${
+                  worst === "error" ? "decoration-rose-500" : "decoration-amber-500"
+                }`}
+              >
+                {slice}
+              </span>
+            );
+          } else {
+            nodes.push(
+              <span key={a} style={tok?.color ? { color: tok.color } : undefined}>
+                {slice}
+              </span>
+            );
+          }
+        }
+        return <>{nodes}</>;
+      }
+    }
+  }
   if (!segments || segments.length === 0 || !segments.some((s) => s.changed)) {
     return renderPlainTokens(text, tokens);
   }

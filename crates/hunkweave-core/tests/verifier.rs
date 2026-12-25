@@ -54,6 +54,8 @@ fn make_feature_chapter(id: &str, order: usize, risk: RiskLevel, hunks: Vec<Stri
         kind: ChapterKind::Feature,
         summary: format!("Summary for {id}"),
         key_decisions: Vec::new(),
+        verification_questions: Vec::new(),
+        drift_alerts: Vec::new(),
         hunk_ids: hunks,
         spec_refs: Vec::new(),
     }
@@ -374,6 +376,8 @@ fn test_verifier_strips_ai_non_core_chapters_and_misplaced_hunks() {
         kind: ChapterKind::Mechanical,
         summary: "AI tried to emit mechanical".to_string(),
         key_decisions: Vec::new(),
+        verification_questions: Vec::new(),
+        drift_alerts: Vec::new(),
         hunk_ids: vec![hw[1].clone(), mech[1].clone()],
         spec_refs: Vec::new(),
     };
@@ -385,6 +389,8 @@ fn test_verifier_strips_ai_non_core_chapters_and_misplaced_hunks() {
         kind: ChapterKind::Sensitive,
         summary: "AI tried to emit sensitive".to_string(),
         key_decisions: Vec::new(),
+        verification_questions: Vec::new(),
+        drift_alerts: Vec::new(),
         hunk_ids: vec![hw[2].clone()],
         spec_refs: Vec::new(),
     };
@@ -396,6 +402,8 @@ fn test_verifier_strips_ai_non_core_chapters_and_misplaced_hunks() {
         kind: ChapterKind::Unassigned,
         summary: "AI tried to emit unassigned".to_string(),
         key_decisions: Vec::new(),
+        verification_questions: Vec::new(),
+        drift_alerts: Vec::new(),
         hunk_ids: vec![hw[3].clone()],
         spec_refs: Vec::new(),
     };

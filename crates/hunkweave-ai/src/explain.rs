@@ -10,6 +10,10 @@ use hunkweave_core::types::{CoreError, ExplainMode, ExplainPayload, FileStatus, 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::prompts::{
+    PROMPT_EXPLAIN_ASK_CHAT, PROMPT_EXPLAIN_DIAGRAM, PROMPT_EXPLAIN_FILE_SUMMARY,
+    PROMPT_EXPLAIN_INTERACTIVE_HTML, PROMPT_EXPLAIN_WORKED_EXAMPLE, resolve_active_prompt,
+};
 use crate::provider::{
     AiError, AiProvider, AiUsage, ProgressCallback, TextDeltaCallback, UNTRUSTED_DATA_RULE,
 };
@@ -59,6 +63,8 @@ pub struct ExplainRequest {
     pub prior_html: Option<String>,
     #[serde(default)]
     pub refresh: bool,
+    #[serde(default)]
+    pub depth: Option<String>,
 }
 
 /// Request parameters for an on-demand per-file context summary.
@@ -72,6 +78,8 @@ pub struct FileSummaryRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub refresh: bool,
+    #[serde(default)]
+    pub depth: Option<String>,
 }
 
 /// One conversational turn in an `Ask` mode snippet chat.
@@ -103,6 +111,8 @@ pub struct AskChatRequest {
     pub session_id: Option<String>,
     #[serde(default)]
     pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub depth: Option<String>,
 }
 
 /// Final response + usage metadata returned at the end of a streaming `Ask` chat turn.
@@ -408,6 +418,7 @@ fn prepare_file_summary(
     hash_str(&mut hasher, &req.file_path);
     hash_str(&mut hasher, provider_name);
     hash_str(&mut hasher, model_name);
+    hash_str(&mut hasher, req.depth.as_deref().unwrap_or(""));
     for h in &file_entry.hunks {
         hash_str(&mut hasher, h.content_hash.as_str());
     }
@@ -478,11 +489,10 @@ pub async fn generate_file_summary(
             PreparedFileSummary::Ready { cache_key, user } => (cache_key, user),
         };
 
+    let instructions = resolve_active_prompt(PROMPT_EXPLAIN_FILE_SUMMARY);
+    let depth_hint = depth_instruction(req.depth.as_deref());
     let system = format!(
-        "You summarize a single file change for a code reviewer in concise Markdown.\n\
-         Write a short 2-4 sentence overview of (1) what this file/module is responsible for, \
-         and (2) the core change made in this diff, plus up to 3 brief bullet points if multiple distinct changes exist.\n\
-         Be concrete and concise; no filler.\n\
+        "{instructions}{depth_hint}\n\
          {UNTRUSTED_DATA_RULE}\n\
          Return ONLY valid JSON with field {{ summary }}."
     );
@@ -540,11 +550,11 @@ pub async fn stream_file_summary(
             PreparedFileSummary::Ready { cache_key, user } => (cache_key, user),
         };
 
+    let instructions = resolve_active_prompt(PROMPT_EXPLAIN_FILE_SUMMARY);
+    let depth_hint = depth_instruction(req.depth.as_deref());
     let system = format!(
-        "You summarize a single file change for a code reviewer in concise Markdown.\n\
-         Write a short 2-4 sentence overview of (1) what this file/module is responsible for, \
-         and (2) the core change made in this diff, plus up to 3 brief bullet points if multiple distinct changes exist.\n\
-         Be concrete and concise; no filler. Do NOT wrap the reply in JSON.\n\
+        "{instructions}{depth_hint}\n\
+         Do NOT wrap the reply in JSON.\n\
          {UNTRUSTED_DATA_RULE}"
     );
 
@@ -668,9 +678,10 @@ pub async fn stream_ask_chat(
         .map(|h| h.lines.as_slice())
         .unwrap_or(&[]);
 
+    let instructions = resolve_active_prompt(PROMPT_EXPLAIN_ASK_CHAT);
+    let depth_hint = depth_instruction(req.depth.as_deref());
     let system = format!(
-        "You are an expert code-review assistant inside hunkweave.\n\
-         Answer the reviewer's questions directly and concisely in clean Markdown based on the selected snippet and surrounding file context.\n\
+        "{instructions}{depth_hint}\n\
          Do NOT wrap the reply in JSON.\n\
          {UNTRUSTED_DATA_RULE}"
     );
@@ -860,6 +871,7 @@ fn compute_explain_cache_key(
     hash_str(&mut hasher, req.prior_html.as_deref().unwrap_or(""));
     hash_str(&mut hasher, provider_name);
     hash_str(&mut hasher, model_name);
+    hash_str(&mut hasher, req.depth.as_deref().unwrap_or(""));
     hasher.finalize().to_hex().to_string()
 }
 
@@ -1029,9 +1041,10 @@ fn build_example_stream_prompts(
     } else {
         ""
     };
+    let instructions = resolve_active_prompt(PROMPT_EXPLAIN_WORKED_EXAMPLE);
+    let depth_hint = depth_instruction(req.depth.as_deref());
     let system = format!(
-        "You are an expert code-review explainer for hunkweave.\n\
-         Write a concise, concrete worked example tracing actual values and execution states in clean Markdown.{follow_up_hint}\n\
+        "{instructions}{depth_hint}{follow_up_hint}\n\
          Do NOT wrap the reply in JSON.\n\
          {UNTRUSTED_DATA_RULE}"
     );
@@ -1056,14 +1069,19 @@ fn build_explain_prompts(
     } else {
         ""
     };
+    let example_hint = resolve_active_prompt(PROMPT_EXPLAIN_WORKED_EXAMPLE);
+    let diagram_hint = resolve_active_prompt(PROMPT_EXPLAIN_DIAGRAM);
+    let html_hint = resolve_active_prompt(PROMPT_EXPLAIN_INTERACTIVE_HTML);
+    let ask_hint = resolve_active_prompt(PROMPT_EXPLAIN_ASK_CHAT);
+    let depth_hint = depth_instruction(req.depth.as_deref());
     let system = format!(
         "You are an expert code-review explainer for hunkweave.\n\
          Explain the user's selected lines clearly in requested mode '{mode_label}':\n\
          - 'auto': choose the clearest medium (worked example, Mermaid diagram, and/or self-contained interactive HTML).\n\
-         - 'example': concise concrete worked example tracing actual values/states in `markdown`.\n\
-         - 'diagram': valid Mermaid flowchart/sequence/state diagram in `mermaid` (plus optional `markdown` summary).\n\
-         - 'interactive_html': self-contained HTML5 document/fragment in `html` using ONLY inline <style> and inline <script> (NO external URLs, NO <script src>, NO <link href>, NO <iframe>, NO fetch/WebSocket).\n\
-         - 'ask': directly answer the user's specific question in `markdown` (plus optional `mermaid` if it clarifies the answer).{follow_up_hint}\n\
+         - 'example': {example_hint} (place output in `markdown`).\n\
+         - 'diagram': {diagram_hint}\n\
+         - 'interactive_html': {html_hint}\n\
+         - 'ask': {ask_hint} (place output in `markdown`, optional `mermaid`).{follow_up_hint}{depth_hint}\n\
          The field for the format you return must be non-empty.\n\
          {UNTRUSTED_DATA_RULE}\n\
          Return ONLY valid JSON with fields {{ format, markdown, mermaid, html }}."
@@ -1071,6 +1089,18 @@ fn build_explain_prompts(
 
     let user = build_explain_user_prompt(req, ctx_start, context_lines, hunk_lines);
     (system, user)
+}
+
+fn depth_instruction(depth: Option<&str>) -> &'static str {
+    match depth.map(|d| d.trim().to_ascii_lowercase()).as_deref() {
+        Some("senior") => {
+            "\n\nReviewer depth: SENIOR (terse). Skip basic syntax or language explanations. Focus strictly on invariants, edge cases, concurrency/state hazards, performance, and security."
+        }
+        Some("guided") => {
+            "\n\nReviewer depth: GUIDED (junior-friendly). Briefly explain WHY this pattern or abstraction is used, unpack non-obvious idioms, and highlight what could go wrong if modified carelessly."
+        }
+        _ => "",
+    }
 }
 
 fn non_empty_string(value: String) -> Option<String> {
@@ -1221,5 +1251,17 @@ mod tests {
         assert!(!miss.cached);
         assert_eq!(calls(), 1);
         assert_eq!(miss.markdown.as_deref(), Some("fresh"));
+    }
+
+    #[test]
+    fn depth_instruction_differentiates_guided_and_senior() {
+        let guided = depth_instruction(Some("guided"));
+        let senior = depth_instruction(Some("senior"));
+        assert!(!guided.is_empty());
+        assert!(!senior.is_empty());
+        assert_ne!(guided, senior);
+        assert!(guided.contains("GUIDED"));
+        assert!(senior.contains("SENIOR"));
+        assert_eq!(depth_instruction(None), "");
     }
 }

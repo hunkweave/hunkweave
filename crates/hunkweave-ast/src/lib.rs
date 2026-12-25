@@ -1,7 +1,10 @@
 //! Tree-sitter AST symbol and static import extractor for hunkweave.
 
+pub mod folding;
 mod rust_lang;
 mod ts_lang;
+
+pub use folding::{FoldRange, extract_fold_ranges};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -741,4 +744,474 @@ pub(crate) fn node_text<'a>(node: Node<'_>, src: &'a [u8]) -> Option<&'a str> {
         .ok()
         .map(str::trim)
         .filter(|s| !s.is_empty())
+}
+
+/// One matching reference / call site for a symbol inside a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallSiteMatch {
+    pub rel_path: String,
+    pub line: usize,
+    pub snippet: String,
+    pub in_diff: bool,
+}
+
+/// Summary of blast-radius references for a symbol across a repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SymbolCallSites {
+    pub symbol: String,
+    pub total_callers: usize,
+    pub outside_diff_count: usize,
+    pub truncated: bool,
+    pub callers: Vec<CallSiteMatch>,
+}
+
+/// Extracts the bare identifier name from a hunk context hint (e.g. `pub fn rotate_token(...)` -> `rotate_token`).
+pub fn extract_symbol_identifier(raw: &str) -> Option<String> {
+    let before_paren = raw.split('(').next().unwrap_or(raw).trim();
+    let before_generic = before_paren.split('<').next().unwrap_or(before_paren).trim();
+    let after_scope = before_generic
+        .rsplit("::")
+        .next()
+        .unwrap_or(before_generic)
+        .trim();
+    let candidate = after_scope
+        .split_whitespace()
+        .rev()
+        .find(|tok| {
+            let cleaned = tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+            cleaned.len() >= 3
+                && !matches!(
+                    cleaned,
+                    "pub" | "crate" | "fn" | "async" | "const" | "let" | "var" | "struct" | "enum" | "trait" | "impl" | "for" | "class" | "function" | "export" | "default" | "def" | "type" | "interface" | "mod"
+                )
+        })?
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+
+    if candidate.len() < 3 {
+        return None;
+    }
+    let mut chars = candidate.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return None;
+    }
+    if candidate.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        Some(candidate.to_string())
+    } else {
+        None
+    }
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn contains_whole_word(line: &str, ident: &str) -> bool {
+    let bytes = line.as_bytes();
+    let needle = ident.as_bytes();
+    if needle.is_empty() || needle.len() > bytes.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(pos) = line[start..].find(ident) {
+        let abs = start + pos;
+        let end = abs + needle.len();
+        let left_ok = abs == 0 || !is_ident_byte(bytes[abs - 1]);
+        let right_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+fn should_skip_dir_name(name: &str) -> bool {
+    matches!(
+        name,
+        ".git" | "target" | "node_modules" | "dist" | "build" | "out" | ".venv" | "__pycache__" | ".next" | ".gradle"
+    )
+}
+
+fn is_searchable_source_file(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "java" | "kt" | "c" | "cc" | "cpp" | "h" | "hpp" | "cs" | "rb" | "php" | "swift" | "sql"
+    )
+}
+
+fn walk_source_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
+    if out.len() >= max_files {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= max_files {
+            break;
+        }
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            let name = entry.file_name();
+            if let Some(name_str) = name.to_str()
+                && !should_skip_dir_name(name_str)
+            {
+                walk_source_files(root, &path, out, max_files);
+            }
+        } else if file_type.is_file() && is_searchable_source_file(&path) {
+            if let Ok(meta) = entry.metadata()
+                && meta.len() <= 512 * 1024
+            {
+                out.push(path);
+            }
+        }
+    }
+}
+
+/// Finds whole-word references to `symbol_name` across source files in `repo_root`,
+/// marking whether each caller lives inside or outside `diff_files`.
+pub fn find_symbol_call_sites(
+    repo_root: &Path,
+    def_rel_path: &str,
+    symbol_name: &str,
+    diff_files: &HashSet<String>,
+    max_matches: usize,
+) -> SymbolCallSites {
+    let Some(ident) = extract_symbol_identifier(symbol_name) else {
+        return SymbolCallSites {
+            symbol: symbol_name.trim().to_string(),
+            total_callers: 0,
+            outside_diff_count: 0,
+            truncated: false,
+            callers: Vec::new(),
+        };
+    };
+
+    let def_norm = normalize_rel_path(def_rel_path);
+    let mut files = Vec::new();
+    walk_source_files(repo_root, repo_root, &mut files, 3_000);
+    files.sort();
+
+    let mut callers = Vec::new();
+    let mut total_callers = 0usize;
+    let mut outside_diff_count = 0usize;
+
+    for path in files {
+        let Ok(rel_raw) = path.strip_prefix(repo_root) else {
+            continue;
+        };
+        let rel_path = normalize_rel_path(&rel_raw.to_string_lossy());
+        if hunkweave_core::noise::is_sensitive_path(&rel_path, &[]) {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let in_diff = diff_files.contains(&rel_path);
+
+        for (idx, line) in content.lines().enumerate() {
+            if !contains_whole_word(line, &ident) {
+                continue;
+            }
+            let trimmed = line.trim();
+            if rel_path == def_norm
+                && (trimmed.starts_with(&format!("fn {ident}"))
+                    || trimmed.starts_with(&format!("pub fn {ident}"))
+                    || trimmed.starts_with(&format!("pub async fn {ident}"))
+                    || trimmed.starts_with(&format!("async fn {ident}"))
+                    || trimmed.starts_with(&format!("export function {ident}"))
+                    || trimmed.starts_with(&format!("function {ident}"))
+                    || trimmed.starts_with(&format!("export async function {ident}"))
+                    || trimmed.starts_with(&format!("def {ident}"))
+                    || trimmed.starts_with(&format!("struct {ident}"))
+                    || trimmed.starts_with(&format!("pub struct {ident}"))
+                    || trimmed.starts_with(&format!("enum {ident}"))
+                    || trimmed.starts_with(&format!("pub enum {ident}")))
+            {
+                continue;
+            }
+
+            total_callers += 1;
+            if !in_diff {
+                outside_diff_count += 1;
+            }
+            if callers.len() < max_matches {
+                let snippet: String = trimmed.chars().take(140).collect();
+                callers.push(CallSiteMatch {
+                    rel_path: rel_path.clone(),
+                    line: idx + 1,
+                    snippet,
+                    in_diff,
+                });
+            }
+        }
+    }
+
+    SymbolCallSites {
+        symbol: ident,
+        total_callers,
+        outside_diff_count,
+        truncated: total_callers > callers.len(),
+        callers,
+    }
+}
+
+#[cfg(test)]
+mod call_sites_tests {
+    use super::*;
+
+    #[test]
+    fn finds_call_sites_inside_and_outside_diff() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("src/auth.rs"),
+            "pub fn rotate_token(id: &str) {}\npub fn helper() { rotate_token(\"a\"); }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/worker.rs"),
+            "fn run() {\n    crate::auth::rotate_token(\"b\");\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/other.rs"),
+            "fn unrelated() { rotate_token_extra(); }\n",
+        )
+        .unwrap();
+
+        let mut diff_files = HashSet::new();
+        diff_files.insert("src/auth.rs".to_string());
+
+        let result = find_symbol_call_sites(
+            dir.path(),
+            "src/auth.rs",
+            "pub fn rotate_token(id: &str)",
+            &diff_files,
+            25,
+        );
+        assert_eq!(result.symbol, "rotate_token");
+        assert_eq!(result.total_callers, 2);
+        assert_eq!(result.outside_diff_count, 1);
+        assert!(result.callers.iter().any(|c| c.rel_path == "src/auth.rs" && c.in_diff));
+        assert!(result.callers.iter().any(|c| c.rel_path == "src/worker.rs" && !c.in_diff));
+    }
+
+    #[test]
+    fn builds_repo_map_modules_and_static_edges() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("src/auth")).unwrap();
+        fs::create_dir_all(dir.path().join("src/api")).unwrap();
+        fs::write(dir.path().join("src/auth/mod.rs"), "pub fn check() {}\n").unwrap();
+        fs::write(dir.path().join("src/auth/README.md"), "# Auth\n").unwrap();
+        fs::write(
+            dir.path().join("src/api/handler.rs"),
+            "use crate::auth::check;\npub fn handle() { check(); }\n",
+        )
+        .unwrap();
+
+        let map = extract_repo_map(dir.path(), 100);
+        assert_eq!(map.total_files, 2);
+        assert!(map.modules.iter().any(|m| m.id == "src/auth" && !m.context_files.is_empty()));
+        assert!(map.modules.iter().any(|m| m.id == "src/api"));
+    }
+}
+
+/// Summary node for a module/directory in the Living Codebase Map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoMapModule {
+    pub id: String,
+    pub label: String,
+    pub file_count: usize,
+    pub recent_commits: usize,
+    pub heat: String,
+    pub sample_files: Vec<String>,
+    pub context_files: Vec<String>,
+}
+
+/// Aggregated static import edge between two modules in the Living Codebase Map.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoMapEdge {
+    pub from_module: String,
+    pub to_module: String,
+    pub weight: usize,
+}
+
+/// Whole-repository module and dependency map for codebase comprehension.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoMap {
+    pub repo_name: String,
+    pub total_files: usize,
+    pub truncated: bool,
+    pub modules: Vec<RepoMapModule>,
+    pub edges: Vec<RepoMapEdge>,
+}
+
+fn module_id_for_rel_path(rel_path: &str) -> String {
+    let norm = normalize_rel_path(rel_path);
+    let segs: Vec<&str> = norm.split('/').collect();
+    if segs.len() <= 1 {
+        return "(root)".to_string();
+    }
+    if segs.len() >= 3 && matches!(segs[0], "crates" | "packages" | "apps" | "services" | "src" | "web") {
+        if segs[0] == "web" && segs.len() >= 4 {
+            return format!("{}/{}/{}", segs[0], segs[1], segs[2]);
+        }
+        return format!("{}/{}", segs[0], segs[1]);
+    }
+    segs[0].to_string()
+}
+
+fn collect_repo_git_churn(repo_root: &Path) -> HashMap<String, usize> {
+    let mut churn = HashMap::new();
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["log", "-n", "50", "--name-only", "--pretty=format:"])
+        .output()
+    else {
+        return churn;
+    };
+    if !out.status.success() {
+        return churn;
+    }
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mod_id = module_id_for_rel_path(trimmed);
+        *churn.entry(mod_id).or_insert(0) += 1;
+    }
+    churn
+}
+
+/// Extracts a high-level module map with static inter-module edges and recent git churn heat.
+pub fn extract_repo_map(repo_root: &Path, max_files: usize) -> RepoMap {
+    let repo_name = repo_root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "repository".to_string());
+
+    let mut abs_files = Vec::new();
+    let limit = max_files.max(1);
+    walk_source_files(repo_root, repo_root, &mut abs_files, limit + 1);
+    let truncated = abs_files.len() > limit;
+    abs_files.truncate(limit);
+    abs_files.sort();
+
+    let mut rel_files: Vec<String> = Vec::with_capacity(abs_files.len());
+    let mut repo_file_set: HashSet<String> = HashSet::new();
+    let mut module_files: HashMap<String, Vec<String>> = HashMap::new();
+
+    for path in &abs_files {
+        let Ok(rel_raw) = path.strip_prefix(repo_root) else {
+            continue;
+        };
+        let rel = normalize_rel_path(&rel_raw.to_string_lossy());
+        if hunkweave_core::noise::is_sensitive_path(&rel, &[]) {
+            continue;
+        }
+        let mod_id = module_id_for_rel_path(&rel);
+        module_files.entry(mod_id).or_default().push(rel.clone());
+        repo_file_set.insert(rel.clone());
+        rel_files.push(rel);
+    }
+
+    let mut edge_weights: HashMap<(String, String), usize> = HashMap::new();
+    for rel in &rel_files {
+        let Some(lang) = detect_language(rel) else {
+            continue;
+        };
+        let Ok(src) = fs::read_to_string(repo_root.join(rel)) else {
+            continue;
+        };
+        let parsed = parse_source(&src, lang);
+        let from_mod = module_id_for_rel_path(rel);
+        for import in &parsed.imports {
+            if let Some(target_rel) = resolve_import(rel, import, &repo_file_set) {
+                let to_mod = module_id_for_rel_path(&target_rel);
+                if from_mod != to_mod {
+                    *edge_weights.entry((from_mod.clone(), to_mod)).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+
+    let churn = collect_repo_git_churn(repo_root);
+    let mut modules: Vec<RepoMapModule> = module_files
+        .into_iter()
+        .map(|(id, mut files)| {
+            files.sort();
+            let recent_commits = churn.get(&id).copied().unwrap_or(0);
+            let heat = if recent_commits >= 6 {
+                "hot"
+            } else if recent_commits >= 2 {
+                "warm"
+            } else {
+                "cool"
+            };
+            let mut context_files = Vec::new();
+            if id != "(root)" {
+                let mod_dir = repo_root.join(&id);
+                for ctx_name in ["README.md", "AGENTS.md", "CLAUDE.md"] {
+                    if mod_dir.join(ctx_name).is_file() {
+                        context_files.push(format!("{id}/{ctx_name}"));
+                    }
+                }
+            } else {
+                for ctx_name in ["README.md", "AGENTS.md", "CLAUDE.md"] {
+                    if repo_root.join(ctx_name).is_file() {
+                        context_files.push(ctx_name.to_string());
+                    }
+                }
+            }
+            let sample_files = files.iter().take(6).cloned().collect();
+            RepoMapModule {
+                label: id.clone(),
+                id,
+                file_count: files.len(),
+                recent_commits,
+                heat: heat.to_string(),
+                sample_files,
+                context_files,
+            }
+        })
+        .collect();
+
+    modules.sort_by(|a, b| {
+        b.recent_commits
+            .cmp(&a.recent_commits)
+            .then_with(|| b.file_count.cmp(&a.file_count))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let mut edges: Vec<RepoMapEdge> = edge_weights
+        .into_iter()
+        .map(|((from_module, to_module), weight)| RepoMapEdge {
+            from_module,
+            to_module,
+            weight,
+        })
+        .collect();
+    edges.sort_by(|a, b| b.weight.cmp(&a.weight).then_with(|| a.from_module.cmp(&b.from_module)));
+
+    RepoMap {
+        repo_name,
+        total_files: rel_files.len(),
+        truncated,
+        modules,
+        edges,
+    }
 }

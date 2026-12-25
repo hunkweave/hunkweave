@@ -115,6 +115,13 @@
     "Chapter": {
       "description": "Cohesive review chapter in the System Map and Guided Walkthrough.",
       "properties": {
+        "drift_alerts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DriftAlert"
+          },
+          "type": "array"
+        },
         "hunk_ids": {
           "default": [],
           "items": {
@@ -157,6 +164,13 @@
         },
         "title": {
           "type": "string"
+        },
+        "verification_questions": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/VerificationQuestion"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -377,6 +391,37 @@
       },
       "required": [
         "deleted"
+      ],
+      "type": "object"
+    },
+    "DriftAlert": {
+      "description": "Convention or architecture drift warning detected against repo context files.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "hunk_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rule_source": {
+          "default": "",
+          "type": "string"
+        },
+        "severity": {
+          "default": "",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "detail"
       ],
       "type": "object"
     },
@@ -2103,6 +2148,33 @@
         "unstaged"
       ],
       "type": "string"
+    },
+    "VerificationQuestion": {
+      "description": "Actionable yes/no verification check generated for a review chapter.",
+      "properties": {
+        "hunk_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "risk_area": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "question"
+      ],
+      "type": "object"
     },
     "VerificationVersionRequest": {
       "properties": {

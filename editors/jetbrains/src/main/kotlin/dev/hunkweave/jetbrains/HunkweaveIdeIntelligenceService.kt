@@ -1,0 +1,704 @@
+package dev.hunkweave.jetbrains
+
+import com.intellij.codeInsight.daemon.impl.HighlightInfo
+import com.intellij.lang.LanguageDocumentation
+import com.intellij.lang.folding.FoldingBuilderEx
+import com.intellij.lang.folding.LanguageFolding
+import com.intellij.lang.annotation.HighlightSeverity
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.editor.Document
+import com.intellij.openapi.editor.impl.DocumentMarkupModel
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtilCore
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiNamedElement
+import com.intellij.psi.PsiPolyVariantReference
+import com.intellij.psi.PsiReference
+import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.searches.ReferencesSearch
+import com.intellij.util.Processor
+import java.nio.file.Path
+
+/**
+ * Reusable PSI-backed code intelligence service powering both Option 1 (IDE-backed Web Diff)
+ * and Option 2 (Native Diff host). Every query runs inside a ReadAction off the EDT, guards
+ * against indexing mode (DumbService), and validates repository paths before reading files.
+ */
+class HunkweaveIdeIntelligenceService(private val project: Project) {
+    private val log = Logger.getInstance(HunkweaveIdeIntelligenceService::class.java)
+
+    fun capabilities(): Map<String, Any> = mapOf(
+        "ide" to "jetbrains",
+        "hover" to true,
+        "definition" to true,
+        "folding" to true,
+        "diagnostics" to true,
+        "references" to true,
+        "nativeDiffEmbed" to true
+    )
+
+    fun handle(method: String, params: Map<String, Any?>): Any {
+        return when (method) {
+            "capabilities" -> capabilities()
+            "folding" -> {
+                val repoRoot = params.str("repoRoot") ?: throw IllegalArgumentException("Missing repoRoot")
+                val relPath = params.str("relPath") ?: throw IllegalArgumentException("Missing relPath")
+                folding(repoRoot, relPath)
+            }
+            "hover" -> {
+                val repoRoot = params.str("repoRoot") ?: throw IllegalArgumentException("Missing repoRoot")
+                val relPath = params.str("relPath") ?: throw IllegalArgumentException("Missing relPath")
+                val line = params.int("line") ?: 1
+                val column = params.int("column") ?: 1
+                hover(repoRoot, relPath, line, column)
+            }
+            "hoverLink" -> {
+                val repoRoot = params.str("repoRoot") ?: throw IllegalArgumentException("Missing repoRoot")
+                val relPath = params.str("relPath") ?: throw IllegalArgumentException("Missing relPath")
+                val line = params.int("line") ?: 1
+                val column = params.int("column") ?: 1
+                val link = params.str("link") ?: throw IllegalArgumentException("Missing link")
+                hoverLink(repoRoot, relPath, line, column, link)
+            }
+            "definition" -> {
+                val repoRoot = params.str("repoRoot") ?: throw IllegalArgumentException("Missing repoRoot")
+                val relPath = params.str("relPath") ?: throw IllegalArgumentException("Missing relPath")
+                val line = params.int("line") ?: 1
+                val column = params.int("column") ?: 1
+                definition(repoRoot, relPath, line, column)
+            }
+            "diagnostics" -> {
+                val repoRoot = params.str("repoRoot") ?: throw IllegalArgumentException("Missing repoRoot")
+                val relPath = params.str("relPath") ?: throw IllegalArgumentException("Missing relPath")
+                diagnostics(repoRoot, relPath)
+            }
+            "references" -> {
+                val repoRoot = params.str("repoRoot") ?: throw IllegalArgumentException("Missing repoRoot")
+                val relPath = params.str("relPath") ?: throw IllegalArgumentException("Missing relPath")
+                val line = params.int("line") ?: 1
+                val column = params.int("column") ?: 1
+                references(repoRoot, relPath, line, column)
+            }
+            else -> throw IllegalArgumentException("Unsupported intelligence method: $method")
+        }
+    }
+
+    fun isSafeOpenableFile(vFile: VirtualFile): Boolean {
+        return ReadAction.compute<Boolean, Throwable> {
+            if (project.isDisposed) return@compute false
+            val index = ProjectFileIndex.getInstance(project)
+            index.isInContent(vFile) || index.isInLibrary(vFile) || index.isInLibraryClasses(vFile) || index.isInLibrarySource(vFile)
+        }
+    }
+
+    private fun resolveValidatedFile(repoRoot: String, relPath: String): Pair<Path, VirtualFile>? {
+        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(repoRoot, relPath)
+            ?: throw SecurityException("Refusing path outside repository root: $relPath")
+        val vFile = LocalFileSystem.getInstance().findFileByNioFile(absPath)
+            ?: LocalFileSystem.getInstance().refreshAndFindFileByNioFile(absPath)
+            ?: return null
+        return absPath to vFile
+    }
+
+    fun folding(repoRoot: String, relPath: String): Map<String, Any> {
+        val (_, vFile) = resolveValidatedFile(repoRoot, relPath)
+            ?: return mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+        return ReadAction.compute<Map<String, Any>, Throwable> {
+            if (project.isDisposed || !vFile.isValid) {
+                return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+            }
+            val psiFile = PsiManager.getInstance(project).findFile(vFile)
+                ?: return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+            val document = FileDocumentManager.getInstance().getDocument(vFile)
+                ?: return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+            if (document.lineCount == 0) {
+                return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+            }
+
+            val builders = LanguageFolding.INSTANCE.allForLanguage(psiFile.language)
+            val raw = mutableListOf<FoldCandidate>()
+            for (builder in builders) {
+                val descriptors = runCatching {
+                    if (builder is FoldingBuilderEx) {
+                        builder.buildFoldRegions(psiFile, document, false)
+                    } else {
+                        val node = psiFile.node ?: return@runCatching emptyArray()
+                        builder.buildFoldRegions(node, document)
+                    }
+                }.getOrElse { err ->
+                    log.debug("FoldingBuilder failed for ${vFile.name}", err)
+                    emptyArray()
+                }
+                for (desc in descriptors) {
+                    val range = desc.range
+                    val startOffset = range.startOffset.coerceIn(0, document.textLength)
+                    val endOffset = range.endOffset.coerceIn(startOffset, document.textLength)
+                    var startLine = document.getLineNumber(startOffset) + 1
+                    val endLine = document.getLineNumber((endOffset - 1).coerceAtLeast(startOffset)) + 1
+                    if (endLine <= startLine) continue
+                    var lineStart = document.getLineStartOffset(startLine - 1)
+                    var lineEnd = document.getLineEndOffset(startLine - 1)
+                    var headerText = document.charsSequence.subSequence(lineStart, lineEnd).toString().trim()
+                    if (Regex("^(\\{|\\)|->|where\\b)").containsMatchIn(headerText)) {
+                        val declPattern = Regex("^((pub(\\(.*?\\))?|export|default|async|override|private|protected|public|suspend|static)\\s+)*(fn|function|def|fun|func|struct|enum|trait|impl|class|interface|if|else\\s+if|for|while|loop|match|switch|try)\\b")
+                        val minLine = (startLine - 6).coerceAtLeast(1)
+                        for (candidate in (startLine - 1) downTo minLine) {
+                            val cs = document.getLineStartOffset(candidate - 1)
+                            val ce = document.getLineEndOffset(candidate - 1)
+                            val cText = document.charsSequence.subSequence(cs, ce).toString().trim()
+                            if (declPattern.containsMatchIn(cText)) {
+                                startLine = candidate
+                                lineStart = cs
+                                lineEnd = ce
+                                headerText = cText
+                                break
+                            }
+                        }
+                    }
+                    val psiClass = runCatching { desc.element.psi?.javaClass?.simpleName.orEmpty() }.getOrDefault("")
+                    val kind = classifyFoldKind(psiClass, headerText)
+                    raw.add(
+                        FoldCandidate(
+                            startLine = startLine,
+                            endLine = endLine,
+                            kind = kind,
+                            label = headerText.take(60).ifEmpty { null }
+                        )
+                    )
+                }
+            }
+            val deduped = dedupAndSortFolds(raw).map { f ->
+                mapOf(
+                    "start_line" to f.startLine,
+                    "end_line" to f.endLine,
+                    "kind" to f.kind,
+                    "label" to f.label
+                )
+            }
+            mapOf("ranges" to deduped, "source" to "ide")
+        }
+    }
+
+    fun hover(repoRoot: String, relPath: String, line: Int, column: Int): Map<String, Any?> {
+        val (_, vFile) = resolveValidatedFile(repoRoot, relPath) ?: return emptyMap()
+        if (DumbService.isDumb(project)) {
+            return mapOf("indexing" to true)
+        }
+        return ReadAction.compute<Map<String, Any?>, Throwable> {
+            if (project.isDisposed || !vFile.isValid) return@compute emptyMap()
+            val (psiFile, document, offset) = locatePosition(vFile, line, column) ?: return@compute emptyMap()
+            val leaf = findTokenLeaf(psiFile, offset) ?: return@compute emptyMap()
+            val refTarget = resolveReferenceTarget(psiFile, offset)
+            val target = refTarget ?: leaf.parent ?: leaf
+            val symbolName = (target as? PsiNamedElement)?.name ?: leaf.text?.take(80)
+
+            val docProvider = LanguageDocumentation.INSTANCE.forLanguage(target.language)
+                ?: LanguageDocumentation.INSTANCE.forLanguage(leaf.language)
+            val rawQuick = runCatching { docProvider?.getQuickNavigateInfo(target, leaf) }.getOrNull()
+            val rawDoc = runCatching { docProvider?.generateDoc(target, leaf) }.getOrNull()
+
+            val signature = rawQuick?.let(::stripHtmlToPlain)?.trim()?.takeIf { it.isNotEmpty() }
+            val docsHtml = rawDoc?.let(::sanitizeDocHtml)?.takeIf { it.isNotBlank() }
+            val normRepoRoot = FileUtil.toSystemIndependentName(Path.of(repoRoot).normalize().toString()).trimEnd('/')
+            val externalUrls = collectExternalUrls(docProvider, target, leaf)
+            val sourceTarget = resolveSourceLocation(target, normRepoRoot)
+
+            if (signature == null && docsHtml == null && externalUrls.isEmpty()) {
+                return@compute mapOf("symbolName" to symbolName, "sourceTarget" to sourceTarget)
+            }
+            mapOf(
+                "signature" to signature,
+                "docsHtml" to docsHtml,
+                "symbolName" to symbolName,
+                "externalUrls" to externalUrls,
+                "sourceTarget" to sourceTarget
+            )
+        }
+    }
+
+    fun hoverLink(repoRoot: String, relPath: String, line: Int, column: Int, link: String): Map<String, Any?> {
+        val (_, vFile) = resolveValidatedFile(repoRoot, relPath) ?: return emptyMap()
+        if (DumbService.isDumb(project)) {
+            return mapOf("indexing" to true)
+        }
+        return ReadAction.compute<Map<String, Any?>, Throwable> {
+            if (project.isDisposed || !vFile.isValid) return@compute emptyMap()
+            val (psiFile, _, offset) = locatePosition(vFile, line, column) ?: return@compute emptyMap()
+            val leaf = findTokenLeaf(psiFile, offset) ?: return@compute emptyMap()
+            val refTarget = resolveReferenceTarget(psiFile, offset)
+            val context = refTarget ?: leaf.parent ?: leaf
+            val psiManager = PsiManager.getInstance(project)
+            val docProvider = LanguageDocumentation.INSTANCE.forLanguage(context.language)
+                ?: LanguageDocumentation.INSTANCE.forLanguage(leaf.language)
+            val resolved = runCatching {
+                docProvider?.getDocumentationElementForLink(psiManager, link, context)
+            }.getOrNull()
+                ?: runCatching {
+                    LanguageDocumentation.INSTANCE.forLanguage(leaf.language)
+                        ?.getDocumentationElementForLink(psiManager, link, leaf)
+                }.getOrNull()
+                ?: return@compute mapOf("symbolName" to link.substringAfterLast("::").substringAfterLast('.'))
+
+            val resolvedProvider = LanguageDocumentation.INSTANCE.forLanguage(resolved.language) ?: docProvider
+            val rawQuick = runCatching { resolvedProvider?.getQuickNavigateInfo(resolved, context) }.getOrNull()
+            val rawDoc = runCatching { resolvedProvider?.generateDoc(resolved, context) }.getOrNull()
+            val signature = rawQuick?.let(::stripHtmlToPlain)?.trim()?.takeIf { it.isNotEmpty() }
+            val docsHtml = rawDoc?.let(::sanitizeDocHtml)?.takeIf { it.isNotBlank() }
+            val symbolName = (resolved as? PsiNamedElement)?.name
+                ?: link.substringAfterLast("::").substringAfterLast('.')
+            val normRepoRoot = FileUtil.toSystemIndependentName(Path.of(repoRoot).normalize().toString()).trimEnd('/')
+            val externalUrls = collectExternalUrls(resolvedProvider, resolved, context)
+            val sourceTarget = resolveSourceLocation(resolved, normRepoRoot)
+            mapOf(
+                "signature" to signature,
+                "docsHtml" to docsHtml,
+                "symbolName" to symbolName,
+                "externalUrls" to externalUrls,
+                "sourceTarget" to sourceTarget
+            )
+        }
+    }
+
+    fun definition(repoRoot: String, relPath: String, line: Int, column: Int): Map<String, Any?> {
+        val (_, vFile) = resolveValidatedFile(repoRoot, relPath)
+            ?: return mapOf("targets" to emptyList<Map<String, Any?>>())
+        if (DumbService.isDumb(project)) {
+            return mapOf("targets" to emptyList<Map<String, Any?>>(), "indexing" to true)
+        }
+        val normRepoRoot = FileUtil.toSystemIndependentName(Path.of(repoRoot).normalize().toString()).trimEnd('/')
+        return ReadAction.compute<Map<String, Any?>, Throwable> {
+            if (project.isDisposed || !vFile.isValid) {
+                return@compute mapOf("targets" to emptyList<Map<String, Any?>>())
+            }
+            val (psiFile, _, offset) = locatePosition(vFile, line, column)
+                ?: return@compute mapOf("targets" to emptyList<Map<String, Any?>>())
+            val elements = resolveAllReferenceTargets(psiFile, offset)
+            val seen = mutableSetOf<Pair<String, Int>>()
+            val targets = mutableListOf<Map<String, Any?>>()
+
+            for (el in elements) {
+                if (targets.size >= 10) break
+                val nav = el.navigationElement ?: el
+                val targetFile = nav.containingFile?.virtualFile ?: continue
+                val targetDoc = readDocumentTextLines(targetFile) ?: continue
+                if (targetDoc.isEmpty()) continue
+                val docObj = FileDocumentManager.getInstance().getDocument(targetFile)
+                val targetLine = if (docObj != null && docObj.lineCount > 0) {
+                    val safeOffset = nav.textOffset.coerceIn(0, docObj.textLength)
+                    docObj.getLineNumber(safeOffset) + 1
+                } else {
+                    lineForOffset(targetDoc, nav.textOffset)
+                }
+                val targetCol = if (docObj != null && docObj.lineCount > 0) {
+                    val safeOffset = nav.textOffset.coerceIn(0, docObj.textLength)
+                    val ls = docObj.getLineStartOffset(targetLine - 1)
+                    (safeOffset - ls) + 1
+                } else {
+                    1
+                }
+                val absPath = FileUtil.toSystemIndependentName(targetFile.path)
+                if (!seen.add(absPath to targetLine)) continue
+                val repoRel = if (absPath.startsWith("$normRepoRoot/")) {
+                    absPath.removePrefix("$normRepoRoot/")
+                } else {
+                    null
+                }
+                var declElement: PsiElement = nav
+                if (docObj != null && docObj.lineCount > 0) {
+                    var current: PsiElement? = nav
+                    for (depth in 0..2) {
+                        val curr = current ?: break
+                        val tr = curr.textRange ?: break
+                        val sLine = docObj.getLineNumber(tr.startOffset.coerceIn(0, docObj.textLength)) + 1
+                        val eLine = docObj.getLineNumber((tr.endOffset - 1).coerceIn(0, docObj.textLength)) + 1
+                        if (eLine > sLine && sLine in (targetLine - 1)..targetLine) {
+                            declElement = curr
+                            if (depth >= 1) break
+                        }
+                        val parent = curr.parent ?: break
+                        val ptr = parent.textRange ?: break
+                        val pStart = docObj.getLineNumber(ptr.startOffset.coerceIn(0, docObj.textLength)) + 1
+                        if (pStart < targetLine - 1) break
+                        current = parent
+                    }
+                }
+                val declRange = declElement.textRange
+                val elemStartLine = if (docObj != null && docObj.lineCount > 0 && declRange != null) {
+                    docObj.getLineNumber(declRange.startOffset.coerceIn(0, docObj.textLength)) + 1
+                } else {
+                    targetLine
+                }
+                val elemEndLine = if (docObj != null && docObj.lineCount > 0 && declRange != null) {
+                    docObj.getLineNumber((declRange.endOffset - 1).coerceIn(0, docObj.textLength)) + 1
+                } else {
+                    targetLine + 10
+                }
+                val previewStart = minOf(elemStartLine, targetLine).coerceAtLeast(1)
+                val rawEnd = maxOf(elemEndLine, targetLine + 10).coerceAtMost(targetDoc.size)
+                val maxEnd = (previewStart + 119).coerceAtMost(targetDoc.size)
+                val previewEnd = rawEnd.coerceAtMost(maxEnd)
+                val previewTruncated = rawEnd > maxEnd
+                val previewLines = if (previewStart <= previewEnd) {
+                    targetDoc.subList(previewStart - 1, previewEnd).toList()
+                } else {
+                    emptyList()
+                }
+                targets.add(
+                    mapOf(
+                        "repoRelPath" to repoRel,
+                        "absPath" to absPath,
+                        "line" to targetLine,
+                        "column" to targetCol,
+                        "symbolName" to ((nav as? PsiNamedElement)?.name ?: (el as? PsiNamedElement)?.name),
+                        "previewStartLine" to previewStart,
+                        "previewLines" to previewLines,
+                        "previewTruncated" to previewTruncated
+                    )
+                )
+            }
+            mapOf("targets" to targets)
+        }
+    }
+
+    fun diagnostics(repoRoot: String, relPath: String): Map<String, Any?> {
+        val (_, vFile) = resolveValidatedFile(repoRoot, relPath)
+            ?: return mapOf("diagnostics" to emptyList<Map<String, Any?>>())
+        return ReadAction.compute<Map<String, Any?>, Throwable> {
+            if (project.isDisposed || !vFile.isValid) {
+                return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>())
+            }
+            val document = FileDocumentManager.getInstance().getDocument(vFile)
+                ?: return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>())
+            val markup = DocumentMarkupModel.forDocument(document, project, false)
+                ?: return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>())
+
+            val seen = mutableSetOf<Triple<Int, Int, String>>()
+            val items = mutableListOf<Map<String, Any?>>()
+            for (highlighter in markup.allHighlighters) {
+                if (items.size >= 200) break
+                val info = HighlightInfo.fromRangeHighlighter(highlighter) ?: continue
+                val desc = info.description?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                val severity = when {
+                    info.severity.compareTo(HighlightSeverity.ERROR) >= 0 -> "error"
+                    info.severity.compareTo(HighlightSeverity.WEAK_WARNING) >= 0 -> "warning"
+                    else -> continue
+                }
+                val startOffset = highlighter.startOffset.coerceIn(0, document.textLength)
+                val endOffset = highlighter.endOffset.coerceIn(startOffset, document.textLength)
+                val lineIdx = document.getLineNumber(startOffset)
+                val lineStartOffset = document.getLineStartOffset(lineIdx)
+                val lineEndOffset = document.getLineEndOffset(lineIdx)
+                val startCol = (startOffset - lineStartOffset) + 1
+                val endCol = (endOffset.coerceAtMost(lineEndOffset) - lineStartOffset) + 1
+                val lineNum = lineIdx + 1
+                if (!seen.add(Triple(lineNum, startCol, desc))) continue
+                items.add(
+                    mapOf(
+                        "line" to lineNum,
+                        "startCol" to startCol,
+                        "endCol" to endCol.coerceAtLeast(startCol),
+                        "severity" to severity,
+                        "message" to desc,
+                        "source" to info.inspectionToolId
+                    )
+                )
+            }
+            mapOf("diagnostics" to items)
+        }
+    }
+
+    fun references(repoRoot: String, relPath: String, line: Int, column: Int): Map<String, Any?> {
+        val (_, vFile) = resolveValidatedFile(repoRoot, relPath)
+            ?: return mapOf("symbol" to "", "references" to emptyList<Map<String, Any?>>(), "truncated" to false)
+        if (DumbService.isDumb(project)) {
+            return mapOf(
+                "symbol" to "",
+                "references" to emptyList<Map<String, Any?>>(),
+                "truncated" to false,
+                "indexing" to true
+            )
+        }
+        val normRepoRoot = FileUtil.toSystemIndependentName(Path.of(repoRoot).normalize().toString()).trimEnd('/')
+        return ReadAction.compute<Map<String, Any?>, Throwable> {
+            if (project.isDisposed || !vFile.isValid) {
+                return@compute mapOf(
+                    "symbol" to "",
+                    "references" to emptyList<Map<String, Any?>>(),
+                    "truncated" to false
+                )
+            }
+            val (psiFile, _, offset) = locatePosition(vFile, line, column)
+                ?: return@compute mapOf(
+                    "symbol" to "",
+                    "references" to emptyList<Map<String, Any?>>(),
+                    "truncated" to false
+                )
+            val leaf = findTokenLeaf(psiFile, offset)
+            val target = resolveReferenceTarget(psiFile, offset)
+                ?: generateSequence(leaf) { it.parent }
+                    .take(4)
+                    .filterIsInstance<PsiNamedElement>()
+                    .firstOrNull()
+                ?: return@compute mapOf(
+                    "symbol" to "",
+                    "references" to emptyList<Map<String, Any?>>(),
+                    "truncated" to false
+                )
+            val symbolName = (target as? PsiNamedElement)?.name ?: leaf?.text.orEmpty()
+            val matches = mutableListOf<Map<String, Any?>>()
+            val seen = mutableSetOf<Pair<String, Int>>()
+            var truncated = false
+
+            ReferencesSearch.search(target, GlobalSearchScope.projectScope(project))
+                .forEach(Processor { ref: PsiReference ->
+                    if (matches.size >= 60) {
+                        truncated = true
+                        return@Processor false
+                    }
+                    val el = ref.element
+                    val refFile = el.containingFile?.virtualFile ?: return@Processor true
+                    val doc = FileDocumentManager.getInstance().getDocument(refFile) ?: return@Processor true
+                    if (doc.lineCount == 0) return@Processor true
+                    val safeOffset = el.textOffset.coerceIn(0, doc.textLength)
+                    val lineIdx = doc.getLineNumber(safeOffset)
+                    val lineNum = lineIdx + 1
+                    val absPath = FileUtil.toSystemIndependentName(refFile.path)
+                    if (!seen.add(absPath to lineNum)) return@Processor true
+                    val ls = doc.getLineStartOffset(lineIdx)
+                    val le = doc.getLineEndOffset(lineIdx)
+                    val colNum = (safeOffset - ls) + 1
+                    val snippet = doc.charsSequence.subSequence(ls, le).toString().trim().take(180)
+                    val repoRel = if (absPath.startsWith("$normRepoRoot/")) {
+                        absPath.removePrefix("$normRepoRoot/")
+                    } else {
+                        null
+                    }
+                    matches.add(
+                        mapOf(
+                            "repoRelPath" to repoRel,
+                            "absPath" to absPath,
+                            "line" to lineNum,
+                            "column" to colNum,
+                            "snippet" to snippet
+                        )
+                    )
+                    true
+                })
+
+            mapOf(
+                "symbol" to symbolName,
+                "references" to matches,
+                "truncated" to truncated
+            )
+        }
+    }
+
+    private fun locatePosition(vFile: VirtualFile, line: Int, column: Int): Triple<PsiFile, Document, Int>? {
+        val psiFile = PsiManager.getInstance(project).findFile(vFile) ?: return null
+        val document = FileDocumentManager.getInstance().getDocument(vFile) ?: return null
+        if (document.lineCount == 0) return null
+        val lineIdx = (line - 1).coerceIn(0, document.lineCount - 1)
+        val lineStart = document.getLineStartOffset(lineIdx)
+        val lineEnd = document.getLineEndOffset(lineIdx)
+        val offset = (lineStart + (column - 1).coerceAtLeast(0)).coerceIn(lineStart, lineEnd)
+        return Triple(psiFile, document, offset)
+    }
+
+    private fun findTokenLeaf(psiFile: PsiFile, offset: Int): PsiElement? {
+        val primary = psiFile.findElementAt(offset)
+        if (primary != null && primary.text.isNotBlank()) return primary
+        if (offset > 0) {
+            val prev = psiFile.findElementAt(offset - 1)
+            if (prev != null && prev.text.isNotBlank()) return prev
+        }
+        return primary
+    }
+
+    private fun resolveReferenceTarget(psiFile: PsiFile, offset: Int): PsiElement? {
+        val ref = psiFile.findReferenceAt(offset) ?: if (offset > 0) psiFile.findReferenceAt(offset - 1) else null
+        return ref?.resolve()
+    }
+
+    private fun collectExternalUrls(
+        provider: com.intellij.lang.documentation.DocumentationProvider?,
+        element: PsiElement,
+        original: PsiElement
+    ): List<String> {
+        if (provider == null) return emptyList()
+        val urls = runCatching { provider.getUrlFor(element, original).orEmpty() }.getOrDefault(emptyList())
+        return urls
+            .map { it.trim() }
+            .filter { it.startsWith("https://") || it.startsWith("http://") }
+            .distinct()
+            .take(4)
+    }
+
+    private fun resolveSourceLocation(el: PsiElement, normRepoRoot: String): Map<String, Any?>? {
+        val nav = el.navigationElement ?: el
+        val targetFile = nav.containingFile?.virtualFile ?: return null
+        val docObj = FileDocumentManager.getInstance().getDocument(targetFile)
+        val lines = if (docObj == null) readDocumentTextLines(targetFile) else null
+        val targetLine = if (docObj != null && docObj.lineCount > 0) {
+            docObj.getLineNumber(nav.textOffset.coerceIn(0, docObj.textLength)) + 1
+        } else if (!lines.isNullOrEmpty()) {
+            lineForOffset(lines, nav.textOffset)
+        } else {
+            1
+        }
+        val targetCol = if (docObj != null && docObj.lineCount > 0) {
+            val safe = nav.textOffset.coerceIn(0, docObj.textLength)
+            (safe - docObj.getLineStartOffset(targetLine - 1)) + 1
+        } else {
+            1
+        }
+        val absPath = FileUtil.toSystemIndependentName(targetFile.path)
+        val repoRel = if (absPath.startsWith("$normRepoRoot/")) {
+            absPath.removePrefix("$normRepoRoot/")
+        } else {
+            null
+        }
+        return mapOf(
+            "repoRelPath" to repoRel,
+            "absPath" to absPath,
+            "line" to targetLine,
+            "column" to targetCol
+        )
+    }
+
+    private fun resolveAllReferenceTargets(psiFile: PsiFile, offset: Int): List<PsiElement> {
+        val ref = psiFile.findReferenceAt(offset)
+            ?: (if (offset > 0) psiFile.findReferenceAt(offset - 1) else null)
+        if (ref != null) {
+            val resolved = if (ref is PsiPolyVariantReference) {
+                ref.multiResolve(false).mapNotNull { it.element }
+            } else {
+                listOfNotNull(ref.resolve())
+            }
+            if (resolved.isNotEmpty()) return resolved
+        }
+        // Fallback for declaration sites (e.g. `pub struct Foo`, `fn bar`) where no reference exists.
+        val leaf = findTokenLeaf(psiFile, offset) ?: return emptyList()
+        val named = generateSequence(leaf) { it.parent }
+            .take(4)
+            .filterIsInstance<PsiNamedElement>()
+            .firstOrNull()
+        return listOfNotNull(named)
+    }
+
+    private fun readDocumentTextLines(vFile: VirtualFile): List<String>? {
+        val doc = FileDocumentManager.getInstance().getDocument(vFile)
+        if (doc != null) return doc.charsSequence.toString().lines()
+        return runCatching { VfsUtilCore.loadText(vFile).lines() }.getOrNull()
+    }
+
+    private fun lineForOffset(lines: List<String>, offset: Int): Int {
+        var remaining = offset.coerceAtLeast(0)
+        for ((idx, text) in lines.withIndex()) {
+            if (remaining <= text.length) return idx + 1
+            remaining -= (text.length + 1)
+        }
+        return lines.size.coerceAtLeast(1)
+    }
+
+    private fun Map<String, Any?>.str(key: String): String? = this[key] as? String
+    private fun Map<String, Any?>.int(key: String): Int? = (this[key] as? Number)?.toInt()
+
+    internal data class FoldCandidate(
+        val startLine: Int,
+        val endLine: Int,
+        val kind: String,
+        val label: String?
+    )
+
+    companion object {
+        private val SCRIPT_STYLE_RE = Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>")
+        private val EVENT_ATTR_RE = Regex("(?i)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)")
+        private val PSI_LINK_RE = Regex("(?is)<a\\b[^>]*href\\s*=\\s*['\"]psi_element://([^'\"]*)['\"][^>]*>(.*?)</a>")
+        private val JS_HREF_RE = Regex("(?i)href\\s*=\\s*['\"]javascript:[^'\"]*['\"]")
+        private val TAG_RE = Regex("(?s)<[^>]+>")
+        private val WS_RE = Regex("\\s+")
+
+        internal fun sanitizeDocHtml(raw: String): String {
+            var cleaned = SCRIPT_STYLE_RE.replace(raw, "")
+            cleaned = PSI_LINK_RE.replace(cleaned) { match ->
+                val target = match.groupValues[1]
+                    .replace("&", "&amp;")
+                    .replace("\"", "&quot;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                val label = match.groupValues[2]
+                "<a href=\"#\" data-psi-link=\"$target\">$label</a>"
+            }
+            cleaned = EVENT_ATTR_RE.replace(cleaned, "")
+            cleaned = JS_HREF_RE.replace(cleaned, "")
+            return cleaned.trim()
+        }
+
+        internal fun stripHtmlToPlain(raw: String): String {
+            return TAG_RE.replace(raw, " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&")
+                .replace("&nbsp;", " ")
+                .replace(WS_RE, " ")
+                .trim()
+        }
+
+        internal fun classifyFoldKind(psiSimpleName: String, headerText: String): String {
+            val lowerPsi = psiSimpleName.lowercase()
+            val head = headerText.trimStart('}').trim()
+            return when {
+                "import" in lowerPsi || head.startsWith("import ") || head.startsWith("use ") -> "imports"
+                "comment" in lowerPsi || head.startsWith("/*") || head.startsWith("//") -> "comment"
+                "class" in lowerPsi || "interface" in lowerPsi || "object" in lowerPsi || "enum" in lowerPsi || "struct" in lowerPsi -> "class"
+                "method" in lowerPsi || "function" in lowerPsi || "lambda" in lowerPsi -> "function"
+                Regex("^(if|else|for|while|switch|when|try|catch|finally|match|do)\\b").containsMatchIn(head) -> "control"
+                Regex("^(class|interface|struct|enum|object|trait)\\b").containsMatchIn(head) -> "class"
+                Regex("^(fun|func|fn|def|public|private|protected|suspend|override)\\b").containsMatchIn(head) -> "function"
+                else -> "block"
+            }
+        }
+
+        private fun priorityOf(kind: String): Int = when (kind) {
+            "imports" -> 5
+            "class", "function" -> 4
+            "control" -> 3
+            "block" -> 2
+            "comment" -> 1
+            else -> 0
+        }
+
+        internal fun dedupAndSortFolds(candidates: List<FoldCandidate>): List<FoldCandidate> {
+            val best = sortedMapOf<Int, FoldCandidate>()
+            for (c in candidates) {
+                if (c.startLine <= 0 || c.endLine <= c.startLine) continue
+                val existing = best[c.startLine]
+                if (existing == null) {
+                    best[c.startLine] = c
+                } else {
+                    val pNew = priorityOf(c.kind)
+                    val pOld = priorityOf(existing.kind)
+                    val spanNew = c.endLine - c.startLine
+                    val spanOld = existing.endLine - existing.startLine
+                    val bestEnd = maxOf(c.endLine, existing.endLine)
+                    val pickNewMeta = pNew > pOld || (pNew == pOld && spanNew > spanOld)
+                    val bestKind = if (pickNewMeta) c.kind else existing.kind
+                    val bestLabel = if (pickNewMeta) c.label else existing.label
+                    if (bestEnd != existing.endLine || pickNewMeta) {
+                        best[c.startLine] = FoldCandidate(c.startLine, bestEnd, bestKind, bestLabel)
+                    }
+                }
+            }
+            return best.values.toList()
+        }
+    }
+}
