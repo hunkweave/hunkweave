@@ -450,7 +450,11 @@ export class CockpitPanelManager implements vscode.Disposable {
     for (const editor of vscode.window.visibleTextEditors) {
       const decorations: vscode.DecorationOptions[] = [];
       for (const marker of markers) {
-        const absPath = resolveRepoPath(marker.repoRoot, marker.relPath);
+        const absPath = resolveRepoPath(
+          marker.repoRoot,
+          marker.relPath,
+          this.server.getAllowedRepoRoots()
+        );
         if (!absPath || editor.document.uri.scheme !== "file" || editor.document.uri.fsPath !== absPath) continue;
         if (editor.document.lineCount === 0) continue;
         const line = Math.max(0, Math.min(marker.lineStart - 1, editor.document.lineCount - 1));
@@ -485,7 +489,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     line: number,
     column = 1
   ): Promise<void> {
-    const absPath = resolveRepoPath(repoRoot, relPath);
+    const absPath = resolveRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
     if (!absPath) {
       void vscode.window.showErrorMessage(`Refusing to open path outside repository: ${relPath}`);
       return;
@@ -513,10 +517,9 @@ export class CockpitPanelManager implements vscode.Disposable {
   ): Promise<void> {
     if (!absPath || absPath.includes("\0")) return;
     const resolved = path.resolve(absPath);
-    const inWorkspace = (vscode.workspace.workspaceFolders ?? []).some((folder) => {
-      const rel = path.relative(path.resolve(folder.uri.fsPath), resolved);
-      return !rel.startsWith("..") && !path.isAbsolute(rel);
-    });
+    const inWorkspace = (vscode.workspace.workspaceFolders ?? []).some((folder) =>
+      isWithinDirectory(path.resolve(folder.uri.fsPath), resolved)
+    );
     if (!inWorkspace) {
       this.output.appendLine(`[open-abs-file] refusing path outside workspace: ${resolved}`);
       return;
@@ -566,7 +569,7 @@ export class CockpitPanelManager implements vscode.Disposable {
 
       const repoRoot = str("repoRoot");
       const relPath = str("relPath");
-      const absPath = resolveRepoPath(repoRoot, relPath);
+      const absPath = resolveRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
       if (!absPath) {
         reply(false, undefined, `Refusing path outside repository: ${relPath}`);
         return;
@@ -670,8 +673,9 @@ export class CockpitPanelManager implements vscode.Disposable {
           const key = `${targetAbs}:${targetRange.start.line}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          const rel = path.relative(rootNorm, targetAbs);
-          const repoRelPath = !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : null;
+          const repoRelPath = isWithinDirectory(rootNorm, targetAbs)
+            ? path.relative(rootNorm, targetAbs)
+            : null;
           let previewLines: string[] = [];
           let previewTruncated = false;
           const previewStartLine = Math.max(1, targetRange.start.line);
@@ -722,8 +726,9 @@ export class CockpitPanelManager implements vscode.Disposable {
           const key = `${refAbs}:${r.range.start.line}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          const rel = path.relative(rootNorm, refAbs);
-          const repoRelPath = !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : null;
+          const repoRelPath = isWithinDirectory(rootNorm, refAbs)
+            ? path.relative(rootNorm, refAbs)
+            : null;
           let snippet = "";
           try {
             const refDoc = await vscode.workspace.openTextDocument(r.uri);
@@ -751,7 +756,11 @@ export class CockpitPanelManager implements vscode.Disposable {
   }
 
   private async invokeCodeAction(msg: Extract<WebviewInboundMessage, { type: "code-action" }>) {
-    const absPath = resolveRepoPath(msg.repoRoot, msg.relPath);
+    const absPath = resolveRepoPath(
+      msg.repoRoot,
+      msg.relPath,
+      this.server.getAllowedRepoRoots()
+    );
     if (!absPath) {
       void vscode.window.showErrorMessage(`Refusing to open path outside repository: ${msg.relPath}`);
       return;
@@ -788,7 +797,7 @@ export class CockpitPanelManager implements vscode.Disposable {
   }
 
   private async openNativeDiff(repoRoot: string, relPath: string): Promise<void> {
-    const absPath = resolveRepoPath(repoRoot, relPath);
+    const absPath = resolveRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
     if (!absPath) {
       void vscode.window.showErrorMessage(`Refusing to open path outside repository: ${relPath}`);
       return;
@@ -858,13 +867,55 @@ function validReviewNoteMarker(value: unknown): value is ReviewNoteMarker {
   );
 }
 
-/** Resolves `relPath` inside `repoRoot`, returning `null` if it escapes the repository root. */
-export function resolveRepoPath(repoRoot: string, relPath: string): string | null {
-  if (!repoRoot || !relPath || relPath.includes("\0")) return null;
+function isWithinDirectory(parent: string, child: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function realPathForContainment(target: string): string {
+  const resolved = path.resolve(target);
+  const missing: string[] = [];
+  let current = resolved;
+  while (true) {
+    try {
+      const real = fs.realpathSync(current);
+      return missing.length > 0 ? path.join(real, ...missing.reverse()) : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return resolved;
+      }
+      missing.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * Resolves `relPath` inside `repoRoot`, rejecting path traversal, symlink escapes,
+ * and (when `allowedRoots` is provided) any `repoRoot` outside the trusted roots.
+ */
+export function resolveRepoPath(
+  repoRoot: string,
+  relPath: string,
+  allowedRoots?: readonly string[]
+): string | null {
+  if (!repoRoot || !relPath || repoRoot.includes("\0") || relPath.includes("\0")) return null;
+  if (path.isAbsolute(relPath)) return null;
   const root = path.resolve(repoRoot);
+  const realRoot = realPathForContainment(root);
+  if (allowedRoots !== undefined) {
+    if (allowedRoots.length === 0) return null;
+    const allowed = allowedRoots.some((candidate) => {
+      if (!candidate || candidate.includes("\0")) return false;
+      return isWithinDirectory(realPathForContainment(path.resolve(candidate)), realRoot);
+    });
+    if (!allowed) return null;
+  }
   const resolved = path.resolve(root, relPath);
-  const relative = path.relative(root, resolved);
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  if (!isWithinDirectory(root, resolved)) return null;
+  const realTarget = realPathForContainment(resolved);
+  if (!isWithinDirectory(realRoot, realTarget)) return null;
   return resolved;
 }
 

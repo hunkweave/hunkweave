@@ -11,15 +11,18 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Path
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -87,6 +90,58 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     private val logListeners = CopyOnWriteArrayList<(String) -> Unit>()
     private val logLock = Any()
     private val logLines = ArrayDeque<String>()
+    private val knownRepoRoots = ConcurrentHashMap.newKeySet<Path>()
+
+    /** Returns open project/VCS roots plus repo roots observed from trusted sidecar responses. */
+    fun allowedRepoRoots(): Set<Path> {
+        val roots = linkedSetOf<Path>()
+        project.basePath?.takeIf { it.isNotBlank() }?.let { pathStr ->
+            runCatching { roots.add(Path.of(pathStr).toAbsolutePath().normalize()) }
+        }
+        runCatching {
+            ProjectLevelVcsManager.getInstance(project).allVcsRoots.forEach { vcsRoot ->
+                vcsRoot.path.path.takeIf { it.isNotBlank() }?.let { p ->
+                    runCatching { roots.add(Path.of(p).toAbsolutePath().normalize()) }
+                }
+            }
+        }
+        roots.addAll(knownRepoRoots)
+        return roots
+    }
+
+    private fun recordTrustedRepoRoots(urlPath: String, bodyText: String) {
+        val cleanPath = urlPath.substringBefore('?')
+        val isSession = Regex("^/api/r/[^/]+/session$").matches(cleanPath)
+        val isRepos = cleanPath == "/api/repos" || cleanPath == "/api/start/context"
+        if (!isSession && !isRepos) return
+        runCatching {
+            val parsed = JsonParser.parseString(bodyText)
+            fun addRoot(raw: String?) {
+                if (!raw.isNullOrBlank() && !raw.contains('\u0000')) {
+                    runCatching { knownRepoRoots.add(Path.of(raw).toAbsolutePath().normalize()) }
+                }
+            }
+            when {
+                isSession && parsed.isJsonObject -> {
+                    parsed.asJsonObject.getAsJsonObject("ledger")?.getAsJsonArray("repos")?.forEach { el ->
+                        if (el.isJsonObject) addRoot(el.asJsonObject.get("root")?.takeIf { it.isJsonPrimitive }?.asString)
+                    }
+                }
+                parsed.isJsonArray -> {
+                    parsed.asJsonArray.forEach { el ->
+                        if (el.isJsonObject) addRoot(el.asJsonObject.get("path")?.takeIf { it.isJsonPrimitive }?.asString)
+                    }
+                }
+                parsed.isJsonObject -> {
+                    val obj = parsed.asJsonObject
+                    addRoot(obj.get("path")?.takeIf { it.isJsonPrimitive }?.asString)
+                    obj.getAsJsonArray("repos")?.forEach { el ->
+                        if (el.isJsonObject) addRoot(el.asJsonObject.get("path")?.takeIf { it.isJsonPrimitive }?.asString)
+                    }
+                }
+            }
+        }
+    }
 
     fun addLogListener(listener: (String) -> Unit) {
         logListeners.add(listener)
@@ -425,7 +480,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
 
     fun apiRequest(urlPath: String, method: String = "GET", body: String? = null): ApiProxyResult {
         val handshake = ensureRunning()
-        val uri = URI.create("${handshake.base_url}$urlPath")
+        val uri = resolveSidecarApiUri(handshake.base_url, urlPath)
         val builder = HttpRequest.newBuilder()
             .uri(uri)
             .header("Authorization", "Bearer ${handshake.token}")
@@ -441,7 +496,11 @@ class HunkweaveServerService(private val project: Project) : Disposable {
 
         val response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString())
         val code = response.statusCode()
-        return ApiProxyResult(ok = code in 200..299, status = code, bodyText = response.body())
+        val bodyText = response.body()
+        if (code in 200..299) {
+            recordTrustedRepoRoots(urlPath, bodyText)
+        }
+        return ApiProxyResult(ok = code in 200..299, status = code, bodyText = bodyText)
     }
 
     fun openSseStream(
@@ -456,7 +515,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
         try {
             val handshake = ensureRunning()
             val builder = HttpRequest.newBuilder()
-                .uri(URI.create("${handshake.base_url}$urlPath"))
+                .uri(resolveSidecarApiUri(handshake.base_url, urlPath))
                 .header("Authorization", "Bearer ${handshake.token}")
                 .header("Accept", "text/event-stream")
                 .timeout(Duration.ofMinutes(15))
@@ -536,6 +595,29 @@ class HunkweaveServerService(private val project: Project) : Disposable {
 
     companion object {
         private const val MAX_LOG_LINES = 2000
+
+        /** Validates and resolves a webview-supplied sidecar API path strictly against `baseUrl`. */
+        fun resolveSidecarApiUri(baseUrl: String, urlPath: String): URI {
+            if (urlPath.isBlank() || !urlPath.startsWith("/api/") || urlPath.startsWith("//")) {
+                throw IllegalArgumentException("Refusing invalid sidecar API path")
+            }
+            if (urlPath.any { it == '@' || it == '\\' || it.code <= 0x1f || it.code == 0x7f }) {
+                throw IllegalArgumentException("Refusing invalid sidecar API path")
+            }
+            val baseUri = URI.create(baseUrl)
+            val resolved = baseUri.resolve(urlPath)
+            val resolvedPath = resolved.path ?: ""
+            if (
+                resolved.scheme != baseUri.scheme ||
+                resolved.host != baseUri.host ||
+                resolved.port != baseUri.port ||
+                resolved.userInfo != null ||
+                !resolvedPath.startsWith("/api/")
+            ) {
+                throw IllegalArgumentException("Refusing invalid sidecar API path")
+            }
+            return resolved
+        }
 
         fun getInstance(project: Project): HunkweaveServerService =
             project.getService(HunkweaveServerService::class.java)

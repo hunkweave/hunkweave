@@ -101,7 +101,11 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
     }
 
     private fun resolveValidatedFile(repoRoot: String, relPath: String): Pair<Path, VirtualFile>? {
-        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(repoRoot, relPath)
+        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(
+            repoRoot,
+            relPath,
+            HunkweaveServerService.getInstance(project).allowedRepoRoots()
+        )
             ?: throw SecurityException("Refusing path outside repository root: $relPath")
         val vFile = LocalFileSystem.getInstance().findFileByNioFile(absPath)
             ?: LocalFileSystem.getInstance().refreshAndFindFileByNioFile(absPath)

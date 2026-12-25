@@ -649,7 +649,11 @@ class HunkweaveCockpitPanel(
     }
 
     private fun openWorkspaceFile(repoRoot: String, relPath: String, line: Int, column: Int = 1) {
-        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(repoRoot, relPath) ?: run {
+        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(
+            repoRoot,
+            relPath,
+            HunkweaveServerService.getInstance(project).allowedRepoRoots()
+        ) ?: run {
             log.warn("Refusing to open path outside repository root: $relPath")
             return
         }
@@ -686,7 +690,11 @@ class HunkweaveCockpitPanel(
         action: String,
         symbolName: String?
     ) {
-        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(repoRoot, relPath) ?: run {
+        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(
+            repoRoot,
+            relPath,
+            HunkweaveServerService.getInstance(project).allowedRepoRoots()
+        ) ?: run {
             log.warn("Refusing to run code action outside repository root: $relPath")
             return
         }
@@ -731,7 +739,11 @@ class HunkweaveCockpitPanel(
     }
 
     private fun openNativeDiff(repoRoot: String, relPath: String) {
-        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(repoRoot, relPath) ?: run {
+        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(
+            repoRoot,
+            relPath,
+            HunkweaveServerService.getInstance(project).allowedRepoRoots()
+        ) ?: run {
             log.warn("Refusing to open diff outside repository root: $relPath")
             return
         }

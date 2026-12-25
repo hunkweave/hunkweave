@@ -171,7 +171,11 @@ class HunkweaveNativeDiffHost(
         repoId: String? = null,
         rangeLabel: String? = null
     ) {
-        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(repoRoot, relPath) ?: run {
+        val absPath = HunkweaveReviewNoteMarkers.resolveRepoPath(
+            repoRoot,
+            relPath,
+            HunkweaveServerService.getInstance(project).allowedRepoRoots()
+        ) ?: run {
             log.warn("Refusing native diff path outside repository root: $relPath")
             return
         }

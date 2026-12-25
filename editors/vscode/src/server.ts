@@ -44,6 +44,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
   private disposed = false;
   private manuallyStopped = false;
   private warnedVersionDrift = false;
+  private readonly knownRepoRoots = new Set<string>();
   private readonly onDidChangeStatusEmitter = new vscode.EventEmitter<ServerState>();
   readonly onDidChangeStatus = this.onDidChangeStatusEmitter.event;
 
@@ -305,10 +306,55 @@ export class HunkweaveServerManager implements vscode.Disposable {
       });
   }
 
+  /** Returns workspace folders plus repo roots observed from sidecar session/repo responses. */
+  getAllowedRepoRoots(): string[] {
+    const roots = new Set<string>();
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      roots.add(folder.uri.fsPath);
+    }
+    for (const root of this.knownRepoRoots) {
+      roots.add(root);
+    }
+    return Array.from(roots);
+  }
+
+  private recordTrustedRepoRoots(urlPath: string, bodyText: string): void {
+    const cleanPath = urlPath.split("?")[0] ?? "";
+    const isSession = /^\/api\/r\/[^/]+\/session$/.test(cleanPath);
+    const isRepos = cleanPath === "/api/repos" || cleanPath === "/api/start/context";
+    if (!isSession && !isRepos) return;
+    try {
+      const parsed = JSON.parse(bodyText) as Record<string, unknown>;
+      const add = (val: unknown) => {
+        if (typeof val === "string" && val.trim().length > 0 && !val.includes("\0")) {
+          this.knownRepoRoots.add(val);
+        }
+      };
+      if (isSession) {
+        const ledger = parsed?.ledger as { repos?: Array<{ root?: unknown }> } | undefined;
+        if (Array.isArray(ledger?.repos)) {
+          for (const repo of ledger.repos) add(repo?.root);
+        }
+      } else if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === "object") add((item as { path?: unknown }).path);
+        }
+      } else if (parsed && typeof parsed === "object") {
+        add(parsed.path);
+        const repos = (parsed as { repos?: Array<{ path?: unknown }> }).repos;
+        if (Array.isArray(repos)) {
+          for (const repo of repos) add(repo?.path);
+        }
+      }
+    } catch {
+      // Best-effort extraction; invalid JSON is handled by caller.
+    }
+  }
+
   /** Executes a JSON or HTTP API call against the sidecar with Bearer authentication. */
   async apiRequest(urlPath: string, method = "GET", body?: string): Promise<ApiProxyResult> {
     const handshake = await this.ensureRunning();
-    const targetUrl = new URL(urlPath, handshake.base_url).toString();
+    const targetUrl = resolveSidecarApiUrl(handshake.base_url, urlPath);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${handshake.token}`,
     };
@@ -321,6 +367,9 @@ export class HunkweaveServerManager implements vscode.Disposable {
       body,
     });
     const bodyText = await response.text();
+    if (response.ok) {
+      this.recordTrustedRepoRoots(urlPath, bodyText);
+    }
     return {
       ok: response.ok,
       status: response.status,
@@ -337,7 +386,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
   ): Promise<void> {
     try {
       const handshake = await this.ensureRunning();
-      const targetUrl = new URL(urlPath, handshake.base_url).toString();
+      const targetUrl = resolveSidecarApiUrl(handshake.base_url, urlPath);
       const response = await fetch(targetUrl, {
         method: "GET",
         headers: {
@@ -371,7 +420,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
   ): Promise<void> {
     try {
       const handshake = await this.ensureRunning();
-      const targetUrl = new URL(urlPath, handshake.base_url).toString();
+      const targetUrl = resolveSidecarApiUrl(handshake.base_url, urlPath);
       const response = await fetch(targetUrl, {
         method: "POST",
         headers: {
@@ -461,6 +510,22 @@ export class HunkweaveServerManager implements vscode.Disposable {
     void this.stopProcess();
     this.onDidChangeStatusEmitter.dispose();
   }
+}
+
+/** Validates and resolves a webview-supplied sidecar API path strictly against `baseUrl`. */
+export function resolveSidecarApiUrl(baseUrl: string, urlPath: string): string {
+  if (!urlPath || !urlPath.startsWith("/api/") || urlPath.startsWith("//")) {
+    throw new Error("Refusing invalid sidecar API path");
+  }
+  if (/[\u0000-\u001f\u007f\\@]/.test(urlPath)) {
+    throw new Error("Refusing invalid sidecar API path");
+  }
+  const base = new URL(baseUrl);
+  const resolved = new URL(urlPath, base);
+  if (resolved.origin !== base.origin || !resolved.pathname.startsWith("/api/")) {
+    throw new Error("Refusing invalid sidecar API path");
+  }
+  return resolved.toString();
 }
 
 async function consumeSseStream(

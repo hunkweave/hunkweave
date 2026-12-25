@@ -189,7 +189,11 @@ class HunkweaveReviewNoteMarkers(private val project: Project) : Disposable {
     }
 
     private fun pathFor(marker: HunkweaveReviewNoteMarker): String? =
-        resolveRepoPath(marker.repoRoot, marker.relPath)?.let {
+        resolveRepoPath(
+            marker.repoRoot,
+            marker.relPath,
+            HunkweaveServerService.getInstance(project).allowedRepoRoots()
+        )?.let {
             FileUtil.toSystemIndependentName(it.toString())
         }
 
@@ -209,12 +213,51 @@ class HunkweaveReviewNoteMarkers(private val project: Project) : Disposable {
         fun getInstance(project: Project): HunkweaveReviewNoteMarkers =
             project.getService(HunkweaveReviewNoteMarkers::class.java)
 
-        fun resolveRepoPath(repoRoot: String, relPath: String): Path? {
-            if (repoRoot.isBlank() || relPath.isBlank() || relPath.contains('\u0000')) return null
+        private fun realPathForContainment(path: Path): Path {
+            val normalized = path.toAbsolutePath().normalize()
+            val missing = ArrayDeque<Path>()
+            var current: Path? = normalized
+            while (current != null) {
+                try {
+                    var resolved = current.toRealPath()
+                    while (missing.isNotEmpty()) {
+                        resolved = resolved.resolve(missing.removeFirst())
+                    }
+                    return resolved.normalize()
+                } catch (_: Throwable) {
+                    val fileName = current.fileName
+                    val parent = current.parent
+                    if (parent == null || fileName == null) return normalized
+                    missing.addFirst(fileName)
+                    current = parent
+                }
+            }
+            return normalized
+        }
+
+        fun resolveRepoPath(
+            repoRoot: String,
+            relPath: String,
+            allowedRoots: Collection<Path>? = null
+        ): Path? {
+            if (repoRoot.isBlank() || relPath.isBlank() || repoRoot.contains('\u0000') || relPath.contains('\u0000')) {
+                return null
+            }
             return runCatching {
+                if (Path.of(relPath).isAbsolute) return@runCatching null
                 val root = Path.of(repoRoot).toAbsolutePath().normalize()
+                val realRoot = realPathForContainment(root)
+                if (allowedRoots != null) {
+                    if (allowedRoots.isEmpty()) return@runCatching null
+                    val allowed = allowedRoots.any { candidate ->
+                        realRoot.startsWith(realPathForContainment(candidate))
+                    }
+                    if (!allowed) return@runCatching null
+                }
                 val target = root.resolve(relPath).normalize()
-                if (target.startsWith(root)) target else null
+                if (!target.startsWith(root)) return@runCatching null
+                val realTarget = realPathForContainment(target)
+                if (realTarget.startsWith(realRoot)) target else null
             }.getOrNull()
         }
 
