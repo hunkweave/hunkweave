@@ -673,7 +673,7 @@ export function SettingsDrawer({
                   };
                   const onlyFile = (item: PreviewFileItem) => {
                     const target = multiRepo ? `${item.repo_id}:${item.rel_path}` : item.rel_path;
-                    onExcludeGlobsInputChange(`*, !${target}`);
+                    onExcludeGlobsInputChange(`**, !${target}`);
                   };
                   const setAllExcluded = (excludeAll: boolean) => {
                     onExcludeGlobsInputChange(excludeAll ? "*" : "");

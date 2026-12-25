@@ -56,6 +56,10 @@ export function GlobalTooltip() {
     };
 
     const showForElement = (el: HTMLElement, immediate: boolean) => {
+      if (el.closest("dialog[open]")) {
+        hideTooltip();
+        return;
+      }
       if (activeElRef.current && activeElRef.current !== el) {
         restoreStashedTitle(activeElRef.current);
       }

@@ -1904,7 +1904,7 @@ describe("App per-review session", () => {
     expect(screen.getAllByTestId("ribbon-diff").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole("button", { name: "clean" }));
     expect(screen.getAllByTestId("clean-diff").length).toBeGreaterThanOrEqual(1);
-    fireEvent.click(screen.getByRole("button", { name: "three_way" }));
+    fireEvent.click(screen.getByRole("button", { name: "3-way diff" }));
     expect(screen.getAllByTestId("three-way-diff").length).toBeGreaterThanOrEqual(1);
     await screen.findAllByText("Working edits on top");
   });

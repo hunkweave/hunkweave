@@ -141,14 +141,29 @@ function rowOffsetTop(
 ): number {
   if (idx <= 0) return 0;
   if (idx >= totalCount) {
-    const last = refs[totalCount - 1];
-    if (last && last.offsetHeight > 0) {
-      return last.offsetTop + last.offsetHeight;
+    for (let i = totalCount - 1; i >= 0; i -= 1) {
+      const last = refs[i];
+      if (last && last.offsetHeight > 0) {
+        return last.offsetTop + last.offsetHeight;
+      }
     }
     return totalCount * ROW_HEIGHT_FALLBACK;
   }
   const el = refs[idx];
   if (el && el.offsetHeight > 0) return el.offsetTop;
+  // Folded/hidden rows have no DOM element: anchor to nearest visible neighbor.
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    const prev = refs[i];
+    if (prev && prev.offsetHeight > 0) {
+      return prev.offsetTop + prev.offsetHeight;
+    }
+  }
+  for (let i = idx + 1; i < totalCount; i += 1) {
+    const next = refs[i];
+    if (next && next.offsetHeight > 0) {
+      return next.offsetTop;
+    }
+  }
   return idx * ROW_HEIGHT_FALLBACK;
 }
 
@@ -395,6 +410,8 @@ export function RibbonDiffView({
   }, []);
 
   const measureLayout = useCallback(() => {
+    leftRowRefs.current.length = leftCount;
+    rightRowRefs.current.length = rightCount;
     const totalLeftH = Math.max(
       leftCount > 0 ? rowOffsetTop(leftRowRefs.current, leftCount, leftCount) : 0,
       leftContentRef.current?.offsetHeight ?? 0
@@ -456,7 +473,16 @@ export function RibbonDiffView({
         : { spacer: spacerH, viewport: viewportH }
     );
     applyScrollFrame();
-  }, [applyScrollFrame, fillHeight, leftCount, model.connectors, offset, rightCount, segmentRowBounds]);
+  }, [
+    applyScrollFrame,
+    collapsedFoldStarts,
+    fillHeight,
+    leftCount,
+    model.connectors,
+    offset,
+    rightCount,
+    segmentRowBounds,
+  ]);
 
   useLayoutEffect(() => {
     measureLayout();
@@ -770,7 +796,7 @@ export function RibbonDiffView({
                       strokeWidth={isActive ? 2 : 1}
                       strokeDasharray={c.kind === "move" ? "3 2" : undefined}
                       opacity={dimmed ? 0.45 : 1}
-                      className="cursor-pointer transition-opacity focus:outline-none"
+                      className="cursor-pointer transition-opacity focus:outline-none focus-visible:outline-2 focus-visible:outline-[var(--hw-accent)]"
                       onMouseEnter={() => setHoveredId(c.id)}
                       onMouseLeave={() => setHoveredId((curr) => (curr === c.id ? null : curr))}
                       onClick={() => alignConnector(c)}

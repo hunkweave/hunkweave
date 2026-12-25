@@ -126,6 +126,8 @@ export function StartScreen({
   const removePr = (url: string) => setPrs((list) => list.filter((p) => p.url !== url));
   const [pickingPrs, setPickingPrs] = useState<string[]>([]);
   const pickingRef = useRef(new Set<string>());
+  const inspectSeqRef = useRef(0);
+  const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
   const pickPrUrl = async (url: string) => {
     if (pickingRef.current.has(url)) return;
     pickingRef.current.add(url);
@@ -551,6 +553,7 @@ export function StartScreen({
 
   const inspectFile = useCallback(
     async (file: PreviewFileItem) => {
+      const seq = ++inspectSeqRef.current;
       setInspectTarget({ repoId: file.repo_id, relPath: file.rel_path });
       setInspectError(null);
       const cacheKey = `${targetPreviewKey}::${file.repo_id}:${file.rel_path}`;
@@ -575,11 +578,15 @@ export function StartScreen({
           rel_path: file.rel_path,
         });
         fileDiffCacheRef.current[cacheKey] = resp.file;
+        if (seq !== inspectSeqRef.current) return;
         setInspectEntry(resp.file);
       } catch (err) {
+        if (seq !== inspectSeqRef.current) return;
         setInspectError(message(err));
       } finally {
-        setInspectLoading(false);
+        if (seq === inspectSeqRef.current) {
+          setInspectLoading(false);
+        }
       }
     },
     [api, targetPreviewKey, startRepos, prUrls]
@@ -786,7 +793,7 @@ export function StartScreen({
   };
 
   const deleteGroup = async (group: GroupItem) => {
-    if (!window.confirm(`Delete the group "${group.name}"? The repositories stay remembered.`)) return;
+    setConfirmDeleteGroupId(null);
     setStartError(null);
     try {
       await api.deleteGroup(group.id);
@@ -1005,14 +1012,36 @@ export function StartScreen({
                       <button type="button" onClick={() => pickGroup(g)} className="px-2 py-0.5 text-slate-800">
                         {g.name}
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete group ${g.name}`}
-                        onClick={() => void deleteGroup(g)}
-                        className="px-1 text-slate-400 hover:text-rose-700"
-                      >
-                        ×
-                      </button>
+                      {confirmDeleteGroupId === g.id ? (
+                        <span className="inline-flex items-center gap-1 border-l border-[var(--hw-border)] px-1.5 text-[11px]">
+                          <span className="text-rose-700">Delete?</span>
+                          <button
+                            type="button"
+                            aria-label={`Confirm delete group ${g.name}`}
+                            onClick={() => void deleteGroup(g)}
+                            className="rounded px-1 font-medium text-rose-700 hover:bg-rose-50"
+                          >
+                            Yes
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Cancel delete group ${g.name}`}
+                            onClick={() => setConfirmDeleteGroupId(null)}
+                            className="rounded px-1 text-slate-500 hover:bg-slate-100"
+                          >
+                            No
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`Delete group ${g.name}`}
+                          onClick={() => setConfirmDeleteGroupId(g.id)}
+                          className="px-1 text-slate-400 hover:text-rose-700"
+                        >
+                          ×
+                        </button>
+                      )}
                     </span>
                   ))}
                   <button

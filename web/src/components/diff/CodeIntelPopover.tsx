@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { openExternalUrl } from "../../lib/ideBridge";
 import { Markdown } from "../../lib/markdown";
 import type { SymbolReviewContext } from "../../lib/symbolReviewContext";
@@ -163,6 +164,16 @@ export function CodeIntelPopover({
     text: string;
     error: string | null;
   }>({ open: false, loading: false, text: "", error: null });
+  const mountedRef = useRef(true);
+  const linkSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      linkSeqRef.current += 1;
+    };
+  }, []);
   const microAbortRef = useRef<AbortController | null>(null);
 
   // Reset navigation stack and micro-explain when the root hovered token changes.
@@ -300,8 +311,10 @@ export function CodeIntelPopover({
         hover: activeHover ?? {},
       };
       setLinkLoading(true);
+      const seq = ++linkSeqRef.current;
       onNavigateDocLink(psiLink).then(
         (res) => {
+          if (!mountedRef.current || seq !== linkSeqRef.current) return;
           setLinkLoading(false);
           if (res && (res.docsHtml || res.docsMarkdown || res.signature)) {
             setDocHistory((prev) => [...prev, prevEntry]);
@@ -312,6 +325,7 @@ export function CodeIntelPopover({
           }
         },
         () => {
+          if (!mountedRef.current || seq !== linkSeqRef.current) return;
           setLinkLoading(false);
         }
       );
@@ -343,7 +357,7 @@ export function CodeIntelPopover({
       : "Modified in diff"
     : null;
 
-  return (
+  const popoverNode = (
     <div
       ref={popoverRef}
       role="dialog"
@@ -691,4 +705,6 @@ export function CodeIntelPopover({
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(popoverNode, document.body) : popoverNode;
 }

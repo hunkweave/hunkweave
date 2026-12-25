@@ -815,7 +815,6 @@ describe("StartScreen", () => {
     vi.mocked(api.forgetRepo).mockRejectedValue(new Error("forget failed"));
     vi.mocked(api.closeReview).mockRejectedValue(new Error("close failed"));
     vi.mocked(api.deleteGroup).mockRejectedValue(new Error("delete failed"));
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     await renderScreen(api);
 
     fireEvent.click(screen.getByRole("button", { name: "Forget web" }));
@@ -831,10 +830,11 @@ describe("StartScreen", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /Repositories/i }));
     fireEvent.click(screen.getByRole("button", { name: "Delete group Web only" }));
+    expect(api.deleteGroup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete group Web only" }));
     await flush();
     expect(screen.getByRole("alert")).toHaveTextContent("delete failed");
     expect(screen.getByRole("button", { name: "Web only" })).toBeInTheDocument();
-    vi.mocked(window.confirm).mockRestore();
   });
 
   it("a failed group save keeps the dialog open with the message", async () => {

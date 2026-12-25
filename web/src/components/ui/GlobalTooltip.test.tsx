@@ -39,4 +39,29 @@ describe("GlobalTooltip", () => {
     expect(btn).toHaveAttribute("title", "Save changes");
     expect(btn).not.toHaveAttribute("data-hw-title");
   });
+
+  it("leaves native title attributes untouched inside open <dialog> elements", () => {
+    vi.useFakeTimers();
+
+    render(
+      <div>
+        <GlobalTooltip />
+        <dialog open>
+          <button type="button" title="Close modal">
+            Close
+          </button>
+        </dialog>
+      </div>
+    );
+
+    const btn = screen.getByRole("button", { name: "Close" });
+    fireEvent.mouseOver(btn);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+
+    expect(btn).toHaveAttribute("title", "Close modal");
+    expect(btn).not.toHaveAttribute("data-hw-title");
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
 });

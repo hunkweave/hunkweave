@@ -303,7 +303,11 @@ async function postSseStream<TReq, TRes>(
         opts?.onDelta?.(rawData);
       }
     } else if (eventName === "result") {
-      finalResult = JSON.parse(rawData) as TRes;
+      try {
+        finalResult = JSON.parse(rawData) as TRes;
+      } catch {
+        streamError = "Malformed JSON in streaming result";
+      }
     } else if (eventName === "error") {
       try {
         const parsed = JSON.parse(rawData) as { error?: string };
@@ -322,13 +326,12 @@ async function postSseStream<TReq, TRes>(
       buffer += decoder.decode();
     }
 
-    let boundary = buffer.search(/\r?\n\r?\n/);
-    while (boundary !== -1) {
-      const sepLen = buffer[boundary] === "\r" && buffer[boundary + 1] === "\n" ? 4 : 2;
-      const block = buffer.slice(0, boundary);
-      buffer = buffer.slice(boundary + sepLen);
+    let match = /\r?\n\r?\n/.exec(buffer);
+    while (match !== null) {
+      const block = buffer.slice(0, match.index);
+      buffer = buffer.slice(match.index + match[0].length);
       dispatchBlock(block);
-      boundary = buffer.search(/\r?\n\r?\n/);
+      match = /\r?\n\r?\n/.exec(buffer);
     }
 
     if (done) {

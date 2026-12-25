@@ -48,9 +48,23 @@ export function MermaidLightbox({ open, svg, title, onClose }: MermaidLightboxPr
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(
     null
   );
+
+  useEffect(() => {
+    if (!open) return;
+    const el = canvasRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      setZoom((z) => clampZoom(z + delta));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [open, svg]);
 
   useEffect(() => {
     if (open) {
@@ -149,12 +163,9 @@ export function MermaidLightbox({ open, svg, title, onClose }: MermaidLightboxPr
       </div>
 
       <div
-        onWheel={(e) => {
-          e.preventDefault();
-          const delta = e.deltaY < 0 ? 0.15 : -0.15;
-          setZoom((z) => clampZoom(z + delta));
-        }}
+        ref={canvasRef}
         onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
           dragRef.current = {
             startX: e.clientX,
             startY: e.clientY,
@@ -171,11 +182,13 @@ export function MermaidLightbox({ open, svg, title, onClose }: MermaidLightboxPr
             y: drag.origY + (e.clientY - drag.startY),
           });
         }}
-        onPointerUp={() => {
+        onPointerUp={(e) => {
+          e.currentTarget.releasePointerCapture?.(e.pointerId);
           dragRef.current = null;
           setDragging(false);
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(e) => {
+          e.currentTarget.releasePointerCapture?.(e.pointerId);
           dragRef.current = null;
           setDragging(false);
         }}

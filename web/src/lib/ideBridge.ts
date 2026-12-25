@@ -181,9 +181,13 @@ let cachedVsCodeApi: VsCodeApi | null | undefined;
 let nextRequestSeq = 1;
 let listenerInstalled = false;
 
+const IDE_API_TIMEOUT_MS = 60_000;
+
 interface PendingApiCall {
   resolve: (bodyText: string) => void;
   reject: (err: Error) => void;
+  timer?: ReturnType<typeof setTimeout>;
+  cleanupAbort?: () => void;
 }
 
 interface PendingIntelCall {
@@ -379,6 +383,8 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
     const pending = pendingApiCalls.get(msg.id);
     if (!pending) return;
     pendingApiCalls.delete(msg.id);
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.cleanupAbort?.();
     const bodyText = typeof msg.bodyText === "string" ? msg.bodyText : "";
     if (msg.ok) {
       pending.resolve(bodyText);
@@ -424,7 +430,11 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
         pending.onDelta?.(rawData);
       }
     } else if (eventName === "result") {
-      pending.finalResult = JSON.parse(rawData);
+      try {
+        pending.finalResult = JSON.parse(rawData);
+      } catch {
+        pending.streamError = "Malformed JSON in streaming result";
+      }
     } else if (eventName === "error") {
       try {
         const parsed = JSON.parse(rawData) as { error?: string };
@@ -523,6 +533,10 @@ function getVsCodeApi(): VsCodeApi | null {
 /** Resets cached VS Code API handle (for unit tests). */
 export function resetIdeBridgeForTests(): void {
   cachedVsCodeApi = undefined;
+  for (const pending of pendingApiCalls.values()) {
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.cleanupAbort?.();
+  }
   pendingApiCalls.clear();
   for (const pending of pendingIntelCalls.values()) clearTimeout(pending.timer);
   pendingIntelCalls.clear();
@@ -590,11 +604,35 @@ export function ideRequestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (!api) {
     return Promise.reject(new Error("IDE host bridge is unavailable"));
   }
+  if (init?.signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
   const id = nextId("req");
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? init.body : undefined;
   return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      const pending = pendingApiCalls.get(id);
+      if (!pending) return;
+      pendingApiCalls.delete(id);
+      if (pending.timer) clearTimeout(pending.timer);
+      pending.cleanupAbort?.();
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const cleanupAbort = init?.signal
+      ? () => init.signal?.removeEventListener("abort", onAbort)
+      : undefined;
+    const timer = setTimeout(() => {
+      const pending = pendingApiCalls.get(id);
+      if (!pending) return;
+      pendingApiCalls.delete(id);
+      pending.cleanupAbort?.();
+      reject(new Error(`IDE host API request timed out (${method} ${url})`));
+    }, IDE_API_TIMEOUT_MS);
+    init?.signal?.addEventListener("abort", onAbort, { once: true });
     pendingApiCalls.set(id, {
+      timer,
+      cleanupAbort,
       resolve: (bodyText) => {
         if (!bodyText.trim()) {
           resolve(undefined as T);

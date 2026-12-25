@@ -113,56 +113,67 @@ export function matchesLocalExclude(
   knownRepoIds: Set<string>
 ): boolean {
   const baseName = file.rel_path.split("/").pop() ?? file.rel_path;
+  let excluded = false;
+
   for (const raw of patterns) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    let target = trimmed;
-    const colon = trimmed.indexOf(":");
+    let target = raw.trim();
+    if (!target) continue;
+
+    let negated = false;
+    if (target.startsWith("!")) {
+      negated = true;
+      target = target.slice(1).trim();
+      if (!target) continue;
+    }
+
+    const colon = target.indexOf(":");
     if (colon > 0) {
-      const prefix = trimmed.slice(0, colon);
+      const prefix = target.slice(0, colon);
       if (knownRepoIds.has(prefix)) {
         if (prefix !== file.repo_id) continue;
-        target = trimmed.slice(colon + 1).trim();
+        target = target.slice(colon + 1).trim();
         if (!target) continue;
+        if (!negated && target.startsWith("!")) {
+          negated = true;
+          target = target.slice(1).trim();
+          if (!target) continue;
+        }
       }
     }
+
+    let matched = false;
     const lower = target.toLowerCase();
     if (lower === "@generated") {
-      if (file.noise === "generated") return true;
-      continue;
-    }
-    if (lower === "@bulk") {
-      if (file.noise === "bulk_data") return true;
-      continue;
-    }
-    if (lower === "@tests") {
-      if (file.role === "test") return true;
-      continue;
-    }
-    if (lower === "@docs") {
-      if (file.role === "docs") return true;
-      continue;
-    }
-    if (lower === "@config") {
-      if (file.role === "config") return true;
-      continue;
-    }
-    if (lower === "@migrations") {
-      if (file.role === "migration") return true;
-      continue;
-    }
-    if (target === file.rel_path) return true;
-    const norm = target.startsWith("/") ? target.slice(1) : target;
-    try {
-      const re = globToRegex(norm);
-      if (norm.includes("/") ? re.test(file.rel_path) : re.test(baseName) || re.test(file.rel_path)) {
-        return true;
+      matched = file.noise === "generated";
+    } else if (lower === "@bulk") {
+      matched = file.noise === "bulk_data";
+    } else if (lower === "@tests") {
+      matched = file.role === "test";
+    } else if (lower === "@docs") {
+      matched = file.role === "docs";
+    } else if (lower === "@config") {
+      matched = file.role === "config";
+    } else if (lower === "@migrations") {
+      matched = file.role === "migration";
+    } else if (target === file.rel_path) {
+      matched = true;
+    } else {
+      const norm = target.startsWith("/") ? target.slice(1) : target;
+      try {
+        const re = globToRegex(norm);
+        matched = norm.includes("/")
+          ? re.test(file.rel_path)
+          : re.test(baseName) || re.test(file.rel_path);
+      } catch {
+        // Ignore invalid regex chars in partial user input.
       }
-    } catch {
-      // Ignore invalid regex chars in partial user input.
+    }
+
+    if (matched) {
+      excluded = !negated;
     }
   }
-  return false;
+  return excluded;
 }
 
 export interface PathCheck {

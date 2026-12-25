@@ -380,6 +380,49 @@ export function App({
     error: null,
   });
   const fnExplainAbortRef = useRef<AbortController | null>(null);
+  const walkthroughSeqRef = useRef(0);
+  const dockResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      fnExplainAbortRef.current?.abort();
+      dockResizeCleanupRef.current?.();
+      dockResizeCleanupRef.current = null;
+    };
+  }, []);
+
+  const handleLoadFileContext = useCallback(
+    (
+      repoId: string,
+      path: string,
+      startLine: number,
+      endLine: number,
+      side?: "old" | "base" | "head" | "head_commit"
+    ) =>
+      api.getFileContext({
+        repo_id: repoId,
+        path,
+        side: side ?? "head",
+        start_line: startLine,
+        end_line: endLine,
+      }),
+    [api]
+  );
+
+  const handleLoadFullDiff = useCallback(
+    (repoId: string, path: string) =>
+      api.getFileContext({ repo_id: repoId, path, full_diff: true }),
+    [api]
+  );
+
+  const handleLookupCallSites = useMemo(
+    () =>
+      api.getCallSites
+        ? (repoId: string, filePath: string, symbol: string) =>
+            api.getCallSites!({ repo_id: repoId, file_path: filePath, symbol })
+        : undefined,
+    [api]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1219,13 +1262,36 @@ export function App({
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") {
-      if (helpOpen || notesModalOpen || comparison !== null) return; // native dialogs close themselves
-      if (noteComposerOpen) setNoteComposerOpen(false);
+      if (
+        helpOpen ||
+        notesModalOpen ||
+        comparison !== null ||
+        codebaseMapOpen ||
+        contextHealthOpen ||
+        fnExplainState.open
+      ) {
+        return; // dialogs handle their own Escape
+      }
+      if (settingsOpen) setSettingsOpen(false);
+      else if (noteComposerOpen) setNoteComposerOpen(false);
+      else if (walkthroughOpen) setWalkthroughOpen(false);
       else if (activeSummaryFile) closeSummaryDrawer();
       else if (explainOpen) closeExplain();
+      else if (manualDockTab !== null) setManualDockTab(null);
       return;
     }
-    if (isEditableElement(event.target) || helpOpen || notesModalOpen || comparison !== null) return;
+    if (
+      isEditableElement(event.target) ||
+      helpOpen ||
+      notesModalOpen ||
+      comparison !== null ||
+      settingsOpen ||
+      codebaseMapOpen ||
+      contextHealthOpen ||
+      fnExplainState.open
+    ) {
+      return;
+    }
 
     const step = (delta: number) => {
       if (flatHunkIds.length === 0) return;
@@ -1256,6 +1322,12 @@ export function App({
         stepChapter(-1);
         break;
       case "r": {
+        const currentFocus = focusMode ? focusItems[focusCurrentIndex] : undefined;
+        if (currentFocus) {
+          event.preventDefault();
+          void handleApproveFocusFile(currentFocus);
+          break;
+        }
         if (!activeHunk) return;
         event.preventDefault();
         const wasReviewed = reviewedHashes.has(activeHunk.content_hash);
@@ -1947,6 +2019,7 @@ export function App({
           const runWalkthrough = (scope: "full" | "diff") => {
             if (!dockTarget?.repoId || !api.generateWalkthrough) return;
             const reqKey = `${dockTarget.repoId}:${dockTarget.filePath}:${scope}:${explainDepth}`;
+            const seq = ++walkthroughSeqRef.current;
             setWalkthroughLoading(true);
             setWalkthroughError(null);
             api
@@ -1960,11 +2033,13 @@ export function App({
               })
               .then(
                 (res) => {
+                  if (seq !== walkthroughSeqRef.current) return;
                   setWalkthroughCache((prev) => ({ ...prev, [reqKey]: res }));
                   setActiveWalkthroughStepId(res.steps[0]?.id ?? null);
                   setWalkthroughLoading(false);
                 },
                 (err) => {
+                  if (seq !== walkthroughSeqRef.current) return;
                   setWalkthroughError(
                     err instanceof Error ? err.message : "Failed to generate walkthrough"
                   );
@@ -2943,24 +3018,9 @@ export function App({
                           }
                         : undefined
                     }
-                    onLoadFileContext={(repoId, path, startLine, endLine, side) =>
-                      api.getFileContext({
-                        repo_id: repoId,
-                        path,
-                        side: side ?? "head",
-                        start_line: startLine,
-                        end_line: endLine,
-                      })
-                    }
-                    onLoadFullDiff={(repoId, path) =>
-                      api.getFileContext({ repo_id: repoId, path, full_diff: true })
-                    }
-                    onLookupCallSites={
-                      api.getCallSites
-                        ? (repoId, filePath, symbol) =>
-                            api.getCallSites!({ repo_id: repoId, file_path: filePath, symbol })
-                        : undefined
-                    }
+                    onLoadFileContext={handleLoadFileContext}
+                    onLoadFullDiff={handleLoadFullDiff}
+                    onLookupCallSites={handleLookupCallSites}
                     walkthroughTarget={
                       isDockOpen && activePanel === "walkthrough" && wtData && wtData.steps.length > 0
                         ? dockTarget
@@ -3015,6 +3075,7 @@ export function App({
                     title="Drag to resize AI dock"
                     onMouseDown={(e) => {
                       e.preventDefault();
+                      dockResizeCleanupRef.current?.();
                       const startX = e.clientX;
                       const startW = aiDockWidth;
                       const prevCursor = document.body.style.cursor;
@@ -3025,15 +3086,22 @@ export function App({
                       const onMove = (moveEvent: MouseEvent) => {
                         setAiDockWidth(clamp(startW + (startX - moveEvent.clientX)));
                       };
-                      const onUp = (upEvent: MouseEvent) => {
-                        const finalW = clamp(startW + (startX - upEvent.clientX));
-                        setAiDockWidth(finalW);
-                        writePref("aiDockWidth", String(finalW));
+                      const cleanup = () => {
                         document.body.style.cursor = prevCursor;
                         document.body.style.userSelect = prevSelect;
                         window.removeEventListener("mousemove", onMove);
                         window.removeEventListener("mouseup", onUp);
+                        if (dockResizeCleanupRef.current === cleanup) {
+                          dockResizeCleanupRef.current = null;
+                        }
                       };
+                      const onUp = (upEvent: MouseEvent) => {
+                        const finalW = clamp(startW + (startX - upEvent.clientX));
+                        setAiDockWidth(finalW);
+                        writePref("aiDockWidth", String(finalW));
+                        cleanup();
+                      };
+                      dockResizeCleanupRef.current = cleanup;
                       window.addEventListener("mousemove", onMove);
                       window.addEventListener("mouseup", onUp);
                     }}

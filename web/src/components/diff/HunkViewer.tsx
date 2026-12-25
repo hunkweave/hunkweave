@@ -520,25 +520,35 @@ export const HunkViewer = memo(function HunkViewer({
     }
   };
 
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const hasWalkthrough = Boolean(walkthroughSteps && walkthroughSteps.length > 0);
   const visibleNewLines = useMemo(() => {
     const set = new Set<number>();
+    aboveTop.forEach((_, i) => set.add(minAboveLine + i));
     above.forEach((_, i) => set.add(aboveStart + i));
     rows.forEach((r) => {
       if (r.newLine != null) set.add(r.newLine);
     });
     below.forEach((_, i) => set.add(newLast + 1 + i));
     return set;
-  }, [above, aboveStart, below, newLast, rows]);
+  }, [aboveTop, minAboveLine, above, aboveStart, below, newLast, rows]);
   const visibleLineEntries = useMemo(() => {
     const entries: Array<{ lineNo: number; text: string }> = [];
+    aboveTop.forEach((text, i) => entries.push({ lineNo: minAboveLine + i, text }));
     above.forEach((text, i) => entries.push({ lineNo: aboveStart + i, text }));
     rows.forEach((r) => {
       if (r.newLine != null) entries.push({ lineNo: r.newLine, text: r.text });
     });
     below.forEach((text, i) => entries.push({ lineNo: newLast + 1 + i, text }));
     return entries;
-  }, [above, aboveStart, below, newLast, rows]);
+  }, [aboveTop, minAboveLine, above, aboveStart, below, newLast, rows]);
   const effectiveFoldRanges = useMemo(
     () => mergeFoldRanges(foldRanges, computeBlockFoldRanges(visibleLineEntries)),
     [foldRanges, visibleLineEntries]
@@ -773,14 +783,17 @@ export const HunkViewer = memo(function HunkViewer({
       return;
     }
     if ((e.ctrlKey || e.metaKey) && onRequestDefinition) {
-      onRequestDefinition(repoRoot, file.rel_path, lineNo, hit.column).then((res) => {
-        const first = res?.targets[0];
-        if (first && onOpenDefinitionTarget) {
-          onOpenDefinitionTarget(first);
-        } else if (onOpenIdeLocation) {
-          onOpenIdeLocation(repoRoot, file.rel_path, lineNo, hit.column);
-        }
-      });
+      onRequestDefinition(repoRoot, file.rel_path, lineNo, hit.column)
+        .then((res) => {
+          if (!mountedRef.current) return;
+          const first = res?.targets[0];
+          if (first && onOpenDefinitionTarget) {
+            onOpenDefinitionTarget(first);
+          } else if (onOpenIdeLocation) {
+            onOpenIdeLocation(repoRoot, file.rel_path, lineNo, hit.column);
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -819,14 +832,18 @@ export const HunkViewer = memo(function HunkViewer({
     );
   };
 
-  const renderFoldPillRow = (lineNo: number | null, keyPrefix: string) => {
+  const renderFoldPillRow = (
+    lineNo: number | null,
+    keyPrefix: string,
+    colSpan = unifiedColSpan
+  ) => {
     if (!hasFoldGutter || lineNo == null || !collapsedFoldStarts?.has(lineNo)) return null;
     const range = activeFolds.get(lineNo);
     if (!range) return null;
     const hiddenCount = countFoldedVisibleLines(range, visibleNewLines);
     return (
       <tr key={`${keyPrefix}-fold-${lineNo}`} className="bg-[var(--hw-subtle)]/60">
-        <td colSpan={unifiedColSpan} className="px-3 py-0.5">
+        <td colSpan={colSpan} className="px-3 py-0.5">
           <button
             type="button"
             onClick={(e) => {
@@ -1249,16 +1266,21 @@ export const HunkViewer = memo(function HunkViewer({
             <div className={viewMode === "split" ? undefined : "overflow-x-auto"}>
               <table className={viewMode === "split" ? "w-full table-fixed border-collapse" : "w-full border-collapse"}>
                 <tbody>
-                  {aboveTop.map((text, i) =>
-                    contextRow(
-                      text,
-                      minAboveLine + i,
-                      minAboveLine + i - (newFirst - oldFirst),
-                      highlightedAboveTop?.[i],
-                      `at${minAboveLine + i}`,
-                      viewMode === "split"
-                    )
-                  )}
+                  {aboveTop.map((text, i) => {
+                    const lineNo = minAboveLine + i;
+                    if (hiddenFoldLines.has(lineNo)) return null;
+                    return [
+                      contextRow(
+                        text,
+                        lineNo,
+                        lineNo - (newFirst - oldFirst),
+                        highlightedAboveTop?.[i],
+                        `at${lineNo}`,
+                        viewMode === "split"
+                      ),
+                      renderFoldPillRow(lineNo, "at", viewMode === "split" ? 6 : unifiedColSpan),
+                    ];
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1660,7 +1682,7 @@ export const HunkViewer = memo(function HunkViewer({
                             </div>
                           </td>
                         </tr>
-                        {splitFold && splitFoldCollapsed && rightLine != null && renderFoldPillRow(rightLine, `sf${idx}`)}
+                        {splitFold && splitFoldCollapsed && rightLine != null && renderFoldPillRow(rightLine, `sf${idx}`, 6)}
                         {renderPeekRow(rightLine, `sr${idx}`, 6)}
                       </Fragment>
                     );

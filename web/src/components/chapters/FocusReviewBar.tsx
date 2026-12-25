@@ -204,7 +204,7 @@ export function FocusHeaderBar({
                   key={mode}
                   type="button"
                   aria-pressed={viewMode === mode}
-                  aria-label={mode}
+                  aria-label={mode === "three_way" ? "3-way diff" : mode}
                   title={modeTitle}
                   onClick={() => onSelectViewMode(mode)}
                   className={`inline-flex h-6 w-6 items-center justify-center rounded transition ${

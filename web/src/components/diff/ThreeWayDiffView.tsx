@@ -302,6 +302,8 @@ export function ThreeWayDiffView({
           <span className="text-[10px] font-normal text-amber-700">
             {headStatus === "loading"
               ? "Loading…"
+              : headStatus === "error"
+              ? "HEAD unavailable"
               : headDiffersFromFinal
               ? "Working edits on top"
               : "Matches Result"}

@@ -49,6 +49,7 @@ export async function getShikiHighlighter(): Promise<HighlighterCore | null> {
           engine: createJavaScriptRegexEngine({ forgiving: true }),
         });
       } catch {
+        highlighterPromise = null;
         return null;
       }
     })();

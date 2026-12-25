@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { HighlighterCore } from "shiki/core";
 import { detectLanguageFromPath } from "../../lib/diff";
 import type { FunctionExplainData } from "../../lib/functionExplain";
@@ -70,13 +70,16 @@ export function CodeBreakdownView({
   const lang = useMemo(() => detectLanguageFromPath(filePath), [filePath]);
   const codeLines = useMemo(() => code.split("\n"), [code]);
 
+  const controlledPaneRef = useRef(controlledPane);
+  controlledPaneRef.current = controlledPane;
+
   useEffect(() => {
-    if (controlledPane === undefined) {
+    if (controlledPaneRef.current === undefined) {
       setInternalPane("blackbox");
     }
     setExampleIdx(0);
     setSlideIdx(0);
-  }, [filePath, startLine, code, controlledPane]);
+  }, [filePath, startLine, code]);
 
   useEffect(() => {
     let alive = true;
@@ -105,6 +108,16 @@ export function CodeBreakdownView({
   useEffect(() => {
     if (!enableKeyboardNav || activePane !== "slides" || slides.length <= 1) return;
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (e.key === "ArrowLeft") setSlideIdx((i) => Math.max(0, i - 1));
       if (e.key === "ArrowRight") setSlideIdx((i) => Math.min(slides.length - 1, i + 1));
     };

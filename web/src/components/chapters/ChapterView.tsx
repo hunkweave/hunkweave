@@ -390,6 +390,7 @@ export function ChapterView(props: ChapterViewProps) {
 
   useEffect(() => {
     if (!focusMode) return;
+    focusBodyScrollRef.current?.scrollTo?.({ top: 0 });
     scrollerRef.current?.scrollTo?.({ top: 0 });
   }, [focusMode, currentFocusItem?.fileKey]);
 
@@ -757,6 +758,7 @@ export function ChapterView(props: ChapterViewProps) {
                       onCreateNote={props.onCreateNote}
                       onToggleNoteResolved={props.onToggleNoteResolved}
                       onDeleteNote={props.onDeleteNote}
+                      onCopyNotePrompt={props.onCopyNotePrompt}
                       onExplainSelection={props.onExplainSelection}
                       onExplainSelectionSlides={props.onExplainSelectionSlides}
                       onLoadFileContext={props.onLoadFileContext}

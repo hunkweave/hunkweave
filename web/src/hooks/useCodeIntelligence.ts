@@ -50,8 +50,10 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
   >({});
   const [diagnosticsByFile, setDiagnosticsByFile] = useState<Record<string, IdeDiagnostic[]>>({});
 
-  const inFlightFoldRef = useRef<Set<string>>(new Set());
-  const inFlightDiagRef = useRef<Set<string>>(new Set());
+  const attemptedFoldRef = useRef<Set<string>>(new Set());
+  const attemptedDiagRef = useRef<Set<string>>(new Set());
+  const prevFoldCapRef = useRef(capabilities.folding);
+  const prevDiagCapRef = useRef(capabilities.diagnostics);
   const hoverCacheRef = useRef<Map<string, IdeHoverResponse>>(new Map());
   const defCacheRef = useRef<Map<string, IdeDefinitionResponse>>(new Map());
   const refCacheRef = useRef<Map<string, IdeReferencesResponse>>(new Map());
@@ -63,12 +65,24 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
     prevRevisionRef.current = revision;
     setFoldRangesByFile({});
     setDiagnosticsByFile({});
-    inFlightFoldRef.current.clear();
-    inFlightDiagRef.current.clear();
+    attemptedFoldRef.current.clear();
+    attemptedDiagRef.current.clear();
     hoverCacheRef.current.clear();
     defCacheRef.current.clear();
     refCacheRef.current.clear();
   }, [revision]);
+
+  // Retry folding/diagnostics once if the host later reports those capabilities enabled.
+  useEffect(() => {
+    if (!prevFoldCapRef.current && capabilities.folding) {
+      attemptedFoldRef.current.clear();
+    }
+    prevFoldCapRef.current = capabilities.folding;
+    if (!prevDiagCapRef.current && capabilities.diagnostics) {
+      attemptedDiagRef.current.clear();
+    }
+    prevDiagCapRef.current = capabilities.diagnostics;
+  }, [capabilities.folding, capabilities.diagnostics]);
 
   useEffect(() => {
     if (!isIdeHost()) {
@@ -97,17 +111,16 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
     (repoId: string, repoRoot: string | null | undefined, relPath: string) => {
       if (!capsLoaded) return;
       const key = fileKey(repoId, relPath);
+      const reqRev = prevRevisionRef.current;
 
-      if (!foldRangesByFile[key] && !inFlightFoldRef.current.has(key)) {
-        inFlightFoldRef.current.add(key);
+      if (!attemptedFoldRef.current.has(key)) {
+        attemptedFoldRef.current.add(key);
         const fetchAstFallback = () => {
-          if (!api.getFileFolding) {
-            inFlightFoldRef.current.delete(key);
-            return;
-          }
+          if (!api.getFileFolding) return;
           api
             .getFileFolding({ repo_id: repoId, file_path: relPath })
             .then((res) => {
+              if (prevRevisionRef.current !== reqRev) return;
               setFoldRangesByFile((prev) => ({
                 ...prev,
                 [key]: {
@@ -117,27 +130,25 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
               }));
             })
             .catch(() => {
-              // Non-fatal: folding stays unavailable for this file.
-            })
-            .finally(() => {
-              inFlightFoldRef.current.delete(key);
+              // Non-fatal: keep key marked attempted so failed files don't retry infinitely.
             });
         };
 
         if (capabilities.folding && repoRoot) {
           queryIdeFolding(repoRoot, relPath, { timeoutMs: 4000 })
             .then((res) => {
+              if (prevRevisionRef.current !== reqRev) return;
               if (res && res.ranges.length > 0) {
                 setFoldRangesByFile((prev) => ({
                   ...prev,
                   [key]: { ranges: res.ranges, source: "ide" },
                 }));
-                inFlightFoldRef.current.delete(key);
               } else {
                 fetchAstFallback();
               }
             })
             .catch(() => {
+              if (prevRevisionRef.current !== reqRev) return;
               fetchAstFallback();
             });
         } else {
@@ -148,12 +159,12 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
       if (
         capabilities.diagnostics &&
         repoRoot &&
-        diagnosticsByFile[key] === undefined &&
-        !inFlightDiagRef.current.has(key)
+        !attemptedDiagRef.current.has(key)
       ) {
-        inFlightDiagRef.current.add(key);
+        attemptedDiagRef.current.add(key);
         queryIdeDiagnostics(repoRoot, relPath, { timeoutMs: 3000 })
           .then((res) => {
+            if (prevRevisionRef.current !== reqRev) return;
             if (res) {
               setDiagnosticsByFile((prev) => ({
                 ...prev,
@@ -162,14 +173,11 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
             }
           })
           .catch(() => {
-            // Non-fatal: omit diagnostics for this file.
-          })
-          .finally(() => {
-            inFlightDiagRef.current.delete(key);
+            // Non-fatal: keep key marked attempted so failed files don't retry infinitely.
           });
       }
     },
-    [api, capabilities.diagnostics, capabilities.folding, capsLoaded, diagnosticsByFile, foldRangesByFile]
+    [api, capabilities.diagnostics, capabilities.folding, capsLoaded]
   );
 
   const requestHover = useCallback(

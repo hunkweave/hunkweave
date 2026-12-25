@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileSummaryState } from "../components/chapters/FileSummaryDrawer";
 import type { HunkweaveApi } from "../lib/api";
 import { fileKey } from "../lib/diff";
@@ -29,6 +29,12 @@ export function useFileSummaries({
 
   const fileSummarySeqRef = useRef(0);
   const fileSummaryAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      fileSummaryAbortRef.current?.abort();
+    };
+  }, []);
 
   const handleSummarizeFile = useCallback(
     async (repoId: string, relPath: string, refresh = false) => {

@@ -55,6 +55,7 @@ export interface FileRibbonDiffViewProps {
   onCreateNote: (draft: ReviewNoteDraft) => Promise<void>;
   onToggleNoteResolved: (noteId: string, resolved: boolean) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
+  onCopyNotePrompt?: (noteId: string) => Promise<void>;
   onExplainSelection: (ctx: ExplainSelectionContext) => void;
   onExplainSelectionSlides?: (ctx: ExplainSelectionContext) => void;
   onLoadFileContext: (
@@ -113,6 +114,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   onCreateNote,
   onToggleNoteResolved,
   onDeleteNote,
+  onCopyNotePrompt,
   onExplainSelection,
   onExplainSelectionSlides,
   onLoadFileContext,
@@ -351,6 +353,8 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   useEffect(() => {
     if (!mounted) return;
     let alive = true;
+    setOldLines(null);
+    setNewLines(null);
     const requestedEnd = Math.min(
       MAX_FULL_FILE_LINES,
       Math.max(file.head_line_count ?? MAX_FULL_FILE_LINES, 1)
@@ -877,6 +881,23 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
                 popoverHoveredRef.current = false;
                 cancelHoverSchedule();
               }}
+              onAddDiagnosticNote={(diag) => {
+                const owner =
+                  hunks.find((h) => h.new_start <= diag.line && hunkEndLine(h) >= diag.line) ??
+                  hunks[0];
+                setIntelPopover(null);
+                if (!owner) return;
+                void onCreateNote({
+                  hunk_id: owner.id,
+                  content_hash: owner.content_hash,
+                  repo_id: file.repo_id,
+                  file_path: file.rel_path,
+                  line_start: diag.line,
+                  line_end: diag.line,
+                  body: `[${diag.severity.toUpperCase()}${diag.source ? `: ${diag.source}` : ""}] ${diag.message}`,
+                  severity: diag.severity === "error" ? "blocker" : "warning",
+                });
+              }}
               onClose={() => setIntelPopover(null)}
             />
           )}
@@ -949,6 +970,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
             onCreateNote={onCreateNote}
             onToggleNoteResolved={onToggleNoteResolved}
             onDeleteNote={onDeleteNote}
+            onCopyNotePrompt={onCopyNotePrompt}
             onError={setViewerError}
           />
         );
