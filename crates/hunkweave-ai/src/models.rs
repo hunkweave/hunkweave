@@ -336,15 +336,17 @@ async fn run_cli_query(
         Ok((code, stdout, stderr))
     };
 
-    let result = tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, io_fut)
-        .await
-        .map_err(|_| {
-            format!(
+    let result = match tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, io_fut).await {
+        Ok(inner) => inner,
+        Err(_) => {
+            group.kill();
+            return Err(format!(
                 "timed out after {}s waiting for `{}`",
                 MODEL_DISCOVERY_TIMEOUT.as_secs(),
                 bin.display()
-            )
-        })?;
+            ));
+        }
+    };
     if result.is_ok() {
         group.disarm();
     } else {
@@ -719,8 +721,8 @@ async fn query_codex_app_server_models(bin: &Path) -> Result<Vec<ModelInfo>, Str
     .await;
 
     drop(stdin);
+    group.kill();
     let _ = child.kill().await;
-    group.disarm();
 
     match result {
         Ok(inner) => inner,

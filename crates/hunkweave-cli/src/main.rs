@@ -298,6 +298,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let provider_str = args.provider.as_deref().unwrap_or(&config.default_provider);
             let provider_choice = ProviderChoice::from_str(provider_str)?;
             let effective_model = args.model.clone().or_else(|| config.default_model.clone());
+            if let Some(ref model_id) = effective_model
+                && !hunkweave_ai::is_valid_model_id(model_id)
+            {
+                return Err(format!("invalid model identifier '{model_id}'").into());
+            }
             let provider =
                 resolve_provider(provider_choice, effective_model.as_deref(), &config).await?;
 
@@ -603,10 +608,16 @@ async fn launch_review_server(
         .model
         .clone()
         .or_else(|| config.default_model.clone());
+    if let Some(ref model_id) = effective_model
+        && !hunkweave_ai::is_valid_model_id(model_id)
+    {
+        return Err(format!("invalid model identifier '{model_id}'").into());
+    }
     if effective_model.is_some() {
         config.default_model = effective_model.clone();
     }
 
+    let agy_chat_sessions = Arc::new(hunkweave_ai::AgySessionPool::new());
     let mut provider = if strategy == StrategyKind::None {
         None
     } else {
@@ -615,8 +626,13 @@ async fn launch_review_server(
             .as_deref()
             .unwrap_or(&config.default_provider);
         let provider_choice = ProviderChoice::from_str(provider_str)?;
-        let resolved =
-            resolve_provider(provider_choice, effective_model.as_deref(), config).await?;
+        let resolved = hunkweave_ai::resolve_provider_with_session_pool(
+            provider_choice,
+            effective_model.as_deref(),
+            config,
+            Some(Arc::clone(&agy_chat_sessions)),
+        )
+        .await?;
         Some(resolved)
     };
 
@@ -663,14 +679,17 @@ async fn launch_review_server(
         }
     }
 
-    let state = Arc::new(AppState::empty(
-        store.clone(),
-        config.clone(),
-        ServerConfig {
-            port: review.port,
-            dev_web_url: None,
-        },
-    ));
+    let state = Arc::new(
+        AppState::empty(
+            store.clone(),
+            config.clone(),
+            ServerConfig {
+                port: review.port,
+                dev_web_url: None,
+            },
+        )
+        .with_agy_chat_sessions(agy_chat_sessions),
+    );
     let opened = state
         .open_review(Review::new(
             review_id.clone(),

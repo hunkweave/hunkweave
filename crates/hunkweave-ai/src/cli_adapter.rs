@@ -403,7 +403,6 @@ impl CliPassthroughProvider {
 
         let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<String>();
         let auth_tx = Arc::new(std::sync::Mutex::new(Some(auth_tx)));
-        let auth_tx_stdout = Arc::clone(&auth_tx);
         let auth_tx_stderr = Arc::clone(&auth_tx);
 
         let io_fut = async move {
@@ -562,12 +561,6 @@ impl CliPassthroughProvider {
                                 }
                             }
                         } else {
-                            let trimmed = line.trim();
-                            if detect_auth_required_line(trimmed)
-                                && let Some(tx) = auth_tx_stdout.lock().ok().and_then(|mut g| g.take())
-                            {
-                                let _ = tx.send(trimmed.to_string());
-                            }
                             if let Some(cb) = &delta_stdout {
                                 cb(format!("{line}\n"));
                             }
@@ -1095,5 +1088,38 @@ impl AiProvider for CliPassthroughProvider {
 
         self.run_prompt(sys.trim(), user, None, resume_id, on_progress, on_delta)
             .await
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn auth_like_phrases_in_successful_stdout_do_not_abort_run() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("fake-cli");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\ncat >/dev/null\necho 'HTTP 401 unauthorized: run login to authenticate'\n",
+        )
+        .expect("write script");
+        let mut perms = std::fs::metadata(&script).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).expect("chmod");
+
+        let provider = CliPassthroughProvider {
+            cli_kind: CliKind::Claude,
+            bin: script,
+            model: None,
+            timeout: Duration::from_secs(10),
+            session_pool: None,
+        };
+        let resp = provider
+            .complete_text("sys", "explain auth errors")
+            .await
+            .expect("successful stdout mentioning 401/login must not trigger AuthRequired");
+        assert!(resp.text.contains("401 unauthorized"));
     }
 }

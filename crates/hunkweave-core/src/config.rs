@@ -176,9 +176,14 @@ impl Config {
         let rendered = toml::to_string_pretty(&table).map_err(|err| {
             CoreError::InvalidConfig(format!("failed to serialize config.toml: {err}"))
         })?;
-        let tmp_path = path.with_extension("toml.tmp");
-        fs::write(&tmp_path, rendered)?;
-        fs::rename(&tmp_path, &path)?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+        std::io::Write::write_all(&mut tmp, rendered.as_bytes())?;
+        std::io::Write::flush(&mut tmp)?;
+        tmp.persist(&path).map_err(|err| CoreError::Io(err.error))?;
         Ok(path)
     }
 }

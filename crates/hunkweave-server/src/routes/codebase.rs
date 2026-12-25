@@ -213,7 +213,7 @@ pub async fn sync_context_from_review(
         }));
     };
 
-    let overrides = state.prompt_overrides.read().unwrap().clone();
+    let overrides = state.prompt_overrides();
     let user_payload = serde_json::json!({
         "target_file": target_file,
         "existing_excerpt": existing_excerpt,
@@ -531,7 +531,7 @@ pub async fn generate_walkthrough(
         }
     });
 
-    let overrides = state.prompt_overrides.read().unwrap().clone();
+    let overrides = state.prompt_overrides();
     let user = serde_json::json!({
         "file_path": rel_norm,
         "scope": scope,

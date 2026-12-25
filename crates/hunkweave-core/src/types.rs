@@ -358,6 +358,7 @@ pub struct DecisionCard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct VerificationQuestion {
+    #[serde(default)]
     pub id: String,
     pub question: String,
     #[serde(default)]

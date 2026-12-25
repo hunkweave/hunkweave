@@ -427,26 +427,43 @@ fn collect_repo_file_set(
     files
 }
 
-fn walk_repo_disk_files(root: &Path, dir: &Path, out: &mut HashSet<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if matches!(
-            name_str.as_ref(),
-            ".git" | "target" | "node_modules" | "dist" | ".next" | ".turbo"
-        ) {
+const MAX_WALK_DEPTH: usize = 24;
+const MAX_WALK_FILES: usize = 50_000;
+
+fn walk_repo_disk_files(root: &Path, start_dir: &Path, out: &mut HashSet<String>) {
+    let mut stack = vec![(start_dir.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
             continue;
-        }
-        if path.is_dir() {
-            walk_repo_disk_files(root, &path, out);
-        } else if path.is_file()
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            out.insert(normalize_rel_path(&rel.to_string_lossy()));
+        };
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if matches!(
+                name_str.as_ref(),
+                ".git" | "target" | "node_modules" | "dist" | ".next" | ".turbo"
+            ) {
+                continue;
+            }
+            let path = entry.path();
+            if ft.is_dir() {
+                if depth < MAX_WALK_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+            } else if ft.is_file()
+                && let Ok(rel) = path.strip_prefix(root)
+            {
+                out.insert(normalize_rel_path(&rel.to_string_lossy()));
+                if out.len() >= MAX_WALK_FILES {
+                    return;
+                }
+            }
         }
     }
 }
@@ -1241,5 +1258,29 @@ pub fn extract_repo_map_with_globs(
         truncated,
         modules,
         edges,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walk_repo_disk_files_skips_symlink_loops() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(&sub).expect("create sub");
+        fs::write(dir.path().join("root.rs"), "fn main() {}").expect("write root.rs");
+        fs::write(sub.join("child.rs"), "fn helper() {}").expect("write child.rs");
+        std::os::unix::fs::symlink(dir.path(), sub.join("loop")).expect("create symlink loop");
+        std::os::unix::fs::symlink(dir.path().join("root.rs"), sub.join("linked_file.rs"))
+            .expect("create symlink file");
+
+        let mut files = HashSet::new();
+        walk_repo_disk_files(dir.path(), dir.path(), &mut files);
+        assert!(files.contains("root.rs"));
+        assert!(files.contains("sub/child.rs"));
+        assert!(!files.contains("sub/linked_file.rs"));
+        assert_eq!(files.len(), 2);
     }
 }

@@ -2160,6 +2160,7 @@
           "type": "array"
         },
         "id": {
+          "default": "",
           "type": "string"
         },
         "question": {
@@ -2171,7 +2172,6 @@
         }
       },
       "required": [
-        "id",
         "question"
       ],
       "type": "object"

@@ -67,6 +67,19 @@ impl AiProvider for PooledProvider {
             .await
     }
 
+    async fn complete_json_fast(
+        &self,
+        system: &str,
+        user: &str,
+        json_schema: &Value,
+        on_progress: Option<ProgressCallback>,
+    ) -> Result<AiJsonResponse, AiError> {
+        let _permit = self.permit().await?;
+        self.inner
+            .complete_json_fast(system, user, json_schema, on_progress)
+            .await
+    }
+
     async fn complete_text(&self, system: &str, user: &str) -> Result<AiTextResponse, AiError> {
         let _permit = self.permit().await?;
         self.inner.complete_text(system, user).await

@@ -68,6 +68,29 @@ pub async fn list_prompts(State(state): State<Arc<AppState>>) -> Json<PromptsRes
     Json(build_prompts_response(&state))
 }
 
+async fn persist_prompt_overrides(
+    state: &AppState,
+    mutate: impl FnOnce(&mut std::collections::BTreeMap<String, String>),
+) -> Result<PromptsResponse, ApiError> {
+    let _write_guard = state.config_write_lock.lock().await;
+    let mut next_map = state.prompt_overrides();
+    mutate(&mut next_map);
+
+    let cfg_path = state.config_path();
+    let map_for_disk = next_map.clone();
+    tokio::task::spawn_blocking(move || {
+        Config::save_prompt_overrides(cfg_path.as_deref(), &map_for_disk)
+    })
+    .await
+    .map_err(|err| ApiError::internal(format!("failed to save prompt overrides: {err}")))??;
+
+    *state
+        .prompt_overrides
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = next_map;
+    Ok(build_prompts_response(state))
+}
+
 /// `PUT /api/prompts/{id}` (and `/api/v1/prompts/{id}`) — saves a custom override for one prompt.
 pub async fn update_prompt(
     State(state): State<Arc<AppState>>,
@@ -78,24 +101,18 @@ pub async fn update_prompt(
         return Err(ApiError::not_found(format!("unknown prompt id '{id}'")));
     }
 
-    let next_map = {
-        let mut guard = state
-            .prompt_overrides
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
+    let resp = persist_prompt_overrides(&state, |map| {
         let trimmed = req.template.trim();
         let is_default = hunkweave_ai::find_prompt(&id)
             .is_some_and(|def| trimmed == def.default_template.trim());
         if trimmed.is_empty() || is_default {
-            guard.remove(&id);
+            map.remove(&id);
         } else {
-            guard.insert(id, req.template);
+            map.insert(id, req.template);
         }
-        guard.clone()
-    };
-
-    Config::save_prompt_overrides(state.config_path().as_deref(), &next_map)?;
-    Ok(Json(build_prompts_response(&state)))
+    })
+    .await?;
+    Ok(Json(resp))
 }
 
 /// `DELETE /api/prompts/{id}` (and `/api/v1/prompts/{id}`) — resets one prompt back to default.
@@ -107,34 +124,22 @@ pub async fn reset_prompt(
         return Err(ApiError::not_found(format!("unknown prompt id '{id}'")));
     }
 
-    let next_map = {
-        let mut guard = state
-            .prompt_overrides
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        guard.remove(&id);
-        guard.clone()
-    };
-
-    Config::save_prompt_overrides(state.config_path().as_deref(), &next_map)?;
-    Ok(Json(build_prompts_response(&state)))
+    let resp = persist_prompt_overrides(&state, |map| {
+        map.remove(&id);
+    })
+    .await?;
+    Ok(Json(resp))
 }
 
 /// `DELETE /api/prompts` (and `/api/v1/prompts`) — resets all prompt overrides back to defaults.
 pub async fn reset_all_prompts(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<PromptsResponse>, ApiError> {
-    let next_map = {
-        let mut guard = state
-            .prompt_overrides
-            .write()
-            .unwrap_or_else(|e| e.into_inner());
-        guard.clear();
-        guard.clone()
-    };
-
-    Config::save_prompt_overrides(state.config_path().as_deref(), &next_map)?;
-    Ok(Json(build_prompts_response(&state)))
+    let resp = persist_prompt_overrides(&state, |map| {
+        map.clear();
+    })
+    .await?;
+    Ok(Json(resp))
 }
 
 #[cfg(test)]

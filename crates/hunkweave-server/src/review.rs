@@ -263,7 +263,8 @@ impl Review {
         let strategy = *self.strategy.read().await;
         let provider_name = self.active_provider_name.read().await.clone();
         let model = self.active_model_name.read().await.clone();
-        let cache_key = cache_key_for(&data, strategy, &provider_name, model.as_deref());
+        let overrides = self.prompt_overrides();
+        let cache_key = cache_key_for(&data, strategy, &provider_name, model.as_deref(), &overrides);
         AnalysisSnapshot {
             data,
             strategy,
@@ -338,6 +339,12 @@ impl Review {
     }
 }
 
+impl Drop for Review {
+    fn drop(&mut self) {
+        self.abort_running_analysis();
+    }
+}
+
 pub(crate) struct AnalysisSnapshot {
     pub data: Arc<ReviewData>,
     pub strategy: StrategyKind,
@@ -367,6 +374,7 @@ fn cache_key_for(
     strategy: StrategyKind,
     provider_name: &str,
     model: Option<&str>,
+    prompt_overrides: &std::collections::BTreeMap<String, String>,
 ) -> String {
     compute_analysis_cache_key(
         &data.ledger,
@@ -375,6 +383,7 @@ fn cache_key_for(
         model.unwrap_or(""),
         &data.spec_texts,
         &data.commit_subjects,
+        prompt_overrides,
     )
 }
 
@@ -449,6 +458,9 @@ impl ReviewRegistry {
     }
 
     fn evict_over_limit(&self, reviews: &mut Vec<Arc<Review>>, keep_id: &str) {
+        // Evicted idle reviews are dropped rather than `shut_down()` so an in-flight lookup can
+        // still re-attach via `mark_running`; dropping the last `Arc<Review>` closes `sse_tx` and
+        // ends passive subscribers, and `Review::drop` aborts any lingering analysis handle.
         while reviews.len() > self.limit {
             let victim = reviews
                 .iter()

@@ -230,6 +230,38 @@ fn sanitize_core_chapters(
             decision.hunk_ids = filter_valid_unique_ids(original, &buckets.handwritten_set);
         }
 
+        let mut cleaned_questions = Vec::with_capacity(chapter.verification_questions.len());
+        for mut q in chapter.verification_questions {
+            q.question = q.question.trim().to_string();
+            if q.question.is_empty() {
+                continue;
+            }
+            q.risk_area = q.risk_area.trim().to_string();
+            q.hunk_ids = filter_valid_unique_ids(q.hunk_ids, &buckets.handwritten_set);
+            let trimmed_id = q.id.trim();
+            q.id = if trimmed_id.is_empty() {
+                format!("{}:q{}", chapter.id, cleaned_questions.len() + 1)
+            } else {
+                trimmed_id.to_string()
+            };
+            cleaned_questions.push(q);
+        }
+        chapter.verification_questions = cleaned_questions;
+
+        let mut cleaned_alerts = Vec::with_capacity(chapter.drift_alerts.len());
+        for mut alert in chapter.drift_alerts {
+            alert.title = alert.title.trim().to_string();
+            alert.detail = alert.detail.trim().to_string();
+            alert.rule_source = alert.rule_source.trim().to_string();
+            alert.severity = alert.severity.trim().to_string();
+            if alert.title.is_empty() && alert.detail.is_empty() {
+                continue;
+            }
+            alert.hunk_ids = filter_valid_unique_ids(alert.hunk_ids, &buckets.handwritten_set);
+            cleaned_alerts.push(alert);
+        }
+        chapter.drift_alerts = cleaned_alerts;
+
         let mut cleaned_hunks = Vec::with_capacity(chapter.hunk_ids.len());
         for hunk_id in chapter.hunk_ids {
             if !buckets.all_valid_ids.contains(&hunk_id) {
@@ -287,6 +319,40 @@ fn collapse_overflow_chapters(
 fn merge_chapter_into(survivor: &mut Chapter, absorbed: Chapter) {
     survivor.hunk_ids.extend(absorbed.hunk_ids);
     survivor.key_decisions.extend(absorbed.key_decisions);
+
+    let mut seen_questions: HashSet<String> = survivor
+        .verification_questions
+        .iter()
+        .map(|q| q.question.trim().to_string())
+        .collect();
+    for q in absorbed.verification_questions {
+        let key = q.question.trim().to_string();
+        if !key.is_empty() && seen_questions.insert(key) {
+            survivor.verification_questions.push(q);
+        }
+    }
+
+    let mut seen_alerts: HashSet<(String, String, String)> = survivor
+        .drift_alerts
+        .iter()
+        .map(|a| {
+            (
+                a.rule_source.trim().to_string(),
+                a.title.trim().to_string(),
+                a.detail.trim().to_string(),
+            )
+        })
+        .collect();
+    for alert in absorbed.drift_alerts {
+        let key = (
+            alert.rule_source.trim().to_string(),
+            alert.title.trim().to_string(),
+            alert.detail.trim().to_string(),
+        );
+        if (!key.1.is_empty() || !key.2.is_empty()) && seen_alerts.insert(key) {
+            survivor.drift_alerts.push(alert);
+        }
+    }
 
     let mut combined_refs = std::mem::take(&mut survivor.spec_refs);
     combined_refs.extend(absorbed.spec_refs);

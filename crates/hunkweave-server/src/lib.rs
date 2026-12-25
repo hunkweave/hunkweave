@@ -156,6 +156,8 @@ pub struct AppState {
     upgrade_bin_override: std::sync::RwLock<Option<std::path::PathBuf>>,
     /// Active built-in prompt overrides persisted in `config.toml`.
     pub prompt_overrides: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
+    /// Serializes `config.toml` read-modify-write updates across concurrent requests.
+    pub(crate) config_write_lock: Mutex<()>,
     /// Optional explicit `config.toml` path (used by tests and `--config`).
     config_path: std::sync::RwLock<Option<std::path::PathBuf>>,
 }
@@ -228,6 +230,7 @@ impl AppState {
             upgrade_lock: Mutex::new(()),
             upgrade_bin_override: std::sync::RwLock::new(None),
             prompt_overrides: std::sync::RwLock::new(initial_prompts),
+            config_write_lock: Mutex::new(()),
             config_path: std::sync::RwLock::new(None),
         }
     }
@@ -283,6 +286,11 @@ impl AppState {
 
     pub fn with_config_path(self, path: std::path::PathBuf) -> Self {
         *self.config_path.write().unwrap_or_else(|e| e.into_inner()) = Some(path);
+        self
+    }
+
+    pub fn with_agy_chat_sessions(mut self, pool: Arc<AgySessionPool>) -> Self {
+        self.agy_chat_sessions = pool;
         self
     }
 
@@ -1293,6 +1301,7 @@ pub(crate) fn compute_analysis_cache_key(
     model_name: &str,
     spec_texts: &[(String, String)],
     commit_subjects: &[String],
+    prompt_overrides: &std::collections::BTreeMap<String, String>,
 ) -> String {
     let mut hasher = blake3::Hasher::new();
     let fp = ledger.ledger_fingerprint();
@@ -1309,10 +1318,53 @@ pub(crate) fn compute_analysis_cache_key(
     for subject in commit_subjects {
         hash_key_part(&mut hasher, subject);
     }
+    hunkweave_ai::prompts::hash_prompt_overrides(
+        &mut hasher,
+        prompt_overrides,
+        &[
+            hunkweave_ai::prompts::PROMPT_DIGEST_SINGLE_PASS,
+            hunkweave_ai::prompts::PROMPT_DIGEST_MAP_BATCH,
+            hunkweave_ai::prompts::PROMPT_DIGEST_REDUCE,
+            hunkweave_ai::prompts::PROMPT_AST_HYBRID,
+        ],
+    );
     hasher.finalize().to_hex().to_string()
 }
 
 fn hash_key_part(hasher: &mut blake3::Hasher, part: &str) {
     hasher.update(&(part.len() as u64).to_le_bytes());
     hasher.update(part.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn analysis_cache_key_changes_when_analysis_prompt_is_overridden() {
+        let ledger = HunkLedger::default();
+        let default_key = compute_analysis_cache_key(
+            &ledger,
+            "digest-ai",
+            "claude",
+            "sonnet",
+            &[],
+            &[],
+            &std::collections::BTreeMap::new(),
+        );
+        let overridden = std::collections::BTreeMap::from([(
+            hunkweave_ai::prompts::PROMPT_DIGEST_SINGLE_PASS.to_string(),
+            "Group strictly by security boundary.".to_string(),
+        )]);
+        let override_key = compute_analysis_cache_key(
+            &ledger,
+            "digest-ai",
+            "claude",
+            "sonnet",
+            &[],
+            &[],
+            &overridden,
+        );
+        assert_ne!(default_key, override_key);
+    }
 }

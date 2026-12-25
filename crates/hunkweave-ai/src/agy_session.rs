@@ -39,6 +39,7 @@ pub struct PersistentAgySession {
     cumulative_output_tokens: u64,
     last_used: Instant,
     timeout: Duration,
+    eof_reached: bool,
 }
 
 impl PersistentAgySession {
@@ -159,7 +160,12 @@ impl PersistentAgySession {
             cumulative_output_tokens: 0,
             last_used: Instant::now(),
             timeout: timeout.max(Duration::from_millis(1)),
+            eof_reached: false,
         })
+    }
+
+    fn is_alive(&mut self) -> bool {
+        !self.eof_reached && self.child.try_wait().ok().flatten().is_none()
     }
 
     fn stderr_snapshot(&self) -> String {
@@ -396,6 +402,7 @@ impl PersistentAgySession {
                         }
                     }
                     None => {
+                        self.eof_reached = true;
                         if !delta_buf.trim().is_empty() {
                             self.turns_completed = self.turns_completed.saturating_add(1);
                             self.last_used = Instant::now();
@@ -536,7 +543,11 @@ impl AgySessionPool {
                     .unwrap_or_else(|| session_id.to_string());
                 session.conversation_id = Some(effective_id.clone());
                 resp.session_id = Some(effective_id.clone());
-                self.store_session(effective_id, session).await;
+                if session.is_alive() {
+                    self.store_session(effective_id, session).await;
+                } else {
+                    drop(session);
+                }
                 Some(Ok(resp))
             }
             Err(err) => {
@@ -567,7 +578,11 @@ impl AgySessionPool {
             .unwrap_or_else(|| self.allocate_fallback_id());
         session.conversation_id = Some(sid.clone());
         resp.session_id = Some(sid.clone());
-        self.store_session(sid, session).await;
+        if session.is_alive() {
+            self.store_session(sid, session).await;
+        } else {
+            drop(session);
+        }
         Ok(resp)
     }
 

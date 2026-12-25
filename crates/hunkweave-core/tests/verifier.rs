@@ -594,3 +594,116 @@ fn test_verifier_omits_empty_unassigned_mechanical_sensitive_chapters() {
         }
     );
 }
+
+#[test]
+fn test_verification_questions_and_drift_alerts_sanitized_and_merged() {
+    use hunkweave_core::types::{DriftAlert, VerificationQuestion};
+
+    // Missing `id` deserializes cleanly via #[serde(default)].
+    let deserialized: VerificationQuestion =
+        serde_json::from_str(r#"{"question":"Does auth fail closed?"}"#).expect("deserialize");
+    assert_eq!(deserialized.id, "");
+    assert_eq!(deserialized.question, "Does auth fail closed?");
+
+    let ledger = sample_ledger_with_14_hw_2_noise_1_sensitive();
+    let hw = ledger.handwritten_hunk_ids();
+    let mut chapters = Vec::new();
+    for i in 0..11 {
+        let mut ch = make_feature_chapter(&format!("ch-{}", i + 1), i + 1, RiskLevel::Low, vec![hw[i].clone()]);
+        if i == 9 {
+            ch.verification_questions = vec![
+                VerificationQuestion {
+                    id: String::new(),
+                    question: "  Keep error path safe?  ".to_string(),
+                    risk_area: " security ".to_string(),
+                    hunk_ids: vec![hw[i].clone(), "phantom:0:1".to_string(), hw[i].clone()],
+                },
+                VerificationQuestion {
+                    id: "empty-q".to_string(),
+                    question: "   ".to_string(),
+                    risk_area: String::new(),
+                    hunk_ids: vec![hw[i].clone()],
+                },
+            ];
+            ch.drift_alerts = vec![DriftAlert {
+                title: "  Layer leak  ".to_string(),
+                detail: "Calls DB directly".to_string(),
+                rule_source: "AGENTS.md".to_string(),
+                severity: "high".to_string(),
+                hunk_ids: vec![hw[i].clone(), "phantom:0:2".to_string()],
+            }];
+        }
+        if i == 10 {
+            // Duplicate question + distinct question & alert across merged overflow chapters.
+            ch.verification_questions = vec![
+                VerificationQuestion {
+                    id: "dup".to_string(),
+                    question: "Keep error path safe?".to_string(),
+                    risk_area: "security".to_string(),
+                    hunk_ids: vec![hw[i].clone()],
+                },
+                VerificationQuestion {
+                    id: String::new(),
+                    question: "Check timeout bounds?".to_string(),
+                    risk_area: "perf".to_string(),
+                    hunk_ids: vec![hw[i].clone()],
+                },
+            ];
+            ch.drift_alerts = vec![
+                DriftAlert {
+                    title: "Layer leak".to_string(),
+                    detail: "Calls DB directly".to_string(),
+                    rule_source: "AGENTS.md".to_string(),
+                    severity: "high".to_string(),
+                    hunk_ids: vec![hw[i].clone()],
+                },
+                DriftAlert {
+                    title: "Missing tracing".to_string(),
+                    detail: "No span added".to_string(),
+                    rule_source: "AGENTS.md".to_string(),
+                    severity: "low".to_string(),
+                    hunk_ids: vec![hw[i].clone(), "phantom:0:3".to_string()],
+                },
+            ];
+        }
+        chapters.push(ch);
+    }
+
+    let raw_plan = ReviewPlan {
+        schema_version: 1,
+        strategy: "digest-ai".to_string(),
+        overview: "Plan with questions and drift alerts".to_string(),
+        chapters,
+        edges: Vec::new(),
+        spec_traceability: Vec::new(),
+        orphan_hunk_ids: Vec::new(),
+        unassigned_hunk_ids: Vec::new(),
+        coverage_stats: CoverageStats::default(),
+    };
+
+    let (repaired, report) = verify_and_repair_plan(raw_plan, &ledger);
+    assert_eq!(report.merged_overflow_chapters, 1);
+    let all_questions: Vec<&VerificationQuestion> = repaired
+        .chapters
+        .iter()
+        .flat_map(|c| c.verification_questions.iter())
+        .collect();
+    assert_eq!(all_questions.len(), 2);
+    assert_eq!(all_questions[0].id, "ch-10:q1");
+    assert_eq!(all_questions[0].question, "Keep error path safe?");
+    assert_eq!(all_questions[0].risk_area, "security");
+    assert_eq!(all_questions[0].hunk_ids, vec![hw[9].clone()]);
+    assert_eq!(all_questions[1].id, "ch-11:q2");
+    assert_eq!(all_questions[1].question, "Check timeout bounds?");
+
+    let all_alerts: Vec<&DriftAlert> = repaired
+        .chapters
+        .iter()
+        .flat_map(|c| c.drift_alerts.iter())
+        .collect();
+    assert_eq!(all_alerts.len(), 2);
+    assert_eq!(all_alerts[0].title, "Layer leak");
+    assert_eq!(all_alerts[0].hunk_ids, vec![hw[9].clone()]);
+    assert_eq!(all_alerts[1].title, "Missing tracing");
+    assert_eq!(all_alerts[1].hunk_ids, vec![hw[10].clone()]);
+}

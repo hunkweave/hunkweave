@@ -432,11 +432,22 @@ fn build_sse_callbacks(
     (on_progress, on_delta)
 }
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 fn channel_to_sse(
     rx: tokio::sync::mpsc::Receiver<Event>,
+    task: tokio::task::JoinHandle<()>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = futures::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|ev| (Ok::<Event, Infallible>(ev), rx))
+    let stream = futures::stream::unfold((rx, AbortOnDrop(task)), |(mut rx, guard)| async move {
+        rx.recv()
+            .await
+            .map(|ev| (Ok::<Event, Infallible>(ev), (rx, guard)))
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
@@ -469,7 +480,7 @@ pub async fn explain_selection_stream(
     let review_clone = review.clone();
     let overrides = state.prompt_overrides();
 
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let _ = tx
             .send(
                 Event::default().event("progress").data(
@@ -524,7 +535,7 @@ pub async fn explain_selection_stream(
         }
     });
 
-    Ok(channel_to_sse(rx))
+    Ok(channel_to_sse(rx, handle))
 }
 
 /// `POST /api/r/{review_id}/file-summary` — generates (or loads from cache) a crisp context paragraph for one file.
@@ -574,7 +585,7 @@ pub async fn file_summary_stream(
     let review_clone = review.clone();
     let overrides = state.prompt_overrides();
 
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let _ = tx
             .send(
                 Event::default().event("progress").data(
@@ -626,7 +637,7 @@ pub async fn file_summary_stream(
         }
     });
 
-    Ok(channel_to_sse(rx))
+    Ok(channel_to_sse(rx, handle))
 }
 
 /// `POST /api/r/{review_id}/explain/chat/stream` — multi-turn Ask chat SSE stream emitting progress, live deltas, and token usage.
@@ -657,7 +668,7 @@ pub async fn explain_chat_stream(
     let review_clone = review.clone();
     let overrides = state.prompt_overrides();
 
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let _ = tx
             .send(
                 Event::default()
@@ -701,7 +712,7 @@ pub async fn explain_chat_stream(
         }
     });
 
-    Ok(channel_to_sse(rx))
+    Ok(channel_to_sse(rx, handle))
 }
 
 /// `DELETE /api/r/{review_id}/explain/chat/session/{session_id}` — closes a warm persistent CLI chat session.
@@ -783,4 +794,23 @@ fn resolve_note_stream_key(
         .first()
         .map(|r| r.stream_key.clone())
         .unwrap_or_else(|| "default".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn abort_on_drop_cancels_spawned_sse_task() {
+        let task = tokio::spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        });
+        let abort_handle = task.abort_handle();
+        {
+            let _guard = AbortOnDrop(task);
+            assert!(!abort_handle.is_finished());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(abort_handle.is_finished());
+    }
 }

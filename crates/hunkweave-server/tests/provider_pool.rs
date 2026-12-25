@@ -33,6 +33,7 @@ impl Gauge {
 struct CountingProvider {
     name: &'static str,
     gauge: Arc<Gauge>,
+    fast_calls: AtomicUsize,
 }
 
 #[async_trait]
@@ -63,6 +64,22 @@ impl AiProvider for CountingProvider {
         })
     }
 
+    async fn complete_json_fast(
+        &self,
+        _system: &str,
+        _user: &str,
+        _json_schema: &Value,
+        _on_progress: Option<ProgressCallback>,
+    ) -> Result<AiJsonResponse, AiError> {
+        self.fast_calls.fetch_add(1, Ordering::SeqCst);
+        self.gauge.occupy().await;
+        Ok(AiJsonResponse {
+            value: json!({"fast": true}),
+            usage: AiUsage::default(),
+            repair_attempts: 0,
+        })
+    }
+
     async fn complete_text(&self, _system: &str, _user: &str) -> Result<AiTextResponse, AiError> {
         self.gauge.occupy().await;
         Ok(AiTextResponse {
@@ -77,6 +94,7 @@ fn counting(name: &'static str, gauge: &Arc<Gauge>) -> Arc<dyn AiProvider> {
     Arc::new(CountingProvider {
         name,
         gauge: Arc::clone(gauge),
+        fast_calls: AtomicUsize::new(0),
     })
 }
 
@@ -131,4 +149,25 @@ async fn name_and_kind_pass_through() {
 
     assert_eq!(provider.name(), "inner-name");
     assert_eq!(provider.kind(), ProviderKind::CliPassthrough);
+}
+
+#[tokio::test]
+async fn complete_json_fast_delegates_and_acquires_permit() {
+    let gauge = Arc::new(Gauge::default());
+    let inner = Arc::new(CountingProvider {
+        name: "fast-inner",
+        gauge: Arc::clone(&gauge),
+        fast_calls: AtomicUsize::new(0),
+    });
+    let provider = PooledProvider::wrap(inner.clone(), Arc::new(Semaphore::new(1)));
+    let schema = json!({});
+
+    let (a, b) = tokio::join!(
+        provider.complete_json_fast("s", "u", &schema, None),
+        provider.complete_text("s", "u"),
+    );
+    assert_eq!(a.expect("fast ok").value, json!({"fast": true}));
+    assert!(b.is_ok());
+    assert_eq!(inner.fast_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(gauge.peak(), 1);
 }

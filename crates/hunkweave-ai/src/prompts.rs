@@ -208,6 +208,35 @@ pub fn resolve_active_prompt(id: &str) -> String {
         .unwrap_or_else(|_| resolve_prompt(id, &BTreeMap::new()))
 }
 
+/// Hashes the effective trimmed overrides for `prompt_ids` into `hasher` so AI caches invalidate on prompt edits.
+pub fn hash_prompt_overrides(
+    hasher: &mut blake3::Hasher,
+    overrides: &BTreeMap<String, String>,
+    prompt_ids: &[&str],
+) {
+    let tag = "prompt_overrides_v1";
+    hasher.update(&(tag.len() as u64).to_le_bytes());
+    hasher.update(tag.as_bytes());
+    for id in prompt_ids {
+        hasher.update(&(id.len() as u64).to_le_bytes());
+        hasher.update(id.as_bytes());
+        let val = overrides
+            .get(*id)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("");
+        hasher.update(&(val.len() as u64).to_le_bytes());
+        hasher.update(val.as_bytes());
+    }
+}
+
+/// Hashes the current task's active prompt overrides for `prompt_ids` into `hasher`.
+pub fn hash_active_prompt_overrides(hasher: &mut blake3::Hasher, prompt_ids: &[&str]) {
+    let _ = ACTIVE_PROMPT_OVERRIDES
+        .try_with(|map| hash_prompt_overrides(hasher, map, prompt_ids))
+        .unwrap_or_else(|_| hash_prompt_overrides(hasher, &BTreeMap::new(), prompt_ids));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

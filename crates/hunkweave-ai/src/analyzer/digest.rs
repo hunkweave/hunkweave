@@ -504,7 +504,10 @@ fn build_map_prompt(
 fn is_retryable_map_error(err: &AiError) -> bool {
     !matches!(
         err,
-        AiError::Config(_) | AiError::ProviderNotFound(_) | AiError::CliSpawn(_)
+        AiError::Config(_)
+            | AiError::ProviderNotFound(_)
+            | AiError::CliSpawn(_)
+            | AiError::AuthRequired { .. }
     )
 }
 
@@ -632,4 +635,19 @@ fn build_digest_single_pass_prompt(
     });
     let user = serde_json::to_string(&user_obj).unwrap_or_else(|_| "{}".to_string());
     (system, user)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_required_is_not_retryable_in_digest_map() {
+        let err = AiError::AuthRequired {
+            provider: "claude".to_string(),
+            login_command: "claude login".to_string(),
+            detail: "not logged in".to_string(),
+        };
+        assert!(!is_retryable_map_error(&err));
+    }
 }

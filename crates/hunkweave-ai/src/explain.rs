@@ -422,6 +422,7 @@ fn prepare_file_summary(
     for h in &file_entry.hunks {
         hash_str(&mut hasher, h.content_hash.as_str());
     }
+    crate::prompts::hash_active_prompt_overrides(&mut hasher, &[PROMPT_EXPLAIN_FILE_SUMMARY]);
     let cache_key = hasher.finalize().to_hex().to_string();
 
     if !req.refresh
@@ -872,6 +873,18 @@ fn compute_explain_cache_key(
     hash_str(&mut hasher, provider_name);
     hash_str(&mut hasher, model_name);
     hash_str(&mut hasher, req.depth.as_deref().unwrap_or(""));
+    let prompt_ids: &[&str] = match req.mode {
+        ExplainMode::Auto => &[
+            PROMPT_EXPLAIN_WORKED_EXAMPLE,
+            PROMPT_EXPLAIN_DIAGRAM,
+            PROMPT_EXPLAIN_INTERACTIVE_HTML,
+        ],
+        ExplainMode::Example => &[PROMPT_EXPLAIN_WORKED_EXAMPLE],
+        ExplainMode::Diagram => &[PROMPT_EXPLAIN_DIAGRAM],
+        ExplainMode::InteractiveHtml => &[PROMPT_EXPLAIN_INTERACTIVE_HTML],
+        ExplainMode::Ask => &[PROMPT_EXPLAIN_ASK_CHAT],
+    };
+    crate::prompts::hash_active_prompt_overrides(&mut hasher, prompt_ids);
     hasher.finalize().to_hex().to_string()
 }
 
@@ -1263,5 +1276,88 @@ mod tests {
         assert!(guided.contains("GUIDED"));
         assert!(senior.contains("SENIOR"));
         assert_eq!(depth_instruction(None), "");
+    }
+
+    #[tokio::test]
+    async fn prompt_overrides_invalidate_explain_and_file_summary_cache_keys() {
+        use std::collections::BTreeMap;
+
+        let req = ExplainRequest {
+            repo_id: "repo".to_string(),
+            file_path: "src/lib.rs".to_string(),
+            start_line: 1,
+            end_line: 5,
+            selected_text: "fn f() {}".to_string(),
+            mode: ExplainMode::Example,
+            ..ExplainRequest::default()
+        };
+        let default_key = compute_explain_cache_key(&req, &[], "fixed", "m");
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            PROMPT_EXPLAIN_WORKED_EXAMPLE.to_string(),
+            "Explain like I am new to Rust.".to_string(),
+        );
+        let overridden_key = crate::prompts::scope_prompt_overrides(overrides.clone(), async {
+            compute_explain_cache_key(&req, &[], "fixed", "m")
+        })
+        .await;
+        assert_ne!(default_key, overridden_key);
+
+        // Unrelated prompt override does not invalidate Example mode cache key.
+        let unrelated_key = crate::prompts::scope_prompt_overrides(
+            BTreeMap::from([(PROMPT_EXPLAIN_DIAGRAM.to_string(), "Use sequence diagrams.".to_string())]),
+            async { compute_explain_cache_key(&req, &[], "fixed", "m") },
+        )
+        .await;
+        assert_eq!(default_key, unrelated_key);
+
+        // File summary cache key also changes when PROMPT_EXPLAIN_FILE_SUMMARY is overridden.
+        let summary_req = FileSummaryRequest {
+            repo_id: "repo".to_string(),
+            file_path: "src/lib.rs".to_string(),
+            ..FileSummaryRequest::default()
+        };
+        let store = StateStore::open(std::path::Path::new(":memory:")).expect("store");
+        let ledger = HunkLedger {
+            repos: Vec::new(),
+            files: vec![hunkweave_core::types::FileEntry {
+                repo_id: hunkweave_core::types::RepoId::from("repo"),
+                rel_path: "src/lib.rs".to_string(),
+                old_path: None,
+                status: FileStatus::Modified,
+                role: hunkweave_core::types::FileRole::Source,
+                noise: hunkweave_core::types::NoiseClass::HandWritten,
+                is_sensitive: false,
+                is_binary: false,
+                added_lines: 1,
+                removed_lines: 0,
+                head_line_count: None,
+                bulk_summary: None,
+                hunks: Vec::new(),
+            }],
+        };
+        let summary_default =
+            prepare_file_summary(&summary_req, &ledger, "fixed", "m", &store).expect("default");
+        let PreparedFileSummary::Ready {
+            cache_key: key_default,
+            ..
+        } = summary_default
+        else {
+            panic!("expected cache miss");
+        };
+        let summary_override = crate::prompts::scope_prompt_overrides(
+            BTreeMap::from([(PROMPT_EXPLAIN_FILE_SUMMARY.to_string(), "One sentence only.".to_string())]),
+            async { prepare_file_summary(&summary_req, &ledger, "fixed", "m", &store) },
+        )
+        .await
+        .expect("override");
+        let PreparedFileSummary::Ready {
+            cache_key: key_override,
+            ..
+        } = summary_override
+        else {
+            panic!("expected cache miss");
+        };
+        assert_ne!(key_default, key_override);
     }
 }
