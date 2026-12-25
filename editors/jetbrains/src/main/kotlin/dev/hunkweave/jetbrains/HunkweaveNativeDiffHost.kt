@@ -140,6 +140,8 @@ class HunkweaveNativeDiffHost(
     private var currentReviewId: String? = null
     private var currentAbsPathNormalized: String? = null
     private var suppressingCaret = false
+    private var rightDocument: com.intellij.openapi.editor.Document? = null
+    private val mountTimer = Timer(120) {}.apply { isRepeats = false }
 
     private var lastWalkRepoRoot: String? = null
     private var lastWalkRelPath: String? = null
@@ -150,7 +152,9 @@ class HunkweaveNativeDiffHost(
     private var caretEditor: Editor? = null
     private var caretListener: CaretListener? = null
     private var pendingCaretLine: Int = 1
+    @Volatile private var isDisposed = false
     private val caretTimer = Timer(180) {
+        if (isDisposed || project.isDisposed) return@Timer
         val rr = currentRepoRoot ?: return@Timer
         val rp = currentRelPath ?: return@Timer
         if (!suppressingCaret) onCaretLineChanged(rr, rp, pendingCaretLine)
@@ -256,15 +260,19 @@ class HunkweaveNativeDiffHost(
                     rootPanel.revalidate()
                     rootPanel.repaint()
                 }
+                rightDocument = (afterContent as? com.intellij.diff.contents.DocumentContent)?.document
                 diffPanel.setRequest(request)
                 // Allow DiffRequestPanel a brief swing tick to realize its live editor before scrolling/marking.
-                Timer(120) {
-                    if (!project.isDisposed) {
+                mountTimer.stop()
+                mountTimer.actionListeners.forEach { mountTimer.removeActionListener(it) }
+                mountTimer.addActionListener {
+                    if (!project.isDisposed && !isDisposed) {
                         attachCaretListener()
                         scrollToLine(line)
                         reapplyWalkthroughIfMatching()
                     }
-                }.apply { isRepeats = false }.start()
+                }
+                mountTimer.start()
             }
         }
     }
@@ -372,20 +380,15 @@ class HunkweaveNativeDiffHost(
         walkthroughHighlighters.clear()
     }
 
+    /** The editor showing the "after" side, matched by its exact [Document] so historical snapshots resolve too. */
     private fun findActiveRightEditor(): Editor? {
-        val targetAbs = currentAbsPathNormalized ?: return null
-        val editors = EditorFactory.getInstance().allEditors
-        var fallback: Editor? = null
-        for (editor in editors) {
-            if (editor.project != project || editor.isDisposed) continue
-            if (!SwingUtilities.isDescendingFrom(editor.component, diffPanel.component)) continue
-            val vf = FileDocumentManager.getInstance().getFile(editor.document)
-            if (vf != null && FileUtil.toSystemIndependentName(vf.path) == targetAbs) {
-                return editor
-            }
-            fallback = editor
+        val rightDoc = rightDocument ?: return null
+        return EditorFactory.getInstance().allEditors.firstOrNull { editor ->
+            editor.project == project &&
+                !editor.isDisposed &&
+                editor.document === rightDoc &&
+                SwingUtilities.isDescendingFrom(editor.component, diffPanel.component)
         }
-        return fallback
     }
 
     private fun attachCaretListener() {
@@ -443,14 +446,23 @@ class HunkweaveNativeDiffHost(
         return runCatching {
             val normalizedRel = relPath.replace('\\', '/')
             val proc = ProcessBuilder("git", "-C", Path.of(repoRoot).toString(), "show", "HEAD:$normalizedRel")
-                .redirectErrorStream(false)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
-            val out = proc.inputStream.bufferedReader(Charsets.UTF_8).readText()
-            if (proc.waitFor(3, TimeUnit.SECONDS) && proc.exitValue() == 0) out else ""
+            try {
+                val reader = ApplicationManager.getApplication().executeOnPooledThread(
+                    java.util.concurrent.Callable { proc.inputStream.bufferedReader(Charsets.UTF_8).readText() }
+                )
+                val out = reader.get(3, TimeUnit.SECONDS)
+                if (proc.waitFor(1, TimeUnit.SECONDS) && proc.exitValue() == 0) out else ""
+            } finally {
+                if (proc.isAlive) proc.destroyForcibly()
+            }
         }.getOrDefault("")
     }
 
     override fun dispose() {
+        isDisposed = true
+        mountTimer.stop()
         caretTimer.stop()
         detachCaretListener()
         clearWalkthroughHighlighters()

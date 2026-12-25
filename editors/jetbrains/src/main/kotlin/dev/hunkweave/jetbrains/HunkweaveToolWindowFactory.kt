@@ -120,7 +120,7 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
             })
         }
 
-        val statusLabel = JBLabel("Server: Stopped")
+        val statusLabel = JBLabel(serverStatusText(server.status))
         val refreshRecent = {
             if (server.status is ServerStatus.Running) {
                 ApplicationManager.getApplication().executeOnPooledThread {
@@ -283,18 +283,20 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
             add(btns, BorderLayout.SOUTH)
         }
 
-        server.addStatusListener { next ->
+        val statusListener: (ServerStatus) -> Unit = { next ->
             ApplicationManager.getApplication().invokeLater {
                 if (project.isDisposed) return@invokeLater
-                statusLabel.text = when (next) {
-                    is ServerStatus.Running -> "Server: v${next.handshake.server_version} (:${next.handshake.port})"
-                    is ServerStatus.Starting -> "Server: Starting..."
-                    is ServerStatus.Stopped -> next.error?.let { "Server: Error ($it)" } ?: "Server: Stopped"
-                }
+                statusLabel.text = serverStatusText(next)
             }
             refreshRecent()
         }
-        server.addReviewRefreshListener { refreshRecent() }
+        val refreshListener: () -> Unit = { refreshRecent() }
+        server.addStatusListener(statusListener)
+        server.addReviewRefreshListener(refreshListener)
+        Disposer.register(toolWindow.disposable) {
+            server.removeStatusListener(statusListener)
+            server.removeReviewRefreshListener(refreshListener)
+        }
 
         root.add(actionsPanel, BorderLayout.NORTH)
         root.add(JBScrollPane(recentList), BorderLayout.CENTER)
@@ -401,8 +403,15 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
         runCatching { JsonParser.parseString(bodyText).asJsonObject.get("error")?.asString }
             .getOrNull() ?: bodyText.trim().ifEmpty { "HTTP $status" }
 
+    private fun serverStatusText(next: ServerStatus): String = when (next) {
+        is ServerStatus.Running -> "Server: v${next.handshake.server_version} (:${next.handshake.port})"
+        is ServerStatus.Starting -> "Server: Starting..."
+        is ServerStatus.Stopped -> next.error?.let { "Server: Error ($it)" } ?: "Server: Stopped"
+    }
+
     private fun showError(project: Project, err: Throwable) {
         ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed) return@invokeLater
             Messages.showErrorDialog(project, err.message ?: err.toString(), "Hunkweave Error")
         }
     }

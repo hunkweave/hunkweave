@@ -11,6 +11,7 @@ import com.intellij.openapi.fileTypes.ex.FakeFileType
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
@@ -53,6 +54,11 @@ class HunkweaveCockpitFileEditor(
 ) : UserDataHolderBase(), FileEditor {
     private val panel = HunkweaveCockpitPanel(project, vFile.routePath)
 
+    init {
+        // Child disposables are disposed (and their MessageBus connections released) with this editor.
+        Disposer.register(this, panel)
+    }
+
     fun navigate(path: String) {
         vFile.routePath = path
         panel.navigate(path)
@@ -91,7 +97,7 @@ class HunkweaveCockpitFileEditor(
     override fun removePropertyChangeListener(listener: PropertyChangeListener) {}
 
     override fun dispose() {
-        panel.dispose()
+        // `panel` is registered as a child in `init`; the Disposer tears it down.
     }
 }
 

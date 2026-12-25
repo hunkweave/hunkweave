@@ -17,6 +17,7 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.actions.diff.ShowDiffAction
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.JBColor
 import com.intellij.ui.JBSplitter
 import com.intellij.ui.jcef.JBCefApp
@@ -112,7 +113,7 @@ class HunkweaveCockpitPanel(
             executeJs = null
             rootContainer.add(
                 JLabel(
-                    "JCEF embedded browser is unavailable in this IDE runtime. Enable the bundled Web Browser (JCEF) plugin.",
+                    "<html><div style='text-align:center'>The embedded browser (JCEF) is unavailable in this IDE runtime.<br>Hunkweave needs a JetBrains Runtime (JBR) that ships with JCEF: run Help | Find Action | \"Choose Boot Java Runtime for the IDE\"<br>and pick a JBR with JCEF, then restart the IDE.</div></html>",
                     SwingConstants.CENTER
                 ),
                 BorderLayout.CENTER
@@ -283,7 +284,7 @@ class HunkweaveCockpitPanel(
                 val id = msg.get("id")?.asString ?: return
                 val url = msg.get("url")?.asString ?: return
                 val cancelled = AtomicBoolean(false)
-                streamCancels[id] = cancelled
+                streamCancels.put(id, cancelled)?.set(true)
                 ApplicationManager.getApplication().executeOnPooledThread {
                     try {
                         server.openSseStream(
@@ -308,7 +309,7 @@ class HunkweaveCockpitPanel(
                             }
                         )
                     } finally {
-                        streamCancels.remove(id)
+                        streamCancels.remove(id, cancelled)
                     }
                 }
             }
@@ -318,7 +319,7 @@ class HunkweaveCockpitPanel(
                 val url = msg.get("url")?.asString ?: return
                 val body = msg.get("body")?.takeIf { !it.isJsonNull }?.asString ?: "{}"
                 val cancelled = AtomicBoolean(false)
-                streamCancels[id] = cancelled
+                streamCancels.put(id, cancelled)?.set(true)
                 ApplicationManager.getApplication().executeOnPooledThread {
                     try {
                         server.openSseStream(
@@ -352,7 +353,7 @@ class HunkweaveCockpitPanel(
                             }
                         )
                     } finally {
-                        streamCancels.remove(id)
+                        streamCancels.remove(id, cancelled)
                     }
                 }
             }
@@ -399,6 +400,14 @@ class HunkweaveCockpitPanel(
                             "id" to id,
                             "ok" to true,
                             "payload" to payload
+                        )
+                    } catch (t: com.intellij.openapi.project.IndexNotReadyException) {
+                        // Indexing started between the DumbService check and the read action.
+                        mapOf(
+                            "type" to "ide-intel-response",
+                            "id" to id,
+                            "ok" to true,
+                            "payload" to mapOf("indexing" to true)
                         )
                     } catch (t: Throwable) {
                         log.debug("IDE intelligence request '$method' failed", t)
@@ -683,14 +692,24 @@ class HunkweaveCockpitPanel(
             log.warn("Refusing to open path outside repository root: $relPath")
             return
         }
-        ApplicationManager.getApplication().invokeLater {
-            if (project.isDisposed) return@invokeLater
+        withVirtualFile(absPath, "open") { vFile ->
+            OpenFileDescriptor(project, vFile, maxOf(0, line - 1), maxOf(0, column - 1)).navigate(true)
+        }
+    }
+
+    /** Resolves [absPath] on a pooled thread (VFS refresh must not run on the EDT), then runs [block] on the EDT. */
+    private fun withVirtualFile(absPath: Path, purpose: String, block: (VirtualFile) -> Unit) {
+        ApplicationManager.getApplication().executeOnPooledThread {
+            if (disposed.get() || project.isDisposed) return@executeOnPooledThread
             val vFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(absPath)
             if (vFile == null) {
-                log.warn("Could not find file in local filesystem: $absPath")
-                return@invokeLater
+                log.warn("Could not find file for $purpose: $absPath")
+                return@executeOnPooledThread
             }
-            OpenFileDescriptor(project, vFile, maxOf(0, line - 1), maxOf(0, column - 1)).navigate(true)
+            ApplicationManager.getApplication().invokeLater {
+                if (disposed.get() || project.isDisposed || !vFile.isValid) return@invokeLater
+                block(vFile)
+            }
         }
     }
 
@@ -724,22 +743,16 @@ class HunkweaveCockpitPanel(
             log.warn("Refusing to run code action outside repository root: $relPath")
             return
         }
-        ApplicationManager.getApplication().invokeLater {
-            if (project.isDisposed) return@invokeLater
-            val vFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(absPath)
-            if (vFile == null) {
-                log.warn("Could not find file for IDE code action: $absPath")
-                return@invokeLater
-            }
+        withVirtualFile(absPath, "IDE code action") { vFile ->
             val descriptor = OpenFileDescriptor(project, vFile, maxOf(0, line - 1), 0)
             val editor = FileEditorManager.getInstance(project)
                 .openEditor(descriptor, true)
                 .filterIsInstance<TextEditor>()
                 .firstOrNull()
                 ?.editor
-                ?: return@invokeLater
+                ?: return@withVirtualFile
             val document = editor.document
-            if (document.lineCount == 0) return@invokeLater
+            if (document.lineCount == 0) return@withVirtualFile
             val lineIndex = (line - 1).coerceIn(0, document.lineCount - 1)
             val lineStart = document.getLineStartOffset(lineIndex)
             val lineEnd = document.getLineEndOffset(lineIndex)
@@ -752,7 +765,7 @@ class HunkweaveCockpitPanel(
             val ideAction = ActionManager.getInstance().getAction(actionId)
             if (ideAction == null) {
                 log.warn("IDE action is unavailable: $actionId")
-                return@invokeLater
+                return@withVirtualFile
             }
             ActionManager.getInstance().tryToExecute(
                 ideAction,
@@ -773,13 +786,7 @@ class HunkweaveCockpitPanel(
             log.warn("Refusing to open diff outside repository root: $relPath")
             return
         }
-        ApplicationManager.getApplication().invokeLater {
-            if (project.isDisposed) return@invokeLater
-            val vFile = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(absPath)
-            if (vFile == null) {
-                log.warn("Could not find file for native diff: $absPath")
-                return@invokeLater
-            }
+        withVirtualFile(absPath, "native diff") { vFile ->
             val change = ChangeListManager.getInstance(project).getChange(vFile)
             if (change != null) {
                 ShowDiffAction.showDiffForChange(project, listOf(change))

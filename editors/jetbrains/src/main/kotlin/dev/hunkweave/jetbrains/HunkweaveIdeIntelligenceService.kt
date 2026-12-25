@@ -33,6 +33,15 @@ import java.nio.file.Path
  * and Option 2 (Native Diff host). Every query runs inside a ReadAction off the EDT, guards
  * against indexing mode (DumbService), and validates repository paths before reading files.
  */
+/** `runCatching` that never swallows cancellation / control-flow exceptions (PCE, IndexNotReadyException). */
+internal inline fun <T> runCatchingIde(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (e: Throwable) {
+        if (e is com.intellij.openapi.diagnostic.ControlFlowException) throw e
+        Result.failure(e)
+    }
+
 class HunkweaveIdeIntelligenceService(private val project: Project) {
     private val log = Logger.getInstance(HunkweaveIdeIntelligenceService::class.java)
 
@@ -131,11 +140,11 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
             val builders = LanguageFolding.INSTANCE.allForLanguage(psiFile.language)
             val raw = mutableListOf<FoldCandidate>()
             for (builder in builders) {
-                val descriptors = runCatching {
+                val descriptors = runCatchingIde {
                     if (builder is FoldingBuilderEx) {
                         builder.buildFoldRegions(psiFile, document, false)
                     } else {
-                        val node = psiFile.node ?: return@runCatching emptyArray()
+                        val node = psiFile.node ?: return@runCatchingIde emptyArray()
                         builder.buildFoldRegions(node, document)
                     }
                 }.getOrElse { err ->
@@ -168,7 +177,7 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
                             }
                         }
                     }
-                    val psiClass = runCatching { desc.element.psi?.javaClass?.simpleName.orEmpty() }.getOrDefault("")
+                    val psiClass = runCatchingIde { desc.element.psi?.javaClass?.simpleName.orEmpty() }.getOrDefault("")
                     val kind = classifyFoldKind(psiClass, headerText)
                     raw.add(
                         FoldCandidate(
@@ -207,8 +216,8 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
 
             val docProvider = LanguageDocumentation.INSTANCE.forLanguage(target.language)
                 ?: LanguageDocumentation.INSTANCE.forLanguage(leaf.language)
-            val rawQuick = runCatching { docProvider?.getQuickNavigateInfo(target, leaf) }.getOrNull()
-            val rawDoc = runCatching { docProvider?.generateDoc(target, leaf) }.getOrNull()
+            val rawQuick = runCatchingIde { docProvider?.getQuickNavigateInfo(target, leaf) }.getOrNull()
+            val rawDoc = runCatchingIde { docProvider?.generateDoc(target, leaf) }.getOrNull()
 
             val signature = rawQuick?.let(::stripHtmlToPlain)?.trim()?.takeIf { it.isNotEmpty() }
             val docsHtml = rawDoc?.let(::sanitizeDocHtml)?.takeIf { it.isNotBlank() }
@@ -243,18 +252,18 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
             val psiManager = PsiManager.getInstance(project)
             val docProvider = LanguageDocumentation.INSTANCE.forLanguage(context.language)
                 ?: LanguageDocumentation.INSTANCE.forLanguage(leaf.language)
-            val resolved = runCatching {
+            val resolved = runCatchingIde {
                 docProvider?.getDocumentationElementForLink(psiManager, link, context)
             }.getOrNull()
-                ?: runCatching {
+                ?: runCatchingIde {
                     LanguageDocumentation.INSTANCE.forLanguage(leaf.language)
                         ?.getDocumentationElementForLink(psiManager, link, leaf)
                 }.getOrNull()
                 ?: return@compute mapOf("symbolName" to link.substringAfterLast("::").substringAfterLast('.'))
 
             val resolvedProvider = LanguageDocumentation.INSTANCE.forLanguage(resolved.language) ?: docProvider
-            val rawQuick = runCatching { resolvedProvider?.getQuickNavigateInfo(resolved, context) }.getOrNull()
-            val rawDoc = runCatching { resolvedProvider?.generateDoc(resolved, context) }.getOrNull()
+            val rawQuick = runCatchingIde { resolvedProvider?.getQuickNavigateInfo(resolved, context) }.getOrNull()
+            val rawDoc = runCatchingIde { resolvedProvider?.generateDoc(resolved, context) }.getOrNull()
             val signature = rawQuick?.let(::stripHtmlToPlain)?.trim()?.takeIf { it.isNotEmpty() }
             val docsHtml = rawDoc?.let(::sanitizeDocHtml)?.takeIf { it.isNotBlank() }
             val symbolName = (resolved as? PsiNamedElement)?.name
@@ -538,7 +547,7 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
         original: PsiElement
     ): List<String> {
         if (provider == null) return emptyList()
-        val urls = runCatching { provider.getUrlFor(element, original).orEmpty() }.getOrDefault(emptyList())
+        val urls = runCatchingIde { provider.getUrlFor(element, original).orEmpty() }.getOrDefault(emptyList())
         return urls
             .map { it.trim() }
             .filter { it.startsWith("https://") || it.startsWith("http://") }
@@ -601,7 +610,7 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
     private fun readDocumentTextLines(vFile: VirtualFile): List<String>? {
         val doc = FileDocumentManager.getInstance().getDocument(vFile)
         if (doc != null) return doc.charsSequence.toString().lines()
-        return runCatching { VfsUtilCore.loadText(vFile).lines() }.getOrNull()
+        return runCatchingIde { VfsUtilCore.loadText(vFile).lines() }.getOrNull()
     }
 
     private fun lineForOffset(lines: List<String>, offset: Int): Int {

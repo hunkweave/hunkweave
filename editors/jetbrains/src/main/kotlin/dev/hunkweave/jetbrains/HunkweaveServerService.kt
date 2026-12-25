@@ -74,6 +74,31 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     private var manuallyStopped = false
 
     @Volatile
+    private var disposed = false
+
+    private class StreamWatch(val cancelled: AtomicBoolean, val closer: java.io.Closeable)
+
+    private val activeStreams = ConcurrentHashMap.newKeySet<StreamWatch>()
+
+    /** Closes cancelled SSE bodies so a blocked `readLine()` is released promptly. */
+    private val streamWatchdog: java.util.concurrent.ScheduledExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "hunkweave-sse-watchdog").apply { isDaemon = true }
+        }.also { exec ->
+            exec.scheduleWithFixedDelay({
+                activeStreams.removeIf { w ->
+                    if (w.cancelled.get()) {
+                        runCatching { w.closer.close() }
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }, 250, 250, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    @Volatile
     var status: ServerStatus = ServerStatus.Stopped()
         private set
 
@@ -172,12 +197,24 @@ class HunkweaveServerService(private val project: Project) : Disposable {
         statusListeners.add(listener)
     }
 
+    fun removeStatusListener(listener: (ServerStatus) -> Unit) {
+        statusListeners.remove(listener)
+    }
+
     fun addProgressListener(listener: (Triple<Int, Int, String>?) -> Unit) {
         progressListeners.add(listener)
     }
 
+    fun removeProgressListener(listener: (Triple<Int, Int, String>?) -> Unit) {
+        progressListeners.remove(listener)
+    }
+
     fun addReviewRefreshListener(listener: () -> Unit) {
         reviewRefreshListeners.add(listener)
+    }
+
+    fun removeReviewRefreshListener(listener: () -> Unit) {
+        reviewRefreshListeners.remove(listener)
     }
 
     fun notifyReviewProgress(reviewed: Int, total: Int, reviewId: String) {
@@ -196,6 +233,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     }
 
     fun ensureRunning(): HeadlessHandshake {
+        check(!disposed) { "Hunkweave server service was disposed." }
         check(!manuallyStopped) { "Hunkweave server was stopped. Start it from the Hunkweave tool window." }
         val current = status
         if (current is ServerStatus.Running && process?.isAlive == true) {
@@ -339,6 +377,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
 
         var userAgreed = false
         ApplicationManager.getApplication().invokeAndWait {
+            if (project.isDisposed) return@invokeAndWait
             val choice = Messages.showYesNoDialog(
                 project,
                 "Hunkweave CLI ($pluginVersion) was not found on PATH.\n\nDownload the verified Hunkweave release binary from GitHub?",
@@ -369,7 +408,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
             )
             appendLog("[sidecar] starting ${resolved.command} (source=${resolved.source})")
             synchronized(lock) {
-                check(!manuallyStopped) { "Hunkweave server was stopped while starting." }
+                check(!manuallyStopped && !disposed) { "Hunkweave server was stopped while starting." }
                 val proc = pb.start()
                 process = proc
             }
@@ -388,27 +427,39 @@ class HunkweaveServerService(private val project: Project) : Disposable {
             }, "hunkweave-stderr").apply { isDaemon = true }.start()
 
             val stdoutReader = BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
-            var handshake: HeadlessHandshake? = null
-            val deadline = System.currentTimeMillis() + 15_000
-            while (System.currentTimeMillis() < deadline) {
-                val line = stdoutReader.readLine() ?: break
-                val trimmed = line.trim()
-                if (trimmed.startsWith("{")) {
-                    val parsed = runCatching { gson.fromJson(trimmed, HeadlessHandshake::class.java) }.getOrNull()
-                    if (parsed != null && parsed.base_url.isNotBlank() && parsed.token.isNotBlank()) {
-                        handshake = parsed.copy(base_url = parsed.base_url.trimEnd('/'))
-                        break
+            val handshakeFuture = CompletableFuture<HeadlessHandshake?>()
+            // A dedicated reader thread keeps the timeout real: a blocking readLine() on this thread could never time out.
+            Thread({
+                runCatching {
+                    var seen = false
+                    while (true) {
+                        val line = stdoutReader.readLine() ?: break
+                        if (seen) {
+                            log.debug(line)
+                            continue
+                        }
+                        val trimmed = line.trim()
+                        if (!trimmed.startsWith("{")) continue
+                        val parsed = runCatching { gson.fromJson(trimmed, HeadlessHandshake::class.java) }.getOrNull()
+                        if (parsed != null && parsed.base_url.isNotBlank() && parsed.token.isNotBlank()) {
+                            seen = true
+                            handshakeFuture.complete(parsed.copy(base_url = parsed.base_url.trimEnd('/')))
+                        }
                     }
                 }
-            }
-
-            val ready = handshake
-                ?: error("Timed out waiting for hunkweave handshake${if (stderrTail.isNotEmpty()) ": ${stderrTail.last()}" else ""}")
-
-            // Drain any extra stdout asynchronously so child never blocks
-            Thread({
-                runCatching { stdoutReader.useLines { lines -> lines.forEach { log.debug(it) } } }
+                handshakeFuture.complete(null)
             }, "hunkweave-stdout").apply { isDaemon = true }.start()
+
+            val ready = try {
+                handshakeFuture.get(15, TimeUnit.SECONDS)
+            } catch (_: java.util.concurrent.TimeoutException) {
+                null
+            }
+            if (ready == null) {
+                synchronized(lock) { if (process === proc) process = null }
+                runCatching { proc.destroyForcibly() }
+                error("Timed out waiting for hunkweave handshake${if (stderrTail.isNotEmpty()) ": ${stderrTail.last()}" else ""}")
+            }
 
             Thread({
                 val code = runCatching { proc.waitFor() }.getOrElse { -1 }
@@ -427,7 +478,7 @@ class HunkweaveServerService(private val project: Project) : Disposable {
             }, "hunkweave-waiter").apply { isDaemon = true }.start()
 
             val shouldAnnounceRunning = synchronized(lock) {
-                if (manuallyStopped || process !== proc) {
+                if (manuallyStopped || disposed || process !== proc) {
                     if (process === proc) process = null
                     false
                 } else {
@@ -528,6 +579,10 @@ class HunkweaveServerService(private val project: Project) : Disposable {
             }
 
             val response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
+            val watch = StreamWatch(cancelled, response.body())
+            if (streamWatchdog.isShutdown) cancelled.set(true)
+            activeStreams.add(watch)
+            try {
             val statusCode = response.statusCode()
             if (statusCode !in 200..299) {
                 val raw = response.body().bufferedReader(Charsets.UTF_8).readText()
@@ -567,6 +622,10 @@ class HunkweaveServerService(private val project: Project) : Disposable {
                     onDone()
                 }
             }
+            } finally {
+                activeStreams.remove(watch)
+                runCatching { response.body().close() }
+            }
         } catch (t: Throwable) {
             if (!cancelled.get()) {
                 onError(t.message ?: t.toString(), null)
@@ -590,7 +649,14 @@ class HunkweaveServerService(private val project: Project) : Disposable {
     }
 
     override fun dispose() {
+        disposed = true
         stopProcess()
+        activeStreams.forEach { it.cancelled.set(true) }
+        statusListeners.clear()
+        progressListeners.clear()
+        reviewRefreshListeners.clear()
+        logListeners.clear()
+        runCatching { streamWatchdog.shutdownNow() }
     }
 
     companion object {

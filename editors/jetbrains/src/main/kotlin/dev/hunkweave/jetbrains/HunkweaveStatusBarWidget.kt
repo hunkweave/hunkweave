@@ -35,12 +35,14 @@ private class HunkweaveStatusBarWidget(
     private var statusBar: StatusBar? = null
     private val server = HunkweaveServerService.getInstance(project)
 
-    init {
-        server.addProgressListener {
-            ApplicationManager.getApplication().invokeLater {
-                statusBar?.updateWidget(HunkweaveStatusBarWidgetFactory.WIDGET_ID)
-            }
+    private val progressListener: (Triple<Int, Int, String>?) -> Unit = {
+        ApplicationManager.getApplication().invokeLater {
+            statusBar?.updateWidget(HunkweaveStatusBarWidgetFactory.WIDGET_ID)
         }
+    }
+
+    init {
+        server.addProgressListener(progressListener)
     }
 
     override fun ID(): String = HunkweaveStatusBarWidgetFactory.WIDGET_ID
@@ -51,6 +53,7 @@ private class HunkweaveStatusBarWidget(
     }
 
     override fun dispose() {
+        server.removeProgressListener(progressListener)
         statusBar = null
     }
 
