@@ -1,11 +1,10 @@
 //! Self-upgrade support for prebuilt `hunkweave` GitHub Release binaries.
 
 use std::error::Error;
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -49,51 +48,20 @@ pub struct GitHubRelease {
     pub prerelease: bool,
 }
 
-/// RAII temporary directory removed automatically when dropped.
-struct TempDirGuard {
-    path: PathBuf,
-}
-
-impl TempDirGuard {
-    fn create() -> Result<Self, Box<dyn Error>> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let path =
-            std::env::temp_dir().join(format!("hunkweave-upgrade-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&path)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-        }
-        Ok(Self { path })
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
 /// Normalizes an optional leading `v` and rejects unsafe or invalid release tags.
 pub fn normalize_and_validate_tag(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("release version cannot be empty".to_string());
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return Err(format!("invalid release tag: {raw}"));
     }
     let normalized = if trimmed.starts_with('v') {
         trimmed.to_string()
     } else {
         format!("v{trimmed}")
     };
-    if normalized == "v"
+    let rest = normalized.strip_prefix('v').unwrap_or("");
+    if rest.is_empty()
+        || !rest.as_bytes()[0].is_ascii_alphanumeric()
         || normalized.contains("..")
         || normalized.contains('/')
         || normalized.contains('\\')
@@ -226,7 +194,7 @@ pub fn execute_upgrade(opts: &UpgradeOptions) -> Result<UpgradeResult, Box<dyn E
 
     let target_tag = match &opts.version {
         Some(raw) => normalize_and_validate_tag(raw)?,
-        None => resolve_latest_release_tag(include_prerelease)?,
+        None => normalize_and_validate_tag(&resolve_latest_release_tag(include_prerelease)?)?,
     };
     let latest_version = target_tag.trim_start_matches('v').to_string();
     let update_available = match &opts.version {
@@ -282,7 +250,9 @@ pub fn execute_upgrade(opts: &UpgradeOptions) -> Result<UpgradeResult, Box<dyn E
     }
 
     let (asset_name, tarball_url, sha_url) = release_asset_urls(&target_tag, target);
-    let tmp = TempDirGuard::create()?;
+    let tmp = tempfile::Builder::new()
+        .prefix("hunkweave-upgrade-")
+        .tempdir()?;
     let tarball_path = tmp.path().join(&asset_name);
     let sha_path = tmp.path().join(format!("{asset_name}.sha256"));
 
@@ -309,12 +279,23 @@ pub fn execute_upgrade(opts: &UpgradeOptions) -> Result<UpgradeResult, Box<dyn E
         .path()
         .join(format!("hunkweave-{target_tag}-{target}"))
         .join("hunkweave");
-    if !extracted_bin.is_file() {
-        return Err(format!(
+    let link_meta = fs::symlink_metadata(&extracted_bin).map_err(|_| {
+        format!(
             "extracted archive did not contain expected binary at {}",
             extracted_bin.display()
         )
+    })?;
+    if !link_meta.file_type().is_file() {
+        return Err(format!(
+            "extracted archive entry is not a regular file: {}",
+            extracted_bin.display()
+        )
         .into());
+    }
+    let canon_root = fs::canonicalize(tmp.path())?;
+    let canon_bin = fs::canonicalize(&extracted_bin)?;
+    if !canon_bin.starts_with(&canon_root) {
+        return Err("extracted archive binary escapes temporary directory".into());
     }
 
     let current_exe = fs::canonicalize(std::env::current_exe()?)?;
@@ -348,6 +329,13 @@ fn resolve_latest_release_tag(include_prerelease: bool) -> Result<String, Box<dy
     let output = Command::new("curl")
         .args([
             "-fsSL",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "120",
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
@@ -377,6 +365,13 @@ fn download_to_file(url: &str, dest: &Path) -> Result<(), Box<dyn Error>> {
     let output = Command::new("curl")
         .args([
             "-fsSL",
+            "--proto",
+            "=https",
+            "--tlsv1.2",
+            "--connect-timeout",
+            "10",
+            "--max-time",
+            "120",
             "-H",
             "User-Agent: hunkweave-cli",
             "-o",
@@ -439,31 +434,27 @@ fn replace_executable_atomically(new_bin: &Path, dest_exe: &Path) -> Result<(), 
             dest_exe.display()
         )
     })?;
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let staging = parent.join(format!(".hunkweave.upgrade.{}.{nanos}", std::process::id()));
 
     let write_res = (|| -> Result<(), std::io::Error> {
         let bytes = fs::read(new_bin)?;
-        let mut file = File::create(&staging)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        let mut staged = tempfile::Builder::new()
+            .prefix(".hunkweave.upgrade.")
+            .tempfile_in(parent)?;
+        staged.write_all(&bytes)?;
+        staged.as_file().sync_all()?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))?;
+            fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o755))?;
         }
-        fs::rename(&staging, dest_exe)?;
+        staged.persist(dest_exe).map_err(|err| err.error)?;
         Ok(())
     })();
 
     if let Err(err) = write_res {
-        let _ = fs::remove_file(&staging);
         if err.kind() == std::io::ErrorKind::PermissionDenied {
             return Err(format!(
-                "permission denied updating {} — re-run with `sudo hunkweave upgrade`, or run `brew upgrade hunkweave` if installed via Homebrew",
+                "permission denied updating {} — re-run with `sudo hunkweave upgrade` or reinstall with scripts/install.sh",
                 dest_exe.display()
             )
             .into());
@@ -590,5 +581,13 @@ mod tests {
         let raw = serde_json::to_string(&res).expect("serialize");
         let back: UpgradeResult = serde_json::from_str(&raw).expect("deserialize");
         assert_eq!(back, res);
+    }
+
+    #[test]
+    fn normalize_and_validate_tag_rejects_traversal_and_flags() {
+        assert!(normalize_and_validate_tag("v0.2.0").is_ok());
+        assert!(normalize_and_validate_tag("../evil").is_err());
+        assert!(normalize_and_validate_tag("-o").is_err());
+        assert!(normalize_and_validate_tag("v0.2.0/../../x").is_err());
     }
 }

@@ -283,14 +283,7 @@ pub fn discover_repo_conventions(repo_root: &Path, max_total_chars: usize) -> Ve
         if remaining == 0 {
             break;
         }
-        let path = repo_root.join(rel);
-        let Ok(meta) = fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.is_file() || meta.len() > 256 * 1024 {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(&path) else {
+        let Ok(raw) = crate::git::read_repo_file_bounded(repo_root, rel, 256 * 1024) else {
             continue;
         };
         let trimmed = raw.trim();
@@ -357,5 +350,19 @@ mod tests {
         assert!(health.modules.iter().any(|m| m.module == "crates/core" && m.has_context));
         assert!(health.modules.iter().any(|m| m.module == "crates/web" && !m.has_context));
         assert_eq!(health.missing_module_count, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinked_convention_files_pointing_outside_repo() {
+        let outside = tempfile::tempdir().expect("outside tempdir");
+        let secret = outside.path().join("secret.txt");
+        fs::write(&secret, "TOP_SECRET_TOKEN=xyz").unwrap();
+
+        let repo = tempfile::tempdir().expect("repo tempdir");
+        std::os::unix::fs::symlink(&secret, repo.path().join("AGENTS.md")).unwrap();
+
+        let entries = discover_repo_conventions(repo.path(), 4000);
+        assert!(entries.is_empty(), "symlinked AGENTS.md must not be read");
     }
 }

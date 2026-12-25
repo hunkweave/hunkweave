@@ -153,7 +153,9 @@ pub async fn get_context_draft(
         .transpose()
         .map_err(|err| ApiError::internal(format!("could not read saved context draft: {err}")))?
         .unwrap_or_default();
-    if let Err(err) = validate_context_items(&context_items) {
+    if let Err(err) =
+        validate_context_items(&context_items, &state.base_config.custom_sensitive_globs)
+    {
         eprintln!("[hunkweave] ignoring invalid saved context draft: {}", err.message());
         return Ok(Json(ContextDraftResponse {
             context_items: Vec::new(),
@@ -167,7 +169,7 @@ pub async fn save_context_draft(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ContextDraftRequest>,
 ) -> Result<Json<ContextDraftResponse>, ApiError> {
-    validate_context_items(&req.context_items)?;
+    validate_context_items(&req.context_items, &state.base_config.custom_sensitive_globs)?;
     let json = serde_json::to_string(&req.context_items)
         .map_err(|err| ApiError::internal(format!("could not save context draft: {err}")))?;
     state.store.set_setting(CONTEXT_DRAFT_KEY, &json)?;
@@ -176,28 +178,10 @@ pub async fn save_context_draft(
     }))
 }
 
-fn context_item_candidate_path(name: &str) -> &str {
-    let trimmed = name.trim();
-    let without_prefix = trimmed
-        .strip_prefix("File (current buffer): ")
-        .or_else(|| trimmed.strip_prefix("File (saved): "))
-        .or_else(|| trimmed.strip_prefix("File: "))
-        .or_else(|| trimmed.strip_prefix("Selection: "))
-        .unwrap_or(trimmed);
-    // Strip optional trailing :line or :start-end range added by IDE selection actions.
-    if let Some((path, suffix)) = without_prefix.rsplit_once(':')
-        && !path.is_empty()
-        && !suffix.is_empty()
-        && suffix
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b == b'-')
-    {
-        return path;
-    }
-    without_prefix
-}
-
-fn validate_context_items(context_items: &[ReviewContextItem]) -> Result<(), ApiError> {
+fn validate_context_items(
+    context_items: &[ReviewContextItem],
+    custom_sensitive_globs: &[String],
+) -> Result<(), ApiError> {
     if context_items.len() > MAX_CONTEXT_ITEMS {
         return Err(ApiError::bad_request(
             "at most 100 context items can be added",
@@ -214,8 +198,8 @@ fn validate_context_items(context_items: &[ReviewContextItem]) -> Result<(), Api
                 "context items need a name and non-empty content",
             ));
         }
-        let candidate = context_item_candidate_path(&item.name);
-        if hunkweave_core::noise::is_sensitive_path(candidate, &[]) {
+        let (candidate, _) = hunkweave_core::collect::parse_context_item_path_and_line(&item.name);
+        if hunkweave_core::noise::is_sensitive_path(&candidate, custom_sensitive_globs) {
             return Err(ApiError::bad_request(format!(
                 "context item '{}' refers to a sensitive file",
                 item.name
@@ -245,6 +229,7 @@ fn validate_context_items(context_items: &[ReviewContextItem]) -> Result<(), Api
 fn context_fork(
     base: &Review,
     new_items: Vec<ReviewContextItem>,
+    custom_sensitive_globs: &[String],
 ) -> Result<(ReviewSelection, ReviewData, String), ApiError> {
     if new_items.is_empty() {
         return Err(ApiError::bad_request(
@@ -270,7 +255,7 @@ fn context_fork(
             "all added context is already included in this review",
         ));
     }
-    validate_context_items(&selection.context_items)?;
+    validate_context_items(&selection.context_items, custom_sensitive_globs)?;
     let title = format!("{} (+{added} context)", base.title());
     Ok((selection, data, title))
 }
@@ -361,7 +346,11 @@ pub async fn preview_context_fork(
         .reviews
         .get(&review_id)
         .ok_or_else(|| ApiError::conflict("open the review before creating a context version"))?;
-    let (selection, data, title) = context_fork(&base, req.context_items)?;
+    let (selection, data, title) = context_fork(
+        &base,
+        req.context_items,
+        &state.base_config.custom_sensitive_globs,
+    )?;
     Ok(Json(context_fork_preview(&selection, &data, title)))
 }
 
@@ -375,7 +364,11 @@ pub async fn start_context_fork(
         .reviews
         .get(&review_id)
         .ok_or_else(|| ApiError::conflict("open the review before creating a context version"))?;
-    let (mut selection, data, title) = context_fork(&base, req.context_items)?;
+    let (mut selection, data, title) = context_fork(
+        &base,
+        req.context_items,
+        &state.base_config.custom_sensitive_globs,
+    )?;
     let preview = context_fork_preview(&selection, &data, title.clone());
     if req.fingerprint.as_deref() != Some(&preview.preview.fingerprint) {
         return Err(ApiError::conflict(
@@ -635,7 +628,7 @@ async fn collect_with(
                 &config.custom_sensitive_globs,
             )?
         };
-        validate_context_items(&context_items)?;
+        validate_context_items(&context_items, &config.custom_sensitive_globs)?;
         selection.context_items = context_items;
         let data = if filtered {
             collect_review_data(&selection, &config)

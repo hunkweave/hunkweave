@@ -64,7 +64,7 @@ use crate::selection::ReviewSelection;
 pub const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// CSP sent on sandboxed Explain Selection interactive widget HTML responses.
-pub const EXPLAIN_WIDGET_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+pub const EXPLAIN_WIDGET_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
 
 /// Default lifetime for the single-use browser `/auth` launch token.
 pub const DEFAULT_LAUNCH_TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(300);

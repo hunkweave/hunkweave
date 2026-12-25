@@ -3,7 +3,7 @@ use lol_html::{Settings, doctype, element, rewrite_str};
 
 /// Strict Content-Security-Policy meta tag injected as the sole element inside the root `<head>`
 /// for sandboxed Explain Selection HTML widgets.
-pub const EXPLAIN_CSP_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none';">"#;
+pub const EXPLAIN_CSP_META: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none';">"#;
 
 /// Sanitizes AI-generated HTML for safe `null`-origin `<iframe sandbox="allow-scripts">` rendering.
 ///

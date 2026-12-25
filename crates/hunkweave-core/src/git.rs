@@ -304,7 +304,7 @@ fn hash_str(hasher: &mut blake3::Hasher, value: &str) {
     hasher.update(value.as_bytes());
 }
 
-fn normalize_rel_path_str(rel_path: &str) -> Result<String, CoreError> {
+pub fn normalize_rel_path_str(rel_path: &str) -> Result<String, CoreError> {
     if rel_path.is_empty() || rel_path.contains('\0') {
         return Err(CoreError::InvalidConfig(format!(
             "invalid relative path: '{rel_path}'"
@@ -336,9 +336,10 @@ fn normalize_rel_path_str(rel_path: &str) -> Result<String, CoreError> {
     Ok(parts.join("/"))
 }
 
-/// Joins `rel_path` onto `root`, refusing a path whose symlinks resolve outside `root`.
-fn resolve_inside_root(root: &Path, rel_path: &str) -> Result<PathBuf, CoreError> {
-    let full_path = root.join(rel_path);
+/// Joins `rel_path` onto `root`, rejecting traversal/absolute paths and symlinks resolving outside `root`.
+pub fn resolve_inside_root(root: &Path, rel_path: &str) -> Result<PathBuf, CoreError> {
+    let clean = normalize_rel_path_str(rel_path)?;
+    let full_path = root.join(&clean);
     let not_found = || CoreError::NotFound(format!("file not found: {}", full_path.display()));
     let resolved = fs::canonicalize(&full_path).map_err(|_| not_found())?;
     let resolved_root = fs::canonicalize(root).map_err(|_| not_found())?;
@@ -348,6 +349,43 @@ fn resolve_inside_root(root: &Path, rel_path: &str) -> Result<PathBuf, CoreError
         )));
     }
     Ok(resolved)
+}
+
+/// Safely reads a regular non-symlink UTF-8 file inside `root` up to `max_bytes`.
+pub fn read_repo_file_bounded(
+    root: &Path,
+    rel_path: &str,
+    max_bytes: u64,
+) -> Result<String, CoreError> {
+    use std::io::Read;
+
+    let clean = normalize_rel_path_str(rel_path)?;
+    let full_path = root.join(&clean);
+    let link_meta = fs::symlink_metadata(&full_path)
+        .map_err(|_| CoreError::NotFound(format!("file not found: {}", full_path.display())))?;
+    if link_meta.file_type().is_symlink() {
+        return Err(CoreError::InvalidConfig(format!(
+            "refusing to read symlink '{rel_path}'"
+        )));
+    }
+    if !link_meta.file_type().is_file() {
+        return Err(CoreError::InvalidConfig(format!(
+            "refusing to read non-regular file '{rel_path}'"
+        )));
+    }
+    let resolved = resolve_inside_root(root, &clean)?;
+    let file = fs::File::open(&resolved)
+        .map_err(|_| CoreError::NotFound(format!("file not found: {}", full_path.display())))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|err| CoreError::InvalidConfig(format!("failed to read '{rel_path}': {err}")))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(CoreError::InvalidConfig(format!(
+            "file '{rel_path}' exceeds maximum read size ({max_bytes} bytes)"
+        )));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Rejects revisions git would parse as an option.
@@ -1418,5 +1456,27 @@ mod tests {
             60_000
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_repo_file_bounded_rejects_oversized_traversal_and_symlinks() {
+        let outside = tempfile::tempdir().expect("outside");
+        let secret = outside.path().join("secret.txt");
+        fs::write(&secret, "secret").unwrap();
+
+        let repo = tempfile::tempdir().expect("repo");
+        fs::write(repo.path().join("ok.txt"), "hello").unwrap();
+        fs::write(repo.path().join("big.txt"), "0123456789").unwrap();
+
+        assert_eq!(read_repo_file_bounded(repo.path(), "ok.txt", 16).unwrap(), "hello");
+        assert!(read_repo_file_bounded(repo.path(), "big.txt", 5).is_err());
+        assert!(read_repo_file_bounded(repo.path(), "../outside/secret.txt", 64).is_err());
+        assert!(read_repo_file_bounded(repo.path(), "/etc/passwd", 64).is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&secret, repo.path().join("link.txt")).unwrap();
+            assert!(read_repo_file_bounded(repo.path(), "link.txt", 64).is_err());
+        }
     }
 }

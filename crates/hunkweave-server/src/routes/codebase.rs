@@ -7,7 +7,7 @@ use hunkweave_ai::prompts::{
     PROMPT_CONTEXT_SYNC, PROMPT_EXPLAIN_WALKTHROUGH, resolve_active_prompt, scope_prompt_overrides,
 };
 use hunkweave_ai::provider::UNTRUSTED_DATA_RULE;
-use hunkweave_ast::{RepoMap, extract_repo_map};
+use hunkweave_ast::{RepoMap, extract_repo_map_with_globs};
 use hunkweave_core::context::{RepoContextHealth, scan_repo_context};
 use hunkweave_core::noise::{is_sensitive_path, redact_sensitive_content};
 use serde::{Deserialize, Serialize};
@@ -79,11 +79,13 @@ fn resolve_review_repo_root(review: &crate::review::Review, repo_id: Option<&str
 
 /// `GET /api/r/{review_id}/repo-map` — Living Codebase Map for a review's repository.
 pub async fn get_review_repo_map(
+    State(state): State<Arc<AppState>>,
     ReviewCtx(review): ReviewCtx,
     Query(query): Query<ReviewRepoQuery>,
 ) -> Result<Json<RepoMap>, ApiError> {
     let root = resolve_review_repo_root(&review, query.repo_id.as_deref())?;
-    let map = tokio::task::spawn_blocking(move || extract_repo_map(&root, 400))
+    let globs = state.base_config.custom_sensitive_globs.clone();
+    let map = tokio::task::spawn_blocking(move || extract_repo_map_with_globs(&root, 400, &globs))
         .await
         .map_err(|err| ApiError::internal(format!("repo map worker failed: {err}")))?;
     Ok(Json(map))
@@ -91,10 +93,12 @@ pub async fn get_review_repo_map(
 
 /// `GET /api/start/repo-map?path=...` — Living Codebase Map from Start Screen.
 pub async fn get_start_repo_map(
+    State(state): State<Arc<AppState>>,
     Query(query): Query<StartRepoPathQuery>,
 ) -> Result<Json<RepoMap>, ApiError> {
     let root = validate_start_repo_path(&query.path)?;
-    let map = tokio::task::spawn_blocking(move || extract_repo_map(&root, 400))
+    let globs = state.base_config.custom_sensitive_globs.clone();
+    let map = tokio::task::spawn_blocking(move || extract_repo_map_with_globs(&root, 400, &globs))
         .await
         .map_err(|err| ApiError::internal(format!("repo map worker failed: {err}")))?;
     Ok(Json(map))
@@ -123,13 +127,12 @@ pub async fn get_start_context_health(
     Ok(Json(health))
 }
 
-fn sanitize_target_file(raw: Option<&str>) -> String {
+fn sanitize_target_file(raw: Option<&str>, custom_sensitive_globs: &[String]) -> String {
     let candidate = raw.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("AGENTS.md");
     let norm = candidate.replace('\\', "/");
-    if norm.starts_with('/') || norm.contains("..") || is_sensitive_path(&norm, &[]) {
-        "AGENTS.md".to_string()
-    } else {
-        norm
+    match hunkweave_core::git::normalize_rel_path_str(&norm) {
+        Ok(clean) if !is_sensitive_path(&clean, custom_sensitive_globs) => clean,
+        _ => "AGENTS.md".to_string(),
     }
 }
 
@@ -176,7 +179,10 @@ pub async fn sync_context_from_review(
     ReviewCtx(review): ReviewCtx,
     Json(req): Json<ContextSyncRequest>,
 ) -> Result<Json<ContextSyncResponse>, ApiError> {
-    let target_file = sanitize_target_file(req.target_file.as_deref());
+    let target_file = sanitize_target_file(
+        req.target_file.as_deref(),
+        &state.base_config.custom_sensitive_globs,
+    );
     let repo_root = resolve_review_repo_root(&review, req.repo_id.as_deref())?;
     let plan = review.current_plan.read().await.clone();
     let changed_files: Vec<String> = review
@@ -246,8 +252,8 @@ pub async fn sync_context_from_review(
 }
 
 fn read_existing_target_excerpt(repo_root: &Path, target_file: &str) -> String {
-    let path = repo_root.join(target_file);
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Ok(raw) = hunkweave_core::git::read_repo_file_bounded(repo_root, target_file, 256 * 1024)
+    else {
         return String::new();
     };
     let redacted = redact_sensitive_content(&raw);
@@ -374,11 +380,10 @@ pub async fn generate_walkthrough(
     ReviewCtx(review): ReviewCtx,
     Json(req): Json<WalkthroughRequest>,
 ) -> Result<Json<WalkthroughResponse>, ApiError> {
-    let rel_norm = req.file_path.trim().replace('\\', "/");
-    if rel_norm.is_empty() || rel_norm.starts_with('/') || rel_norm.contains("..") {
-        return Err(ApiError::bad_request("invalid file_path"));
-    }
-    if is_sensitive_path(&rel_norm, &[]) {
+    let rel_raw = req.file_path.trim().replace('\\', "/");
+    let rel_norm = hunkweave_core::git::normalize_rel_path_str(&rel_raw)
+        .map_err(|_| ApiError::bad_request("invalid file_path"))?;
+    if is_sensitive_path(&rel_norm, &state.base_config.custom_sensitive_globs) {
         return Err(ApiError::forbidden("sensitive files cannot be walked through"));
     }
 
@@ -436,9 +441,12 @@ pub async fn generate_walkthrough(
     }
 
     if lines.is_empty() {
-        let abs = repo_root.join(&rel_norm);
-        let raw_content = std::fs::read_to_string(&abs)
-            .map_err(|_| ApiError::not_found(format!("could not read file '{rel_norm}'")))?;
+        let raw_content = hunkweave_core::git::read_repo_file_bounded(
+            &repo_root,
+            &rel_norm,
+            2 * 1024 * 1024,
+        )
+        .map_err(|_| ApiError::not_found(format!("could not read file '{rel_norm}'")))?;
         let mut added_lines = std::collections::HashSet::new();
         if let Some(entry) = file_entry.as_ref() {
             for hunk in &entry.hunks {
@@ -608,25 +616,25 @@ pub struct FoldingResponse {
 /// `POST /api/r/{review_id}/folding` — extracts structural code folding ranges (`if`/`for`/fn/class/imports)
 /// using tree-sitter AST for Rust/TS/JS and a brace/indent fallback for all other languages.
 pub async fn get_file_folding(
+    State(state): State<Arc<AppState>>,
     ReviewCtx(review): ReviewCtx,
     Json(req): Json<FoldingRequest>,
 ) -> Result<Json<FoldingResponse>, ApiError> {
-    let rel_norm = req.file_path.trim().replace('\\', "/");
-    if rel_norm.is_empty() || rel_norm.starts_with('/') || rel_norm.contains("..") {
-        return Err(ApiError::bad_request("invalid file_path"));
-    }
-    if is_sensitive_path(&rel_norm, &[]) {
+    let rel_raw = req.file_path.trim().replace('\\', "/");
+    let rel_norm = hunkweave_core::git::normalize_rel_path_str(&rel_raw)
+        .map_err(|_| ApiError::bad_request("invalid file_path"))?;
+    if is_sensitive_path(&rel_norm, &state.base_config.custom_sensitive_globs) {
         return Err(ApiError::forbidden("sensitive files cannot be folded"));
     }
 
     let repo_root = resolve_review_repo_root(&review, Some(&req.repo_id))?;
-    let abs = repo_root.join(&rel_norm);
-    let source = std::fs::read_to_string(&abs)
-        .or_else(|_| {
-            hunkweave_core::git::read_full_blob(&repo_root, Some("HEAD"), &rel_norm)
-                .map_err(|e| std::io::Error::other(e.to_string()))
-        })
-        .unwrap_or_default();
+    let source = hunkweave_core::git::read_repo_file_bounded(
+        &repo_root,
+        &rel_norm,
+        2 * 1024 * 1024,
+    )
+    .or_else(|_| hunkweave_core::git::read_full_blob(&repo_root, Some("HEAD"), &rel_norm))
+    .unwrap_or_default();
 
     let (ranges, source_kind) = hunkweave_ast::extract_fold_ranges(&rel_norm, &source);
     Ok(Json(FoldingResponse {

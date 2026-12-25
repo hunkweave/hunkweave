@@ -221,7 +221,7 @@ fn test_html_sanitizer_strips_svg_script_href_and_xlink_href() {
 fn csp_meta_matches_the_documented_policy() {
     assert_eq!(
         EXPLAIN_CSP_META,
-        r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none';">"#
+        r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none';">"#
     );
     assert!(sanitize_explain_html("<p>x</p>").contains(EXPLAIN_CSP_META));
 }

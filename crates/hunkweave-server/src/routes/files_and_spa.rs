@@ -372,6 +372,7 @@ pub struct CallSitesQuery {
 
 /// `GET /api/r/{review_id}/call-sites` — AST-backed blast-radius caller lookup for a symbol.
 pub async fn get_call_sites(
+    State(state): State<Arc<AppState>>,
     ReviewCtx(review): ReviewCtx,
     Query(query): Query<CallSitesQuery>,
 ) -> Result<Json<hunkweave_ast::SymbolCallSites>, ApiError> {
@@ -384,7 +385,8 @@ pub async fn get_call_sites(
         .iter()
         .find(|r| r.repo_id == query.repo_id)
         .ok_or_else(|| ApiError::bad_request(format!("unknown repository '{}'", query.repo_id)))?;
-    if hunkweave_core::noise::is_sensitive_path(&query.file_path, &[]) {
+    let globs = state.base_config.custom_sensitive_globs.clone();
+    if hunkweave_core::noise::is_sensitive_path(&query.file_path, &globs) {
         return Err(ApiError::forbidden("sensitive files cannot be scanned for call sites"));
     }
     let diff_files: std::collections::HashSet<String> = data
@@ -399,7 +401,14 @@ pub async fn get_call_sites(
     let symbol = query.symbol.clone();
 
     let result = tokio::task::spawn_blocking(move || {
-        hunkweave_ast::find_symbol_call_sites(&repo_root, &file_path, &symbol, &diff_files, 25)
+        hunkweave_ast::find_symbol_call_sites_with_globs(
+            &repo_root,
+            &file_path,
+            &symbol,
+            &diff_files,
+            25,
+            &globs,
+        )
     })
     .await
     .map_err(|err| ApiError::internal(format!("call-site lookup failed: {err}")))?;

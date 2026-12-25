@@ -887,6 +887,25 @@ pub fn find_symbol_call_sites(
     diff_files: &HashSet<String>,
     max_matches: usize,
 ) -> SymbolCallSites {
+    find_symbol_call_sites_with_globs(
+        repo_root,
+        def_rel_path,
+        symbol_name,
+        diff_files,
+        max_matches,
+        &[],
+    )
+}
+
+/// Same as `find_symbol_call_sites`, respecting user-configured `custom_sensitive_globs`.
+pub fn find_symbol_call_sites_with_globs(
+    repo_root: &Path,
+    def_rel_path: &str,
+    symbol_name: &str,
+    diff_files: &HashSet<String>,
+    max_matches: usize,
+    custom_sensitive_globs: &[String],
+) -> SymbolCallSites {
     let Some(ident) = extract_symbol_identifier(symbol_name) else {
         return SymbolCallSites {
             symbol: symbol_name.trim().to_string(),
@@ -911,7 +930,7 @@ pub fn find_symbol_call_sites(
             continue;
         };
         let rel_path = normalize_rel_path(&rel_raw.to_string_lossy());
-        if hunkweave_core::noise::is_sensitive_path(&rel_path, &[]) {
+        if hunkweave_core::noise::is_sensitive_path(&rel_path, custom_sensitive_globs) {
             continue;
         }
         let Ok(content) = fs::read_to_string(&path) else {
@@ -1098,6 +1117,15 @@ fn collect_repo_git_churn(repo_root: &Path) -> HashMap<String, usize> {
 
 /// Extracts a high-level module map with static inter-module edges and recent git churn heat.
 pub fn extract_repo_map(repo_root: &Path, max_files: usize) -> RepoMap {
+    extract_repo_map_with_globs(repo_root, max_files, &[])
+}
+
+/// Same as `extract_repo_map`, respecting user-configured `custom_sensitive_globs`.
+pub fn extract_repo_map_with_globs(
+    repo_root: &Path,
+    max_files: usize,
+    custom_sensitive_globs: &[String],
+) -> RepoMap {
     let repo_name = repo_root
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -1120,7 +1148,7 @@ pub fn extract_repo_map(repo_root: &Path, max_files: usize) -> RepoMap {
             continue;
         };
         let rel = normalize_rel_path(&rel_raw.to_string_lossy());
-        if hunkweave_core::noise::is_sensitive_path(&rel, &[]) {
+        if hunkweave_core::noise::is_sensitive_path(&rel, custom_sensitive_globs) {
             continue;
         }
         let mod_id = module_id_for_rel_path(&rel);

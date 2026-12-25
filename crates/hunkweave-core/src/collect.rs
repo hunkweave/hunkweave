@@ -404,7 +404,7 @@ pub fn collect_unfiltered_review_data(
     })
 }
 
-fn parse_context_item_path_and_line(name: &str) -> (String, usize) {
+pub fn parse_context_item_path_and_line(name: &str) -> (String, usize) {
     let trimmed = name.trim();
     let without_prefix = trimmed
         .strip_prefix("File (current buffer): ")
@@ -745,5 +745,13 @@ mod tests {
             NoiseClass::HandWritten,
             FileRole::Source
         ));
+    }
+
+    #[test]
+    fn parse_context_item_strips_saved_file_prefix_for_sensitive_guard() {
+        let (path, line) = parse_context_item_path_and_line("File (saved file): id_rsa:12-20");
+        assert_eq!(path, "id_rsa");
+        assert_eq!(line, 12);
+        assert!(crate::noise::is_sensitive_path(&path, &[]));
     }
 }
