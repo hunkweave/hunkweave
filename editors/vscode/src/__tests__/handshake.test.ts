@@ -46,6 +46,11 @@ describe("rewriteWebviewHtml", () => {
     expect(out).toContain('src="vscode-webview://host/assets/index.js"');
     expect(out).toContain('href="vscode-webview://host/assets/index.css"');
     expect(out).toContain("Content-Security-Policy");
+    expect(out).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    const nonceMatch = /script-src[^;]*'nonce-([^']+)'/.exec(out);
+    expect(nonceMatch).not.toBeNull();
+    expect(out).toContain(`<script nonce="${nonceMatch![1]}">window.__HUNKWEAVE_INITIAL_PATH__`);
+    expect(out).toContain(`<script nonce="${nonceMatch![1]}">window.__HUNKWEAVE_INITIAL_THEME__`);
     expect(out).toContain("\\u003c/script>");
     expect(out).toContain('window.__HUNKWEAVE_INITIAL_THEME__ = "dark"');
   });

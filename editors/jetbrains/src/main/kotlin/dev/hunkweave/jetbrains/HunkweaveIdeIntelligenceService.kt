@@ -624,27 +624,91 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
     )
 
     companion object {
-        private val SCRIPT_STYLE_RE = Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>")
-        private val EVENT_ATTR_RE = Regex("(?i)\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)")
-        private val PSI_LINK_RE = Regex("(?is)<a\\b[^>]*href\\s*=\\s*['\"]psi_element://([^'\"]*)['\"][^>]*>(.*?)</a>")
-        private val JS_HREF_RE = Regex("(?i)href\\s*=\\s*['\"]javascript:[^'\"]*['\"]")
+        private val DROP_CONTAINER_RE = Regex(
+            "(?is)<(script|style|iframe|object|embed|svg|math|template|form)\\b[^>]*>.*?(</\\1\\s*>|$)"
+        )
+        private val ANY_TAG_RE = Regex("(?s)<(/?)([a-zA-Z][a-zA-Z0-9-]*)\\b([^>]*)>")
+        private val HREF_ATTR_RE = Regex("(?is)\\bhref\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))")
+        private val NUMERIC_ENTITY_RE = Regex("&#(x?[0-9a-fA-F]+);")
         private val TAG_RE = Regex("(?s)<[^>]+>")
         private val WS_RE = Regex("\\s+")
+        private val ALLOWED_DOC_TAGS = setOf(
+            "p", "div", "span", "br", "hr", "pre", "code",
+            "b", "strong", "i", "em", "u", "s", "sub", "sup",
+            "ul", "ol", "li", "dl", "dt", "dd",
+            "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+            "a", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"
+        )
+
+        private fun escapeHtmlAttr(value: String): String =
+            value
+                .replace("&", "&amp;")
+                .replace("\"", "&quot;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+
+        private fun decodeHtmlEntities(value: String): String {
+            var decoded = value
+                .replace("&amp;", "&", ignoreCase = true)
+                .replace("&lt;", "<", ignoreCase = true)
+                .replace("&gt;", ">", ignoreCase = true)
+                .replace("&quot;", "\"", ignoreCase = true)
+                .replace("&#39;", "'")
+                .replace("&apos;", "'", ignoreCase = true)
+                .replace("&nbsp;", " ", ignoreCase = true)
+            decoded = NUMERIC_ENTITY_RE.replace(decoded) { m ->
+                val raw = m.groupValues[1]
+                val code = if (raw.startsWith("x", ignoreCase = true)) {
+                    raw.substring(1).toIntOrNull(16)
+                } else {
+                    raw.toIntOrNull(10)
+                }
+                if (code != null && code in 1..0x10FFFF) {
+                    String(Character.toChars(code))
+                } else {
+                    ""
+                }
+            }
+            return decoded
+        }
 
         internal fun sanitizeDocHtml(raw: String): String {
-            var cleaned = SCRIPT_STYLE_RE.replace(raw, "")
-            cleaned = PSI_LINK_RE.replace(cleaned) { match ->
-                val target = match.groupValues[1]
-                    .replace("&", "&amp;")
-                    .replace("\"", "&quot;")
-                    .replace("<", "&lt;")
-                    .replace(">", "&gt;")
-                val label = match.groupValues[2]
-                "<a href=\"#\" data-psi-link=\"$target\">$label</a>"
+            val withoutContainers = DROP_CONTAINER_RE.replace(raw, "")
+            val sanitized = ANY_TAG_RE.replace(withoutContainers) { match ->
+                val isClose = match.groupValues[1] == "/"
+                val tag = match.groupValues[2].lowercase()
+                val attrs = match.groupValues[3]
+                if (tag !in ALLOWED_DOC_TAGS) {
+                    ""
+                } else if (isClose) {
+                    "</$tag>"
+                } else if (tag == "a") {
+                    val hrefMatch = HREF_ATTR_RE.find(attrs)
+                    val rawHref = hrefMatch?.let {
+                        it.groupValues[1].ifEmpty { it.groupValues[2].ifEmpty { it.groupValues[3] } }
+                    }.orEmpty()
+                    val decoded = decodeHtmlEntities(rawHref)
+                        .filter { it.code > 0x1f && it.code != 0x7f }
+                        .trim()
+                    when {
+                        decoded.startsWith("psi_element://", ignoreCase = true) -> {
+                            val target = decoded.substring("psi_element://".length)
+                            "<a href=\"#\" data-psi-link=\"${escapeHtmlAttr(target)}\">"
+                        }
+                        decoded == "#" ||
+                            decoded.startsWith("https://", ignoreCase = true) ||
+                            decoded.startsWith("http://", ignoreCase = true) -> {
+                            "<a href=\"${escapeHtmlAttr(decoded)}\">"
+                        }
+                        else -> "<a>"
+                    }
+                } else if (tag == "br" || tag == "hr") {
+                    "<$tag>"
+                } else {
+                    "<$tag>"
+                }
             }
-            cleaned = EVENT_ATTR_RE.replace(cleaned, "")
-            cleaned = JS_HREF_RE.replace(cleaned, "")
-            return cleaned.trim()
+            return sanitized.trim()
         }
 
         internal fun stripHtmlToPlain(raw: String): String {

@@ -23,6 +23,23 @@ class HunkweaveIdeIntelligenceServiceTest {
         assertTrue(sanitized.contains("data-psi-link=\"com.example.Foo\""))
         assertTrue(sanitized.contains(">Foo</a>"))
         assertTrue(sanitized.contains("Helpful docs"))
+
+        val bypassAttempt = """
+            <img/onerror="alert(1)" src=x>
+            <svg onload="alert(2)"><circle/></svg>
+            <iframe src="https://evil.example"></iframe>
+            <base href="https://evil.example/">
+            <a href="&#106;avascript:alert(3)">enc</a>
+            <script>unclosed()
+        """.trimIndent()
+        val cleaned = HunkweaveIdeIntelligenceService.sanitizeDocHtml(bypassAttempt)
+        assertFalse(cleaned.contains("<img"))
+        assertFalse(cleaned.contains("onerror"))
+        assertFalse(cleaned.contains("<svg"))
+        assertFalse(cleaned.contains("<iframe"))
+        assertFalse(cleaned.contains("<base"))
+        assertFalse(cleaned.contains("javascript:"))
+        assertFalse(cleaned.contains("unclosed"))
     }
 
     @Test

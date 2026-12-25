@@ -36,7 +36,10 @@ import org.cef.misc.StringRef
 import org.cef.network.CefRequest
 import org.cef.network.CefResponse
 import java.awt.BorderLayout
+import java.net.URI
 import java.nio.file.Path
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JComponent
@@ -137,6 +140,24 @@ class HunkweaveCockpitPanel(
 
         val client = jcef.jbCefClient
         val requestHandler = object : CefRequestHandlerAdapter() {
+            override fun onBeforeBrowse(
+                browser: CefBrowser?,
+                frame: CefFrame?,
+                request: CefRequest?,
+                userGesture: Boolean,
+                isRedirect: Boolean
+            ): Boolean {
+                val targetUrl = request?.url ?: return false
+                val allowed = targetUrl.startsWith("http://hunkweave.local/") ||
+                    targetUrl == "about:blank" ||
+                    targetUrl.startsWith("data:") ||
+                    targetUrl.startsWith("blob:")
+                if (!allowed) {
+                    log.warn("Blocked unexpected JCEF navigation to: $targetUrl")
+                }
+                return !allowed
+            }
+
             override fun getResourceRequestHandler(
                 cefBrowser: CefBrowser?,
                 frame: CefFrame?,
@@ -203,6 +224,11 @@ class HunkweaveCockpitPanel(
 
     private fun handleWebMessage(rawJson: String) {
         if (disposed.get()) return
+        val currentUrl = jcefBrowser?.cefBrowser?.url
+        if (currentUrl != null && !currentUrl.startsWith("http://hunkweave.local/")) {
+            log.warn("Ignoring JCEF bridge message from unexpected origin: $currentUrl")
+            return
+        }
         val msg: JsonObject = runCatching {
             JsonParser.parseString(rawJson).asJsonObject
         }.getOrElse { return }
@@ -764,22 +790,39 @@ class HunkweaveCockpitPanel(
     }
 
     private fun createStaticResourceHandler(url: String, bridgeCallJs: String): CefResourceHandler {
-        val rawPath = runCatching { java.net.URI.create(url).path }.getOrNull().orEmpty()
-        val relPath = rawPath.trimStart('/').ifEmpty { "index.html" }
-        val resourcePath = if (relPath.startsWith("r/")) "web/index.html" else "web/$relPath"
+        val resourcePath = normalizeStaticResourcePath(url)
         val loader = HunkweaveCockpitPanel::class.java.classLoader
-        val rawBytes = loader.getResourceAsStream(resourcePath)?.use { it.readBytes() }
-            ?: loader.getResourceAsStream("web/index.html")?.use { it.readBytes() }
+        val primaryBytes = resourcePath?.let { path ->
+            loader.getResourceAsStream(path)?.use { it.readBytes() }
+        }
+        val isExtensionlessRoute = resourcePath != null &&
+            !resourcePath.substringAfterLast('/').contains('.')
+        val effectiveResource = when {
+            primaryBytes != null -> resourcePath
+            isExtensionlessRoute -> "web/index.html"
+            else -> null
+        }
+        val rawBytes = when {
+            primaryBytes != null -> primaryBytes
+            effectiveResource == "web/index.html" ->
+                loader.getResourceAsStream("web/index.html")?.use { it.readBytes() }
+            else -> null
+        }
 
-        val effectiveResource = if (loader.getResource(resourcePath) != null) resourcePath else "web/index.html"
-        val bytes = if (rawBytes == null) {
+        var responseCsp: String? = null
+        val bytes = if (rawBytes == null || effectiveResource == null) {
             ByteArray(0)
         } else if (effectiveResource == "web/index.html") {
+            val nonceBytes = ByteArray(16).also(SECURE_RANDOM::nextBytes)
+            val nonce = Base64.getEncoder().encodeToString(nonceBytes)
+            val csp = "default-src 'none'; script-src 'self' 'nonce-$nonce' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none';"
+            responseCsp = csp
             val html = String(rawBytes, Charsets.UTF_8)
             val safeLiteral = gson.toJson(currentInitialPath).replace("<", "\\u003c")
             val themeLiteral = gson.toJson(currentIdeTheme()).replace("<", "\\u003c")
             val inject = """
-                <script>
+                <meta http-equiv="Content-Security-Policy" content="$csp">
+                <script nonce="$nonce">
                   window.__HUNKWEAVE_INITIAL_PATH__ = $safeLiteral;
                   window.__HUNKWEAVE_INITIAL_THEME__ = $themeLiteral;
                   window.__HUNKWEAVE_JETBRAINS_POST__ = function(msg) {
@@ -797,7 +840,7 @@ class HunkweaveCockpitPanel(
             rawBytes
         }
 
-        val mime = guessMimeType(effectiveResource)
+        val mime = effectiveResource?.let(::guessMimeType) ?: "application/octet-stream"
 
         return object : CefResourceHandlerAdapter() {
             private var offset = 0
@@ -819,6 +862,9 @@ class HunkweaveCockpitPanel(
                 }
                 response?.status = 200
                 response?.mimeType = mime
+                responseCsp?.let { csp ->
+                    response?.setHeaderByName("Content-Security-Policy", csp, true)
+                }
                 responseLength?.set(bytes.size)
             }
 
@@ -876,5 +922,23 @@ class HunkweaveCockpitPanel(
         streamCancels.clear()
         reviewIds.forEach(noteMarkers::removeReview)
         reviewIds.clear()
+    }
+
+    companion object {
+        private val SECURE_RANDOM = SecureRandom()
+
+        /** Normalizes a JCEF `http://hunkweave.local/` resource URL to a safe classpath path under `web/`. */
+        internal fun normalizeStaticResourcePath(url: String): String? {
+            if (url.contains('\u0000') || url.contains('\\')) return null
+            val rawPath = runCatching { URI.create(url).rawPath }.getOrNull() ?: return null
+            if (rawPath.contains('\u0000') || rawPath.contains('\\')) return null
+            val decoded = runCatching { java.net.URLDecoder.decode(rawPath, Charsets.UTF_8) }.getOrNull()
+                ?: return null
+            if (decoded.contains('\u0000') || decoded.contains('\\')) return null
+            val segments = decoded.split('/').filter { it.isNotEmpty() && it != "." }
+            if (segments.any { it == ".." }) return null
+            val relPath = if (segments.isEmpty()) "index.html" else segments.joinToString("/")
+            return if (relPath.startsWith("r/")) "web/index.html" else "web/$relPath"
+        }
     }
 }

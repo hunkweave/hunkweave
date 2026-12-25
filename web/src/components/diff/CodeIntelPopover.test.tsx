@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CodeIntelPopover } from "./CodeIntelPopover";
+import { CodeIntelPopover, sanitizeClientHtml } from "./CodeIntelPopover";
 import type { SymbolReviewContext } from "../../lib/symbolReviewContext";
 
 afterEach(() => {
@@ -106,5 +106,34 @@ describe("CodeIntelPopover (HOV-1..HOV-5)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Open in Dock" }));
     expect(onExplain).toHaveBeenCalledTimes(1);
+  });
+
+  it("strictly allowlist-sanitizes hover HTML against XSS bypasses", () => {
+    const dirty = [
+      '<p style="position:fixed;inset:0">Safe <code>doc</code></p>',
+      '<a data-psi-link="crate::Foo" href="javascript:alert(1)">Foo</a>',
+      '<a href="https://doc.rust-lang.org/std/" onclick="evil()">Rust</a>',
+      '<img/onerror="alert(1)" src=x>',
+      '<svg onload="alert(1)"><a xlink:href="javascript:alert(2)">x</a></svg>',
+      '<template><script>alert(3)</script></template>',
+      '<base href="https://evil.example/">',
+      '<form action="javascript:alert(4)"><button formaction="javascript:alert(5)">go</button></form>',
+    ].join("");
+    const clean = sanitizeClientHtml(dirty);
+    expect(clean).toContain("<code>doc</code>");
+    expect(clean).not.toContain("style=");
+    expect(clean).not.toContain("javascript:");
+    expect(clean).not.toContain("onclick");
+    expect(clean).not.toContain("onerror");
+    expect(clean).not.toContain("<img");
+    expect(clean).not.toContain("<svg");
+    expect(clean).not.toContain("<template");
+    expect(clean).not.toContain("<script");
+    expect(clean).not.toContain("<base");
+    expect(clean).not.toContain("<form");
+    expect(clean).toContain('data-psi-link="crate::Foo"');
+    expect(clean).toContain('href="#"');
+    expect(clean).toContain('href="https://doc.rust-lang.org/std/"');
+    expect(clean).toContain('rel="noopener noreferrer"');
   });
 });

@@ -46,27 +46,79 @@ export interface CodeIntelPopoverProps {
   onMouseLeave?: () => void;
 }
 
-/** Strips unsafe HTML tags/attrs while keeping `data-psi-link` and safe `http(s)://` hrefs. */
-function sanitizeClientHtml(raw: string): string {
+const ALLOWED_DOC_TAGS = new Set([
+  "p", "div", "span", "br", "hr", "pre", "code",
+  "b", "strong", "i", "em", "u", "s", "sub", "sup",
+  "ul", "ol", "li", "dl", "dt", "dd",
+  "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+  "a", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote",
+]);
+
+const DROPPED_DOC_TAGS = new Set([
+  "script", "style", "iframe", "object", "embed", "svg", "math",
+  "template", "base", "form", "input", "button", "textarea", "select",
+  "link", "meta", "img",
+]);
+
+/** Strictly sanitizes hover HTML using a tag/attribute allowlist while preserving safe links. */
+export function sanitizeClientHtml(raw: string): string {
   if (typeof DOMParser === "undefined") {
     return raw.replace(/<[^>]+>/g, " ").trim();
   }
   const doc = new DOMParser().parseFromString(raw, "text/html");
-  doc.querySelectorAll("script,style,iframe,object,embed,link,meta").forEach((el) => el.remove());
-  doc.querySelectorAll("*").forEach((el) => {
-    for (const attr of [...el.attributes]) {
-      const name = attr.name.toLowerCase();
-      if (name.startsWith("on")) {
-        el.removeAttribute(attr.name);
-      } else if (name === "href" || name === "src") {
-        const val = attr.value.trim();
-        const isSafe =
-          val === "#" || /^https?:\/\//i.test(val) || (name === "href" && el.hasAttribute("data-psi-link"));
-        if (!isSafe) el.removeAttribute(attr.name);
+  const out = doc.createElement("div");
+
+  const copySafe = (srcNode: Node, targetParent: Node) => {
+    if (srcNode.nodeType === Node.TEXT_NODE) {
+      targetParent.appendChild(doc.createTextNode(srcNode.textContent ?? ""));
+      return;
+    }
+    if (srcNode.nodeType !== Node.ELEMENT_NODE) return;
+    const el = srcNode as Element;
+    const tag = el.tagName.toLowerCase();
+    if (DROPPED_DOC_TAGS.has(tag)) return;
+
+    if (!ALLOWED_DOC_TAGS.has(tag)) {
+      // Unwrap unknown benign tags by keeping only sanitized children.
+      for (const child of [...el.childNodes]) {
+        copySafe(child, targetParent);
+      }
+      return;
+    }
+
+    const clean = doc.createElement(tag);
+    if (tag === "a") {
+      const psiLink = el.getAttribute("data-psi-link")?.trim();
+      const rawHref = el.getAttribute("href")?.trim() ?? "";
+      if (psiLink) {
+        clean.setAttribute("data-psi-link", psiLink);
+        clean.setAttribute("href", "#");
+      } else if (rawHref === "#" || /^https?:\/\//i.test(rawHref)) {
+        clean.setAttribute("href", rawHref);
+        if (/^https?:\/\//i.test(rawHref)) {
+          clean.setAttribute("rel", "noopener noreferrer");
+        }
+      }
+    } else if (tag === "td" || tag === "th") {
+      for (const attr of ["colspan", "rowspan"] as const) {
+        const val = el.getAttribute(attr);
+        if (val && /^\d+$/.test(val.trim())) {
+          const n = Math.max(1, Math.min(20, Number.parseInt(val.trim(), 10)));
+          clean.setAttribute(attr, String(n));
+        }
       }
     }
-  });
-  return doc.body.innerHTML;
+
+    for (const child of [...el.childNodes]) {
+      copySafe(child, clean);
+    }
+    targetParent.appendChild(clean);
+  };
+
+  for (const child of [...doc.body.childNodes]) {
+    copySafe(child, out);
+  }
+  return out.innerHTML;
 }
 
 /**

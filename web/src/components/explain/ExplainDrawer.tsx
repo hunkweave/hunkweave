@@ -1377,7 +1377,10 @@ export function ExplainDrawer({
                     title="Explain Selection Interactive Widget"
                     sandbox="allow-scripts"
                     referrerPolicy="no-referrer"
-                    {...(payload.widget_url && (!isIdeHost() || !payload.sanitized_html)
+                    {...(payload.widget_url &&
+                    payload.widget_url.startsWith("/") &&
+                    !payload.widget_url.startsWith("//") &&
+                    (!isIdeHost() || !payload.sanitized_html)
                       ? { src: payload.widget_url }
                       : { srcDoc: payload.sanitized_html ?? undefined })}
                     style={{ height: `${iframeHeight}px` }}

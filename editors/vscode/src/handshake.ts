@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 export interface HeadlessHandshake {
   api_version: number;
   server_version: string;
@@ -99,9 +101,10 @@ export function rewriteWebviewHtml(
   initialPath: string,
   initialTheme?: "light" | "dark"
 ): string {
+  const nonce = crypto.randomBytes(16).toString("base64");
   const csp = [
     `default-src 'none'`,
-    `script-src ${cspSource} 'unsafe-inline' 'wasm-unsafe-eval'`,
+    `script-src ${cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'`,
     `style-src ${cspSource} 'unsafe-inline'`,
     `img-src ${cspSource} data: blob:`,
     `font-src ${cspSource} data:`,
@@ -118,11 +121,11 @@ export function rewriteWebviewHtml(
   );
 
   const themeScript = initialTheme
-    ? `\n    <script>window.__HUNKWEAVE_INITIAL_THEME__ = ${safeJsonScriptLiteral(initialTheme)};</script>`
+    ? `\n    <script nonce="${nonce}">window.__HUNKWEAVE_INITIAL_THEME__ = ${safeJsonScriptLiteral(initialTheme)};</script>`
     : "";
   const injection = [
     `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
-    `<script>window.__HUNKWEAVE_INITIAL_PATH__ = ${safeJsonScriptLiteral(initialPath)};</script>${themeScript}`,
+    `<script nonce="${nonce}">window.__HUNKWEAVE_INITIAL_PATH__ = ${safeJsonScriptLiteral(initialPath)};</script>${themeScript}`,
   ].join("\n    ");
 
   if (rewritten.includes("</head>")) {

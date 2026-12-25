@@ -253,14 +253,20 @@ function parseApiError(status: number, bodyText: string): HttpError {
 }
 
 function handleHostMessage(event: MessageEvent<unknown>): void {
-  // Ignore messages sent by untrusted child frames when the browser reports a source.
-  if (
-    typeof window !== "undefined" &&
-    event.source !== null &&
-    event.source !== window &&
-    event.source !== window.parent
-  ) {
-    return;
+  // Ignore messages sent by untrusted child frames or unexpected origins.
+  if (typeof window !== "undefined") {
+    if (event.source !== null && event.source !== window && event.source !== window.parent) {
+      return;
+    }
+    const origin = typeof event.origin === "string" ? event.origin : "";
+    if (origin && origin !== "null") {
+      const sameOrigin = window.location?.origin && origin === window.location.origin;
+      const isAllowedIdeOrigin =
+        origin === "http://hunkweave.local" || origin.startsWith("vscode-webview://");
+      if (!sameOrigin && !isAllowedIdeOrigin) {
+        return;
+      }
+    }
   }
   const msg = event.data as Partial<HostMessage> | null;
   if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;

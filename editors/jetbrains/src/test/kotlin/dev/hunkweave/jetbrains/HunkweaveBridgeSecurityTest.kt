@@ -62,4 +62,14 @@ class HunkweaveBridgeSecurityTest {
             tmp.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun normalizeStaticResourcePathBlocksClasspathTraversal() {
+        assertEquals("web/index.html", HunkweaveCockpitPanel.normalizeStaticResourcePath("http://hunkweave.local/"))
+        assertEquals("web/index.html", HunkweaveCockpitPanel.normalizeStaticResourcePath("http://hunkweave.local/r/rv-1"))
+        assertEquals("web/assets/app.js", HunkweaveCockpitPanel.normalizeStaticResourcePath("http://hunkweave.local/assets/app.js"))
+        assertNull(HunkweaveCockpitPanel.normalizeStaticResourcePath("http://hunkweave.local/../META-INF/plugin.xml"))
+        assertNull(HunkweaveCockpitPanel.normalizeStaticResourcePath("http://hunkweave.local/%2e%2e/META-INF/plugin.xml"))
+        assertNull(HunkweaveCockpitPanel.normalizeStaticResourcePath("http://hunkweave.local/assets\\..\\plugin.xml"))
+    }
 }
