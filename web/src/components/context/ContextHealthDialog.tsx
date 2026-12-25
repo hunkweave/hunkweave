@@ -269,7 +269,7 @@ export function ContextHealthDialog({
                   type="button"
                   disabled={syncing}
                   onClick={() => void handleSync()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
                 >
                   <IconSparkles className="h-3.5 w-3.5" />
                   <span>{syncing ? "Drafting…" : "Draft update"}</span>

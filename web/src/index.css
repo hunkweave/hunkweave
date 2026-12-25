@@ -20,6 +20,7 @@
 
   /* Default accent: Ocean Cobalt (Light) */
   --hw-accent: #0369a1;
+  --hw-accent-hover: #075985;
   --hw-accent-soft: #e0f2fe;
   --hw-accent-text: #075985;
   --hw-accent-btn-text: #ffffff;
@@ -44,6 +45,7 @@
 
   /* Default accent: Ocean Cobalt (Dark) */
   --hw-accent: #38bdf8;
+  --hw-accent-hover: #7dd3fc;
   --hw-accent-soft: rgba(56, 189, 248, 0.16);
   --hw-accent-text: #7dd3fc;
   --hw-accent-btn-text: #082f49;
@@ -52,12 +54,14 @@
 /* 5 selectable high-contrast non-purple accent palettes */
 :root[data-accent="cobalt"] {
   --hw-accent: #0369a1;
+  --hw-accent-hover: #075985;
   --hw-accent-soft: #e0f2fe;
   --hw-accent-text: #075985;
   --hw-accent-btn-text: #ffffff;
 }
 :root.dark[data-accent="cobalt"] {
   --hw-accent: #38bdf8;
+  --hw-accent-hover: #7dd3fc;
   --hw-accent-soft: rgba(56, 189, 248, 0.16);
   --hw-accent-text: #7dd3fc;
   --hw-accent-btn-text: #082f49;
@@ -65,12 +69,14 @@
 
 :root[data-accent="teal"] {
   --hw-accent: #0f766e;
+  --hw-accent-hover: #115e59;
   --hw-accent-soft: #ccfbf1;
   --hw-accent-text: #115e59;
   --hw-accent-btn-text: #ffffff;
 }
 :root.dark[data-accent="teal"] {
   --hw-accent: #2dd4bf;
+  --hw-accent-hover: #5eead4;
   --hw-accent-soft: rgba(45, 212, 191, 0.16);
   --hw-accent-text: #99f6e4;
   --hw-accent-btn-text: #042f2e;
@@ -78,12 +84,14 @@
 
 :root[data-accent="royal"] {
   --hw-accent: #1d4ed8;
+  --hw-accent-hover: #1e40af;
   --hw-accent-soft: #dbeafe;
   --hw-accent-text: #1e40af;
   --hw-accent-btn-text: #ffffff;
 }
 :root.dark[data-accent="royal"] {
   --hw-accent: #60a5fa;
+  --hw-accent-hover: #93c5fd;
   --hw-accent-soft: rgba(96, 165, 250, 0.16);
   --hw-accent-text: #bfdbfe;
   --hw-accent-btn-text: #0c1a38;
@@ -91,12 +99,14 @@
 
 :root[data-accent="copper"] {
   --hw-accent: #b45309;
+  --hw-accent-hover: #92400e;
   --hw-accent-soft: #fef3c7;
   --hw-accent-text: #92400e;
   --hw-accent-btn-text: #ffffff;
 }
 :root.dark[data-accent="copper"] {
   --hw-accent: #f59e0b;
+  --hw-accent-hover: #fbbf24;
   --hw-accent-soft: rgba(245, 158, 11, 0.18);
   --hw-accent-text: #fde68a;
   --hw-accent-btn-text: #1c1003;
@@ -104,12 +114,14 @@
 
 :root[data-accent="graphite"] {
   --hw-accent: #18181b;
+  --hw-accent-hover: #3f3f46;
   --hw-accent-soft: #e4e4e7;
   --hw-accent-text: #18181b;
   --hw-accent-btn-text: #ffffff;
 }
 :root.dark[data-accent="graphite"] {
   --hw-accent: #f4f4f5;
+  --hw-accent-hover: #d4d4d8;
   --hw-accent-soft: rgba(244, 244, 245, 0.14);
   --hw-accent-text: #fafafa;
   --hw-accent-btn-text: #09090b;
@@ -204,12 +216,6 @@ dialog.ds-dialog::backdrop {
   --xy-background-color-default: #0f172a;
 }
 
-html.dark body,
-html.dark #root {
-  background-color: #020617;
-  color: #e2e8f0;
-}
-
 html.dark dialog.ds-dialog {
   border-color: #334155;
   background: #0f172a;
@@ -228,6 +234,7 @@ html.dark .ds-popover {
   box-shadow: 0 18px 36px rgb(0 0 0 / 0.5);
 }
 
+@layer components {
 /* Dark theme overrides for neutral slate surfaces, borders, text, and diff highlights. */
 html.dark .bg-white,
 html.dark .bg-white\/95,
@@ -510,6 +517,7 @@ html.dark .text-violet-600 {
 
 html.dark .border-violet-200 {
   border-color: rgb(139 92 246 / 0.38);
+}
 }
 
 html.dark input:not([type="checkbox"]):not([type="radio"]),

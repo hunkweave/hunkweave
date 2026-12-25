@@ -235,7 +235,12 @@ export function ExplainDrawer({
           onClick={() => void copyAuthCmd(auth.loginCommand)}
           className="shrink-0 rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-[11px] text-amber-900 hover:bg-amber-100"
         >
-          {copiedAuthCmd === auth.loginCommand ? "Copied ✓" : `Copy \`${auth.loginCommand}\``}
+          {copiedAuthCmd === auth.loginCommand ? (
+            <span className="inline-flex items-center gap-1">
+              <span>Copied</span>
+              <IconCheck className="h-3 w-3" />
+            </span>
+          ) : `Copy \`${auth.loginCommand}\``}
         </button>
       </div>
     );
@@ -618,7 +623,7 @@ export function ExplainDrawer({
                 onClick={onSelectSummaryPanel}
                 className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition ${
                   isSummaryView
-                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-white shadow-2xs"
+                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
                     : "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-600 hover:bg-[var(--hw-card)] hover:text-slate-900"
                 }`}
               >
@@ -627,7 +632,7 @@ export function ExplainDrawer({
                   <span
                     aria-hidden="true"
                     className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
-                      isSummaryView ? "bg-white" : "bg-emerald-500"
+                      isSummaryView ? "bg-[var(--hw-accent-btn-text)]" : "bg-emerald-500"
                     }`}
                   />
                 )}
@@ -642,7 +647,7 @@ export function ExplainDrawer({
                 onClick={onSelectWalkthroughPanel}
                 className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition ${
                   isWalkthroughView
-                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-white shadow-2xs"
+                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
                     : "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-600 hover:bg-[var(--hw-card)] hover:text-slate-900"
                 }`}
               >
@@ -651,7 +656,7 @@ export function ExplainDrawer({
                   <span
                     aria-hidden="true"
                     className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
-                      isWalkthroughView ? "bg-white" : "bg-emerald-500"
+                      isWalkthroughView ? "bg-[var(--hw-accent-btn-text)]" : "bg-emerald-500"
                     }`}
                   />
                 )}
@@ -672,7 +677,7 @@ export function ExplainDrawer({
                   onClick={() => onModeChange(tab.mode)}
                   className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition ${
                     active
-                      ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-white shadow-2xs"
+                      ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
                       : "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-600 hover:bg-[var(--hw-card)] hover:text-slate-900"
                   }`}
                 >
@@ -681,7 +686,7 @@ export function ExplainDrawer({
                     <span
                       aria-hidden="true"
                       className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
-                        active ? "bg-white" : "bg-emerald-500"
+                        active ? "bg-[var(--hw-accent-btn-text)]" : "bg-emerald-500"
                       }`}
                     />
                   )}
@@ -694,7 +699,7 @@ export function ExplainDrawer({
               type="button"
               disabled={summaryLoading}
               onClick={onRegenerateSummary}
-              className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+              className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
             >
               {summaryLoading
                 ? "Summarizing…"
@@ -707,7 +712,7 @@ export function ExplainDrawer({
               type="button"
               disabled={walkthroughLoading}
               onClick={() => onRunWalkthrough(walkthroughScope)}
-              className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+              className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
             >
               {walkthroughLoading ? "Mapping…" : walkthroughData ? "Refresh" : "Generate"}
             </button>
@@ -717,7 +722,7 @@ export function ExplainDrawer({
                 type="button"
                 disabled={!selection || loading}
                 onClick={triggerPrimaryRun}
-                className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+                className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
               >
                 {runButtonLabel}
               </button>
@@ -892,7 +897,7 @@ export function ExplainDrawer({
                             <span
                               className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold ${
                                 active
-                                  ? "bg-[var(--hw-accent)] text-white"
+                                  ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                                   : "bg-[var(--hw-subtle)] text-slate-600"
                               }`}
                             >
@@ -947,7 +952,7 @@ export function ExplainDrawer({
                 <button
                   type="button"
                   onClick={onRegenerateSummary}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)]"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)]"
                 >
                   <IconFileSummary className="h-3.5 w-3.5" />
                   <span>Summarize file</span>
@@ -1050,7 +1055,7 @@ export function ExplainDrawer({
             {askTurns.map((turn) =>
               turn.role === "user" ? (
                 <div key={turn.id} className="flex justify-end">
-                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-[var(--hw-accent)] px-3.5 py-2 text-xs leading-relaxed text-white shadow-2xs">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-[var(--hw-accent)] px-3.5 py-2 text-xs leading-relaxed text-[var(--hw-accent-btn-text)] shadow-2xs">
                     {turn.content}
                   </div>
                 </div>
@@ -1193,7 +1198,7 @@ export function ExplainDrawer({
                   <button
                     type="submit"
                     disabled={!selection || !chatInput.trim() || isAskStreaming}
-                    className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
+                    className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
                   >
                     Send
                   </button>
@@ -1368,8 +1373,8 @@ export function ExplainDrawer({
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                       Sandboxed Interactive Widget
                     </span>
-                    <span className="font-mono text-[11px] text-slate-500">
-                      sandbox="allow-scripts"
+                    <span className="text-[11px] text-slate-500">
+                      Isolated preview
                     </span>
                   </div>
                   <iframe
@@ -1412,7 +1417,7 @@ export function ExplainDrawer({
                   <button
                     type="submit"
                     disabled={!followUpInput.trim() || loading}
-                    className="shrink-0 rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+                    className="shrink-0 rounded bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
                   >
                     Send follow-up
                   </button>

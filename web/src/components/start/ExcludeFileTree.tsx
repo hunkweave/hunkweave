@@ -10,7 +10,7 @@ interface ExcludeFileTreeProps {
   onToggleFolder: (folder: FolderNode<PreviewFileItem>, exclude: boolean) => void;
   onOnlyFile?: (file: PreviewFileItem) => void;
   onSetAllExcluded?: (excludeAll: boolean) => void;
-  onInspectFile: (file: PreviewFileItem) => void;
+  onInspectFile?: (file: PreviewFileItem) => void;
 }
 
 function FolderCheckbox({
@@ -146,7 +146,7 @@ export function ExcludeFileTree({
         <div
           style={{ paddingLeft: `${padLeft + 18}px` }}
           className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs ${
-            file.excluded ? "bg-slate-100/80 text-slate-400" : "bg-white text-slate-800 hover:bg-sky-50/50"
+            file.excluded ? "bg-slate-100/80 text-slate-400" : "bg-[var(--hw-card)] text-slate-800 hover:bg-[var(--hw-accent-soft)]/50"
           }`}
         >
           <input
@@ -156,23 +156,34 @@ export function ExcludeFileTree({
             onChange={() => onToggleFile(file)}
           />
           <IconFile className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <button
-            type="button"
-            onClick={() => onInspectFile(file)}
-            title={`Click to view diff of ${file.rel_path}`}
-            className={`min-w-0 flex-1 truncate text-left font-mono hover:text-sky-700 hover:underline ${
-              file.excluded ? "line-through" : ""
-            }`}
-          >
-            {node.name}
-          </button>
+          {onInspectFile ? (
+            <button
+              type="button"
+              onClick={() => onInspectFile(file)}
+              title={`Click to view diff of ${file.rel_path}`}
+              className={`min-w-0 flex-1 truncate text-left font-mono hover:text-[var(--hw-accent-text)] hover:underline ${
+                file.excluded ? "line-through" : ""
+              }`}
+            >
+              {node.name}
+            </button>
+          ) : (
+            <span
+              title={file.rel_path}
+              className={`min-w-0 flex-1 truncate text-left font-mono ${
+                file.excluded ? "line-through" : ""
+              }`}
+            >
+              {node.name}
+            </span>
+          )}
           {onOnlyFile && (
             <button
               type="button"
               onClick={() => onOnlyFile(file)}
               aria-label={`Only ${file.rel_path}`}
               title={`Review only ${file.rel_path} (exclude all other files)`}
-              className="shrink-0 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-800"
+              className="shrink-0 rounded border border-slate-200 bg-[var(--hw-card)] px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:border-[var(--hw-accent)] hover:bg-[var(--hw-accent-soft)] hover:text-[var(--hw-accent-text)]"
             >
               Only
             </button>

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import type { Chapter, ChapterEdge, RiskLevel } from "../../types/api";
 import {
+  IconCheck,
   IconColumns,
   IconCrosshair,
   IconFit,
@@ -306,8 +307,9 @@ function StoryFlowView({
                   <span className="font-mono text-[11px] font-semibold text-slate-500">#{ch.order}</span>
                   <div className="flex items-center gap-1.5">
                     {done && (
-                      <span className="rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5 text-[10px] font-medium text-emerald-700">
-                        ✓ Done
+                      <span className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1 py-0.5 text-[10px] font-medium text-emerald-700">
+                        <IconCheck className="h-2.5 w-2.5" />
+                        <span>Done</span>
                       </span>
                     )}
                     <span

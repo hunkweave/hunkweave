@@ -136,7 +136,7 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
                   setMinimapEnabled(next);
                   writePref("minimap", next ? "on" : "off");
                 }}
-                className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
               />
             </label>
 
@@ -200,7 +200,7 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
                   setRibbonFullFile(next);
                   writePref("ribbonFullFile", next ? "on" : "off");
                 }}
-                className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
               />
             </label>
 
@@ -269,7 +269,7 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
                   setMarkdownPreview(next);
                   writePref("markdownPreview", next ? "on" : "off");
                 }}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
               />
             </label>
           </section>

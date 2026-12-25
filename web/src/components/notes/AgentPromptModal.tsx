@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReviewNote } from "../../types/api";
 import type { ForkContextPreview } from "../../types/start";
 import { Dialog } from "../ui/Dialog";
+import { IconCheck } from "../ui/Icons";
 
 export interface AgentPromptModalProps {
   open: boolean;
@@ -430,7 +431,10 @@ export function AgentPromptModal({
                     : "Markdown Review Export"}
                 </span>
                 {copied && (
-                  <span className="font-medium text-emerald-700">Copied to clipboard ✓</span>
+                  <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                    <span>Copied to clipboard</span>
+                    <IconCheck className="h-3.5 w-3.5" />
+                  </span>
                 )}
               </div>
               <textarea
@@ -472,7 +476,7 @@ export function AgentPromptModal({
             type="button"
             disabled={busy}
             onClick={() => void handleCopyAgentPrompt()}
-            className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+            className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
           >
             {agentProvider ? `Copy All Fix Notes for ${agentProvider} CLI` : "Copy Agent Fix Prompt"}
           </button>

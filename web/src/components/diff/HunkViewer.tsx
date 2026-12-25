@@ -55,8 +55,9 @@ import { lineOfNode, renderCodeContent, useNearViewport } from "./diffCodeRender
 import { HunkFoldedBody, RAW_DIFF_PAGE } from "./HunkFoldedBody";
 import { HunkNotesSection } from "./HunkNotesSection";
 import { RibbonDiffView } from "./RibbonDiffView";
+import { SelectionActionToolbar } from "./SelectionActionToolbar";
 import { ThreeWayDiffView } from "./ThreeWayDiffView";
-import { IconChevronDown, IconChevronRight, IconChevronUp, IconComment, IconCopy, IconCrosshair, IconExpandAll, IconListOrdered, IconSparkles, IconX } from "../ui/Icons";
+import { IconChevronDown, IconChevronRight, IconChevronUp, IconCrosshair, IconExpandAll, IconSparkles, IconX } from "../ui/Icons";
 
 export type { DiffViewMode };
 
@@ -1352,7 +1353,7 @@ export const HunkViewer = memo(function HunkViewer({
                                 title={walkStep!.title}
                                 className={`inline-flex h-4 w-4 items-center justify-center rounded-full font-sans text-[9px] font-bold ${
                                   isWalkActive
-                                    ? "bg-[var(--hw-accent)] text-white"
+                                    ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                                     : "border border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] text-slate-600"
                                 }`}
                               >
@@ -1683,68 +1684,34 @@ export const HunkViewer = memo(function HunkViewer({
           </div>
           {canExpandDown && expandButton("down")}
           {selection && !file.is_sensitive && (
-            <div
-              role="toolbar"
-              aria-label="Selection actions"
-              style={{ position: "fixed", left: selection.x, top: selection.y }}
-              className="z-50 flex items-center gap-0.5 rounded-full border border-[var(--hw-border-strong)] bg-slate-900 px-1 py-1 text-xs text-white shadow-lg"
-            >
-              <button
-                type="button"
-                title="Explain selection"
-                onClick={() => triggerExplain(selection)}
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--hw-accent)] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-[var(--hw-accent-hover)]"
-              >
-                <IconSparkles className="h-3.5 w-3.5" />
-                <span>Explain selection</span>
-              </button>
-              {onExplainSelectionSlides && (
-                <button
-                  type="button"
-                  data-testid="selection-slides-btn"
-                  title="Explain selection as Black Box & Step-by-Step Slides"
-                  onClick={() => {
-                    const sel = selection;
-                    setSelection(null);
-                    onExplainSelectionSlides({
-                      repoId: file.repo_id,
-                      filePath: file.rel_path,
-                      contentHash: hunk.content_hash,
-                      startLine: sel.startLine,
-                      endLine: sel.endLine,
-                      selectedText: sel.text,
-                      chapterSummary: chapterSummary ?? null,
-                      symbolName: hunk.context_hint ?? null,
-                    });
-                  }}
-                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-slate-100 transition hover:bg-white/15"
-                >
-                  <IconListOrdered className="h-3.5 w-3.5" />
-                  <span>Slides</span>
-                </button>
-              )}
-              <button
-                type="button"
-                title="Add note on selection"
-                onClick={() => openComposer({ start: selection.startLine, end: selection.endLine })}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-slate-100 transition hover:bg-white/15"
-              >
-                <IconComment className="h-3.5 w-3.5" />
-                <span>Note</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Copy selection"
-                title="Copy selected code"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(selection.text).catch(() => undefined);
-                  setSelection(null);
-                }}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-slate-200 transition hover:bg-white/15 hover:text-white"
-              >
-                <IconCopy className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            <SelectionActionToolbar
+              x={selection.x}
+              y={selection.y}
+              onExplain={() => triggerExplain(selection)}
+              onExplainSlides={
+                onExplainSelectionSlides
+                  ? () => {
+                      const sel = selection;
+                      setSelection(null);
+                      onExplainSelectionSlides({
+                        repoId: file.repo_id,
+                        filePath: file.rel_path,
+                        contentHash: hunk.content_hash,
+                        startLine: sel.startLine,
+                        endLine: sel.endLine,
+                        selectedText: sel.text,
+                        chapterSummary: chapterSummary ?? null,
+                        symbolName: hunk.context_hint ?? null,
+                      });
+                    }
+                  : undefined
+              }
+              onNote={() => openComposer({ start: selection.startLine, end: selection.endLine })}
+              onCopy={() => {
+                void navigator.clipboard?.writeText(selection.text).catch(() => undefined);
+                setSelection(null);
+              }}
+            />
           )}
         </div>
       )}

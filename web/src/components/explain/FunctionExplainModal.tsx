@@ -101,7 +101,7 @@ export function FunctionExplainModal({
                   onClick={() => setPane("blackbox")}
                   className={`rounded px-2.5 py-1 font-medium transition ${
                     pane === "blackbox"
-                      ? "bg-[var(--hw-accent)] text-white"
+                      ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
@@ -114,7 +114,7 @@ export function FunctionExplainModal({
                   onClick={() => setPane("slides")}
                   className={`rounded px-2.5 py-1 font-medium transition ${
                     pane === "slides"
-                      ? "bg-[var(--hw-accent)] text-white"
+                      ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >

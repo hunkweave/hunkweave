@@ -8,7 +8,7 @@ import {
   TokenUsageBadge,
   type AnalysisWorkflowState,
 } from "../analysis/AnalysisProgressTree";
-import { IconChevronDown, IconChevronRight } from "../ui/Icons";
+import { IconCheck, IconChevronDown, IconChevronRight } from "../ui/Icons";
 
 export interface AppStatusBannersProps {
   closedByServer: boolean;
@@ -133,7 +133,7 @@ export function AppStatusBanners({
                   aria-expanded={workflowExpanded}
                   aria-label={workflowExpanded ? "Collapse workflow steps" : "Expand workflow steps"}
                   title="Show/hide workflow step tree"
-                  className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-700 hover:bg-sky-100"
+                  className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
                 >
                   {workflowExpanded ? (
                     <IconChevronDown className="h-3.5 w-3.5" />
@@ -141,7 +141,7 @@ export function AppStatusBanners({
                     <IconChevronRight className="h-3.5 w-3.5" />
                   )}
                 </button>
-                <span aria-hidden="true" className="inline-block h-2 w-2 animate-pulse rounded-full bg-sky-600" />
+                <span aria-hidden="true" className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--hw-accent)]" />
                 <span className="min-w-0 truncate font-medium">{progressText ?? "Starting story analysis…"}</span>
                 {workflow && <TokenUsageBadge usage={workflow.usage} />}
                 <ElapsedTimer startedAt={workflow?.startedAt ?? null} running={analysisRunning} />
@@ -174,7 +174,12 @@ export function AppStatusBanners({
                   className="rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-amber-900 hover:bg-amber-100"
                 >
                   {copiedCommand === analysisAuthError.loginCommand
-                    ? "Copied ✓"
+                    ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span>Copied</span>
+                        <IconCheck className="h-3 w-3" />
+                      </span>
+                    )
                     : `Copy \`${analysisAuthError.loginCommand}\``}
                 </button>
               )}
@@ -240,7 +245,12 @@ export function AppStatusBanners({
                   className="rounded border border-amber-300 bg-white px-2 py-0.5 font-mono text-amber-900 hover:bg-amber-100"
                 >
                   {copiedCommand === actionAuthError.loginCommand
-                    ? "Copied ✓"
+                    ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span>Copied</span>
+                        <IconCheck className="h-3 w-3" />
+                      </span>
+                    )
                     : `Copy \`${actionAuthError.loginCommand}\``}
                 </button>
               )}

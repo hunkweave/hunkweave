@@ -82,7 +82,7 @@ export function PeekDefinitionCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-accent-soft)]/50 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="rounded bg-[var(--hw-accent)] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-white">
+          <span className="rounded bg-[var(--hw-accent)] px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide text-[var(--hw-accent-btn-text)]">
             Peek
           </span>
           <span className="truncate font-mono text-[11px] font-semibold text-slate-900">
@@ -139,7 +139,7 @@ export function PeekDefinitionCard({
                 onClick={() => setSelectedIdx(i)}
                 className={`shrink-0 rounded px-2 py-0.5 font-mono text-[10px] transition ${
                   isSel
-                    ? "bg-[var(--hw-accent)] font-semibold text-white"
+                    ? "bg-[var(--hw-accent)] font-semibold text-[var(--hw-accent-btn-text)]"
                     : "border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-600 hover:text-slate-900"
                 }`}
               >

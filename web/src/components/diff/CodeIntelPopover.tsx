@@ -682,7 +682,7 @@ export function CodeIntelPopover({
           <button
             type="button"
             onClick={onExplain}
-            className="inline-flex items-center gap-1 rounded bg-[var(--hw-accent)] px-2 py-0.5 text-[10.5px] font-semibold text-white hover:bg-[var(--hw-accent-hover)]"
+            className="inline-flex items-center gap-1 rounded bg-[var(--hw-accent)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)]"
           >
             <IconSparkles className="h-3 w-3" />
             <span>Explain</span>

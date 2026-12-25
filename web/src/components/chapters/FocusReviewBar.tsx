@@ -283,7 +283,7 @@ export function FocusHeaderBar({
               type="button"
               aria-label="Toggle AI dock"
               aria-pressed={aiDockOpen}
-              title={aiDockOpen ? "Hide docked AI Copilot pane" : "Open docked AI Copilot pane"}
+              title={aiDockOpen ? "Hide docked AI Dock" : "Open docked AI Dock"}
               onClick={onToggleAiDock}
               className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
                 aiDockOpen
@@ -512,7 +512,7 @@ export function FocusCompleteCard({
         <button
           type="button"
           onClick={onExit}
-          className="rounded bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
+          className="rounded border border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] px-3 py-1.5 font-semibold text-[var(--hw-text)] transition hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
         >
           Exit focus mode
         </button>

@@ -648,7 +648,7 @@ export function RibbonDiffView({
                         <button
                           type="button"
                           onClick={() => onExpandFold?.(foldBefore.id)}
-                          className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                          className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
                         >
                           ⋯ {foldBefore.hiddenCount} unchanged {foldBefore.hiddenCount === 1 ? "line" : "lines"} ⋯
                         </button>
@@ -703,7 +703,7 @@ export function RibbonDiffView({
                   <button
                     type="button"
                     onClick={() => onExpandFold?.(trailingFold.id)}
-                    className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                    className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
                   >
                     ⋯ {trailingFold.hiddenCount} unchanged {trailingFold.hiddenCount === 1 ? "line" : "lines"} ⋯
                   </button>
@@ -863,7 +863,7 @@ export function RibbonDiffView({
                           type="button"
                           data-testid={`ribbon-fold-${foldBefore.id}`}
                           onClick={() => onExpandFold?.(foldBefore.id)}
-                          className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                          className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
                         >
                           ⋯ {foldBefore.hiddenCount} unchanged {foldBefore.hiddenCount === 1 ? "line" : "lines"} ⋯
                         </button>
@@ -986,7 +986,7 @@ export function RibbonDiffView({
                     type="button"
                     data-testid={`ribbon-fold-${trailingFold.id}`}
                     onClick={() => onExpandFold?.(trailingFold.id)}
-                    className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-sky-700 hover:bg-sky-50"
+                    className="flex h-[22px] w-full items-center justify-center border-y border-slate-200/80 bg-slate-50 px-2 font-sans text-[11px] font-medium text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
                   >
                     ⋯ {trailingFold.hiddenCount} unchanged {trailingFold.hiddenCount === 1 ? "line" : "lines"} ⋯
                   </button>

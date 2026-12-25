@@ -555,7 +555,7 @@ export function AnalysisProgressTree({
                         <span className="min-w-0 truncate font-semibold text-slate-600" title={col.title}>
                           {col.title}
                         </span>
-                        <span className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] px-1 py-0.2 font-medium text-[var(--hw-accent-text)]">
+                        <span className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] px-1 py-0.5 font-medium text-[var(--hw-accent-text)]">
                           Parallel
                         </span>
                       </div>

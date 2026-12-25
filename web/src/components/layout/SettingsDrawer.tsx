@@ -254,7 +254,7 @@ export function SettingsDrawer({
                     onClick={() => onChangeDiffSurface("web")}
                     className={`rounded px-2 py-1 font-medium transition ${
                       diffSurface === "web"
-                        ? "bg-[var(--hw-accent)] text-white shadow-2xs"
+                        ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -266,7 +266,7 @@ export function SettingsDrawer({
                     onClick={() => onChangeDiffSurface("native")}
                     className={`rounded px-2 py-1 font-medium transition ${
                       diffSurface === "native"
-                        ? "bg-[var(--hw-accent)] text-white shadow-2xs"
+                        ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -299,7 +299,7 @@ export function SettingsDrawer({
                     ribbonFullFile,
                   })
                 }
-                className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
               />
             </label>
 
@@ -371,7 +371,7 @@ export function SettingsDrawer({
                     ribbonFullFile: e.target.checked,
                   })
                 }
-                className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
               />
             </label>
 
@@ -427,7 +427,7 @@ export function SettingsDrawer({
                   aria-label="Hide whitespace changes"
                   checked={ignoreWhitespace}
                   onChange={onToggleIgnoreWhitespace}
-                  className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
                 />
               </label>
             )}
@@ -457,14 +457,14 @@ export function SettingsDrawer({
                 aria-label="Preview rendered Markdown"
                 checked={markdownPreview}
                 onChange={onToggleMarkdownPreview}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
               />
             </label>
           </section>
 
           <section className="space-y-3 border-t border-slate-200 pt-4">
             <div className="flex items-center gap-1.5">
-              <IconCpu className="h-3.5 w-3.5 text-sky-600" />
+              <IconCpu className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
               <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 AI Model (Explain &amp; Summary)
               </h3>
@@ -517,7 +517,7 @@ export function SettingsDrawer({
           <section className="space-y-3 border-t border-slate-200 pt-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <IconSparkles className="h-3.5 w-3.5 text-sky-600" />
+                <IconSparkles className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
                 <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                   Story Analysis
                 </h3>
@@ -532,7 +532,7 @@ export function SettingsDrawer({
                 {analysisRunning && (
                   <span
                     aria-hidden="true"
-                    className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-sky-600"
+                    className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--hw-accent)]"
                   />
                 )}
                 {analysisChip}
@@ -700,7 +700,6 @@ export function SettingsDrawer({
                             onToggleFolder={toggleFolder}
                             onOnlyFile={onlyFile}
                             onSetAllExcluded={setAllExcluded}
-                            onInspectFile={() => undefined}
                           />
                         </div>
                       )}
@@ -721,7 +720,7 @@ export function SettingsDrawer({
                 type="button"
                 onClick={onRerun}
                 disabled={runDisabled}
-                className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+                className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
               >
                 {analysisRunning ? "Analyzing…" : runButtonLabel}
               </button>

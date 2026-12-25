@@ -160,7 +160,7 @@ export function RecentReviews({
                     <button
                       type="submit"
                       disabled={!editTitle.trim()}
-                      className="rounded-md bg-[var(--hw-accent)] px-2 py-1 text-[11px] font-medium text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
+                      className="rounded-md bg-[var(--hw-accent)] px-2 py-1 text-[11px] font-medium text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
                     >
                       Save
                     </button>
@@ -226,7 +226,7 @@ export function RecentReviews({
                     <button
                       type="button"
                       onClick={() => onResume(item.id)}
-                      className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--hw-accent)] px-2.5 text-[11px] font-semibold text-white shadow-2xs transition hover:bg-[var(--hw-accent-hover)]"
+                      className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--hw-accent)] px-2.5 text-[11px] font-semibold text-[var(--hw-accent-btn-text)] shadow-2xs transition hover:bg-[var(--hw-accent-hover)]"
                     >
                       <span>Resume</span>
                       <IconArrowUpRight className="h-3 w-3" />

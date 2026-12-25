@@ -28,7 +28,7 @@ import { RecentReviews } from "./RecentReviews";
 import { RepoRow, emptyRow, isIncludable, isPending, scopeKey, type RowState } from "./RepoRow";
 import { StartSettingsDrawer } from "./StartSettingsDrawer";
 import { Dialog } from "../ui/Dialog";
-import { IconArrowRight, IconBook, IconClock, IconFolder, IconGitBranch, IconGitPullRequest, IconLock, IconSearch, IconShield, IconSliders } from "../ui/Icons";
+import { IconArrowRight, IconBook, IconCheck, IconClock, IconFolder, IconGitBranch, IconGitPullRequest, IconLock, IconSearch, IconShield, IconSliders } from "../ui/Icons";
 import { CodebaseMapDialog } from "../map/CodebaseMapDialog";
 import { ContextHealthDialog } from "../context/ContextHealthDialog";
 import {
@@ -873,7 +873,7 @@ export function StartScreen({
               type="button"
               aria-label="Resume open review"
               onClick={() => void resume(openRecentReview.id)}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--hw-accent)] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[var(--hw-accent-hover)]"
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--hw-accent)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)]"
             >
               <span>Continue</span>
               <IconArrowRight className="h-3 w-3" />
@@ -1079,7 +1079,7 @@ export function StartScreen({
                   value={newPath}
                   onChange={(e) => setNewPath(e.target.value)}
                   placeholder="/path/to/repository"
-                  className="min-w-[20rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
                 />
                 <button
                   type="submit"
@@ -1099,7 +1099,14 @@ export function StartScreen({
                         : "text-slate-500"
                     }`}
                   >
-                    {pathCheck.status === "ok" ? `✓ ${pathCheck.text}` : pathCheck.text}
+                    {pathCheck.status === "ok" ? (
+                      <span className="inline-flex items-center gap-1">
+                        <IconCheck className="h-3.5 w-3.5" />
+                        <span>{pathCheck.text}</span>
+                      </span>
+                    ) : (
+                      pathCheck.text
+                    )}
                   </span>
                 )}
               </form>
@@ -1138,7 +1145,7 @@ export function StartScreen({
                 )}
                 <ul className="space-y-2">
                   {contextItems.map((item, index) => (
-                    <li key={`${item.name}-${index}`} className="rounded border border-sky-100 bg-white p-2">
+                    <li key={`${item.name}-${index}`} className="rounded border border-[var(--hw-border)] bg-[var(--hw-card)] p-2">
                       <div className="mb-1 flex items-center justify-between gap-2">
                         <span className="truncate font-mono text-xs text-slate-800">{item.name}</span>
                         <button
@@ -1308,7 +1315,7 @@ export function StartScreen({
                 type="button"
                 disabled={!forkDialog.preview || forkDialog.loading || forkDialog.starting}
                 onClick={() => void startContextFork()}
-                className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
+                className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-sm font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
               >
                 {forkDialog.starting
                   ? "Creating…"

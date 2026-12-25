@@ -607,7 +607,7 @@ function renderBlocks(
             </thead>
             <tbody>
               {bodyRows.map((row, rIdx) => (
-                <tr key={rIdx} className="border-b border-slate-100 last:border-b-0 odd:bg-white even:bg-slate-50/40">
+                <tr key={rIdx} className="border-b border-slate-100 last:border-b-0 odd:bg-[var(--hw-card)] even:bg-[var(--hw-subtle)]/50">
                   {headers.map((_, cIdx) => (
                     <td
                       key={cIdx}

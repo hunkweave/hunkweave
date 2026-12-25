@@ -50,7 +50,7 @@ export function PullRequests({ api, prs, repos, onAdd, onRemove }: PullRequestsP
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="https://github.com/owner/repo/pull/12 or #12"
-          className="min-w-[20rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+          className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
         />
         {numberRef && (
           <select

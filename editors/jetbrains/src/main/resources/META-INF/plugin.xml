@@ -63,7 +63,7 @@
         <action id="Hunkweave.ExplainSelection"
                 class="dev.hunkweave.jetbrains.ExplainInHunkweaveAction"
                 text="Explain Selection in Hunkweave"
-                description="Send the selected lines or current line to Hunkweave's AI Copilot dock">
+                description="Send the selected lines or current line to Hunkweave's AI Dock">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
         <action id="Hunkweave.AddNote"

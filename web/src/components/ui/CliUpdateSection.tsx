@@ -96,7 +96,7 @@ export function CliUpdateSection({ open }: CliUpdateSectionProps) {
           checked={prerelease}
           disabled={busy}
           onChange={(e) => setPrerelease(e.target.checked)}
-          className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+          className="h-3.5 w-3.5 rounded border-slate-300 accent-[var(--hw-accent)]"
         />
         <span>Include pre-releases (alpha/beta)</span>
       </label>
@@ -117,7 +117,7 @@ export function CliUpdateSection({ open }: CliUpdateSectionProps) {
             type="button"
             onClick={handleUpgrade}
             disabled={busy}
-            className="rounded bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+            className="rounded bg-[var(--hw-accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
           >
             {upgrading ? "Upgrading…" : `Upgrade to v${result.latest_version}`}
           </button>

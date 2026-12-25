@@ -173,7 +173,7 @@ export function CodeBreakdownView({
               onClick={() => setPane("blackbox")}
               className={`rounded px-2.5 py-1 font-medium transition ${
                 activePane === "blackbox"
-                  ? "bg-[var(--hw-accent)] text-white"
+                  ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -186,7 +186,7 @@ export function CodeBreakdownView({
               onClick={() => setPane("slides")}
               className={`rounded px-2.5 py-1 font-medium transition ${
                 activePane === "slides"
-                  ? "bg-[var(--hw-accent)] text-white"
+                  ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -273,7 +273,7 @@ export function CodeBreakdownView({
                       onClick={() => setExampleIdx(idx)}
                       className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${
                         idx === exampleIdx
-                          ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-white"
+                          ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                           : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-600 hover:text-slate-900"
                       }`}
                     >
@@ -418,7 +418,7 @@ export function CodeBreakdownView({
               type="button"
               disabled={slideIdx >= slides.length - 1}
               onClick={() => setSlideIdx((i) => Math.min(slides.length - 1, i + 1))}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--hw-accent)] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--hw-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
             >
               <span>Next</span>
               <IconChevronRight className="h-3.5 w-3.5" />

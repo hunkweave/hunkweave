@@ -291,7 +291,7 @@ export function CleanDiffView({
                   aria-expanded={isOpen}
                   onClick={() => toggle(key)}
                   title="Show replaced previous lines"
-                  className="mr-2 shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.2 font-sans text-[10px] font-medium text-amber-800 hover:bg-amber-100"
+                  className="mr-2 shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-800 hover:bg-amber-100"
                 >
                   {isOpen ? "Hide old" : `${item.replacedOldLines.length} old`}
                 </button>

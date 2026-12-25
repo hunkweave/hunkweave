@@ -40,7 +40,7 @@ export function GroupDialog({
           autoFocus
           value={groupName}
           onChange={(e) => onNameChange(e.target.value)}
-          placeholder="e.g. Frame only"
+          placeholder="e.g. Backend + Web"
           className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
         />
         <ul className="space-y-1">
@@ -77,7 +77,7 @@ export function GroupDialog({
           <button
             type="submit"
             disabled={!groupName.trim() || groupPaths.length === 0}
-            className="rounded bg-sky-600 px-2.5 py-0.5 font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+            className="rounded bg-[var(--hw-accent)] px-2.5 py-0.5 font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
           >
             Save group
           </button>

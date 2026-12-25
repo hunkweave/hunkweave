@@ -2,6 +2,7 @@ import logoUrl from "../../assets/logo.png?inline";
 import type { ReviewVersionLink, SessionResponse } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
 import {
+  IconCheck,
   IconColumns,
   IconFilter,
   IconGitBranch,
@@ -304,7 +305,12 @@ export function CockpitHeader({
             {focusMode
               ? "Pause Review"
               : remainingUnreviewedFiles === 0
-              ? "Review complete ✓"
+              ? (
+                <span className="inline-flex items-center gap-1">
+                  <span>Review complete</span>
+                  <IconCheck className="h-3.5 w-3.5" />
+                </span>
+              )
               : hasStartedReview
               ? `Continue Review (${remainingUnreviewedFiles} left)`
               : "Start Review"}
@@ -387,7 +393,7 @@ export function CockpitHeader({
             type="button"
             aria-label="Toggle AI dock"
             aria-pressed={aiDockOpen}
-            title={aiDockOpen ? "Hide docked AI Copilot pane" : "Open docked AI Copilot pane"}
+            title={aiDockOpen ? "Hide docked AI Dock" : "Open docked AI Dock"}
             onClick={onToggleAiDock}
             className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
               aiDockOpen

@@ -216,7 +216,7 @@ export function GlobalTooltip() {
         top: `${coords?.top ?? tooltip.anchorRect.bottom + GAP_PX}px`,
         visibility: coords ? "visible" : "hidden",
       }}
-      className="pointer-events-none fixed z-[9999] max-w-xs break-words rounded bg-slate-900 px-2 py-1 text-[11px] font-medium leading-snug text-white shadow-lg"
+      className="pointer-events-none fixed z-[9999] max-w-xs break-words rounded border border-[var(--hw-border-strong)] bg-[var(--hw-chrome)] px-2 py-1 text-[11px] font-medium leading-snug text-[var(--hw-text)] shadow-lg"
     >
       {tooltip.text}
     </div>

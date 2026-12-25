@@ -30,11 +30,12 @@ import type { FunctionExplainRequest } from "../../lib/functionExplain";
 import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReviewContext";
 import { resolveCodeTokenAtPoint } from "../../lib/codeHitTest";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
-import { IconCrosshair, IconListOrdered, IconX } from "../ui/Icons";
+import { IconCrosshair, IconX } from "../ui/Icons";
 import { CodeIntelPopover } from "./CodeIntelPopover";
 import { HunkNotesSection } from "./HunkNotesSection";
 import { PeekDefinitionCard } from "./PeekDefinitionCard";
 import { RibbonDiffView, type RibbonHunkMarker } from "./RibbonDiffView";
+import { SelectionActionToolbar } from "./SelectionActionToolbar";
 import { lineOfNode, useNearViewport } from "./diffCodeRender";
 
 export interface FileRibbonDiffViewProps {
@@ -881,67 +882,49 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
           )}
 
           {selection && !file.is_sensitive && (
-            <div
-              role="toolbar"
-              aria-label="Selection actions"
-              style={{ position: "fixed", left: selection.x, top: selection.y }}
-              className="z-50 flex overflow-hidden rounded-md border border-sky-600 bg-white text-xs shadow-lg"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  onExplainSelection({
-                    repoId: file.repo_id,
-                    filePath: file.rel_path,
-                    contentHash: selection.hunk.content_hash,
-                    startLine: selection.startLine,
-                    endLine: selection.endLine,
-                    selectedText: selection.text,
-                    chapterSummary: chapterSummary ?? null,
-                    symbolName: selection.hunk.context_hint ?? null,
-                  })
-                }
-                className="bg-sky-600 px-2.5 py-1 font-semibold text-white hover:bg-sky-700"
-              >
-                Explain selection
-              </button>
-              {onExplainSelectionSlides && (
-                <button
-                  type="button"
-                  data-testid="selection-slides-btn"
-                  title="Explain selection as Black Box & Step-by-Step Slides"
-                  onClick={() => {
-                    const sel = selection;
-                    setSelection(null);
-                    onExplainSelectionSlides({
-                      repoId: file.repo_id,
-                      filePath: file.rel_path,
-                      contentHash: sel.hunk.content_hash,
-                      startLine: sel.startLine,
-                      endLine: sel.endLine,
-                      selectedText: sel.text,
-                      chapterSummary: chapterSummary ?? null,
-                      symbolName: sel.hunk.context_hint ?? null,
-                    });
-                  }}
-                  className="inline-flex items-center gap-1 border-l border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  <IconListOrdered className="h-3.5 w-3.5" />
-                  <span>Slides</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setNoteRange({ start: selection.startLine, end: selection.endLine });
-                  onActivateHunk(selection.hunk.id);
-                  onToggleNoteComposer(true);
-                }}
-                className="px-2.5 py-1 text-slate-700 hover:bg-slate-100"
-              >
-                Note
-              </button>
-            </div>
+            <SelectionActionToolbar
+              x={selection.x}
+              y={selection.y}
+              onExplain={() =>
+                onExplainSelection({
+                  repoId: file.repo_id,
+                  filePath: file.rel_path,
+                  contentHash: selection.hunk.content_hash,
+                  startLine: selection.startLine,
+                  endLine: selection.endLine,
+                  selectedText: selection.text,
+                  chapterSummary: chapterSummary ?? null,
+                  symbolName: selection.hunk.context_hint ?? null,
+                })
+              }
+              onExplainSlides={
+                onExplainSelectionSlides
+                  ? () => {
+                      const sel = selection;
+                      setSelection(null);
+                      onExplainSelectionSlides({
+                        repoId: file.repo_id,
+                        filePath: file.rel_path,
+                        contentHash: sel.hunk.content_hash,
+                        startLine: sel.startLine,
+                        endLine: sel.endLine,
+                        selectedText: sel.text,
+                        chapterSummary: chapterSummary ?? null,
+                        symbolName: sel.hunk.context_hint ?? null,
+                      });
+                    }
+                  : undefined
+              }
+              onNote={() => {
+                setNoteRange({ start: selection.startLine, end: selection.endLine });
+                onActivateHunk(selection.hunk.id);
+                onToggleNoteComposer(true);
+              }}
+              onCopy={() => {
+                void navigator.clipboard?.writeText(selection.text).catch(() => undefined);
+                setSelection(null);
+              }}
+            />
           )}
         </div>
       )}

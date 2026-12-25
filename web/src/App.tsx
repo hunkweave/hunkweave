@@ -2161,7 +2161,7 @@ export function App({
                     onClick={() => setNativeShellTab("chapters")}
                     className={`rounded-md px-2.5 py-1 font-medium transition ${
                       nativeShellTab === "chapters"
-                        ? "bg-[var(--hw-accent)] text-white shadow-2xs"
+                        ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
                         : "text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
                     }`}
                   >
@@ -2177,7 +2177,7 @@ export function App({
                     }}
                     className={`rounded-md px-2.5 py-1 font-medium transition ${
                       nativeShellTab === "ai"
-                        ? "bg-[var(--hw-accent)] text-white shadow-2xs"
+                        ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
                         : "text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
                     }`}
                   >
@@ -2224,7 +2224,7 @@ export function App({
                             <button
                               type="button"
                               onClick={() => void handleApproveFocusFile(curItem)}
-                              className="rounded bg-[var(--hw-accent)] px-2 py-0.5 font-semibold text-white hover:bg-[var(--hw-accent-hover)]"
+                              className="rounded bg-[var(--hw-accent)] px-2 py-0.5 font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)]"
                             >
                               Approve
                             </button>
@@ -2579,7 +2579,7 @@ export function App({
                                       title={step!.title}
                                       className={`inline-flex h-4 w-4 items-center justify-center rounded-full font-sans text-[9px] font-bold ${
                                         isActive
-                                          ? "bg-[var(--hw-accent)] text-white"
+                                          ? "bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)]"
                                           : "border border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] text-slate-600"
                                       }`}
                                     >
