@@ -1,5 +1,10 @@
 # hunkweave
 
+[![CI](https://github.com/hunkweave/hunkweave/actions/workflows/ci.yml/badge.svg)](https://github.com/hunkweave/hunkweave/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hunkweave/hunkweave)](https://github.com/hunkweave/hunkweave/releases)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](./LICENSE-MIT)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/hunkweave.hunkweave?label=VS%20Code)](https://marketplace.visualstudio.com/items?itemName=hunkweave.hunkweave)
+
 Story-driven local code review across single or multi-repository diffs, pull requests, and design specs.
 
 `hunkweave` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, guards sensitive files from ever leaving your machine, and weaves the review into ordered chapters and multi-view dependency maps rendered in a single-binary local web cockpit.
@@ -15,8 +20,10 @@ Story-driven local code review across single or multi-repository diffs, pull req
   - `digest-ai` (default): Language-agnostic diff analysis (single-pass direct synthesis up to 25 files / 120 KB; parallel low-effort map batches + synthesis for massive diffs).
   - `ast-hybrid`: Extracts Rust/TypeScript/JavaScript symbols & imports locally via `tree-sitter` to build verified static dependency edges in a single bounded prompt.
   - `none`: Instant zero-token offline grouping by repository and file role.
-- **Interactive AI Assistance**: Use **Explain Selection** to generate Markdown walkthroughs, Mermaid diagrams, or sandboxed interactive widgets; open the on-demand **File Summary** drawer; or ask questions in context-aware **Ask** chat powered by warm CLI sessions.
-- **Dark Mode + Live IDE Theme Sync**: Choose `Auto`, `Light`, or `Dark` in Settings (Start page or Cockpit) with `github-dark` syntax highlighting, dark System Map, and automatic theme synchronization in VS Code and JetBrains IDEs.
+- **Interactive AI Assistance**: Use **Explain Selection** to generate Markdown walkthroughs, Mermaid diagrams, adaptive **Black Box + Slides** breakdowns, or sandboxed interactive widgets; open the docked **AI Dock** for File Summaries and line-mapped **Full-File Walkthroughs** (Shiki highlighted); or ask questions in context-aware **Ask** chat powered by warm CLI sessions.
+- **Launch & Onboarding UX**: Includes a zero-setup **1-Click Demo Review** sandbox (`/r/demo`), an interactive **Setup & Environment Doctor**, global **Command Palette (`Cmd/Ctrl+K`)**, customizable **Built-in Prompts**, and 1-click **PR Review Digest** Markdown export.
+- **Codebase Awareness**: Explore the **Living Codebase Map** (module heat & dependency edges) and **Context Health** (detecting stale `AGENTS.md` / `CLAUDE.md` / `docs/` files).
+- **Dark Mode, Accent Palettes & Live IDE Theme Sync**: Choose `Auto`, `Light`, or `Dark` in Settings (Start page or Cockpit) with **5 high-contrast accent palettes**, `github-dark` syntax highlighting, dark System Map, and automatic theme synchronization in VS Code and JetBrains IDEs.
 - **Live Change Detection & Noise Controls**: Toggle **Ignore Whitespace (`-w`)** on the fly, render Mermaid diagrams inside Markdown file previews, and refresh immediately when on-disk working-tree files change.
 - **Review persistence & fix verification**: Sticky review checkboxes and inline notes tracked in SQLite (`~/.local/share/hunkweave/state.db`), exportable to Markdown or structured AI agent prompts. Copy a focused prompt for an individual note into your selected CLI, then preview and start a separate verification review when fixes are ready; compare and jump directly to related verification hunks, explicitly mark notes verified, and navigate between linked versions without changing either code snapshot.
 - **IDE extensions & headless mode**: Official **VS Code / Cursor / Windsurf** extension and **JetBrains IDE** plugin backed by `hunkweave serve --headless --json --exit-on-stdin-eof` and `/api/v1/health`.
@@ -112,6 +119,13 @@ You can also place a `.gitignore`-syntax `.hunkweaveignore` file at the root of 
 | `hunkweave-server` | Loopback-only Axum HTTP/SSE server, CSRF/auth middleware, embedded UI (`embed-ui` feature) |
 | `hunkweave-cli` | CLI binary (`hunkweave`, `pr`, `bench`, `serve`) |
 | `web/` | React 19 + TypeScript + Vite + Tailwind web cockpit |
+
+## Troubleshooting & FAQ
+
+- **Do I need an AI CLI or API key?** No. Unified, Split, Ribbon, Clean, and 3-Way diffs, Review Notes, Walkthrough UI, the Demo Review sandbox, and Offline AST grouping (`--strategy none`) work locally with zero AI setup.
+- **JetBrains says JCEF is unavailable:** Hunkweave's embedded cockpit requires a JetBrains Boot Runtime (JBR) compiled with JCEF. Run `Help | Find Action | Choose Boot Java Runtime for the IDE`, pick a JBR with JCEF, and restart.
+- **IDE warns about CLI version drift:** Run `hunkweave upgrade` in your terminal (or use the in-app **Upgrade** button in the IDE sidebar/settings). On Windows, stop any running sidecar first — the IDE plugins do this automatically before upgrading.
+- **Custom CLI binary path:** If `hunkweave` is not on your IDE's `PATH`, set `hunkweave.binaryPath` (VS Code) or `Settings -> Tools -> Hunkweave -> Binary path` (JetBrains).
 
 ## Documentation
 

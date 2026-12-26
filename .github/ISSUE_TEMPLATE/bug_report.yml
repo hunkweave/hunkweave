@@ -37,7 +37,7 @@ body:
     attributes:
       label: hunkweave version
       description: Output of `hunkweave --version` (or git commit SHA if built from source).
-      placeholder: "e.g. hunkweave 0.1.0-alpha.1"
+      placeholder: "e.g. hunkweave 0.2.0"
     validations:
       required: true
   - type: dropdown
@@ -70,8 +70,20 @@ body:
         - claude
         - codex
         - agy
+        - copilot
         - none
         - N/A
+    validations:
+      required: false
+  - type: dropdown
+    id: ide_host
+    attributes:
+      label: IDE host / surface
+      options:
+        - Standalone Web Browser
+        - VS Code / Cursor / Windsurf
+        - JetBrains IDE (IntelliJ / RustRover / WebStorm)
+        - CLI only
     validations:
       required: false
   - type: dropdown

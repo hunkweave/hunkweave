@@ -673,7 +673,10 @@ async fn query_codex_app_server_models(bin: &Path) -> Result<Vec<ModelInfo>, Str
         return Err("codex app-server stdout unavailable".to_string());
     };
 
-    let init_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"hunkweave\",\"version\":\"0.1.0\"}}}\n";
+    let init_req = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{\"clientInfo\":{{\"name\":\"hunkweave\",\"version\":\"{}\"}}}}}}\n",
+        env!("CARGO_PKG_VERSION")
+    );
     let list_req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"model/list\",\"params\":{}}\n";
     stdin
         .write_all(init_req.as_bytes())

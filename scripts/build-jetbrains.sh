@@ -30,11 +30,11 @@ elif command -v docker >/dev/null 2>&1; then
     -v "$REPO_ROOT":/repo \
     -v "$HOME/.gradle":/home/gradle/.gradle \
     -w /repo/editors/jetbrains \
-    gradle:8.12-jdk21 \
+    gradle:8.13-jdk21 \
     gradle buildPlugin "$@"
 else
   echo "Error: Neither local Gradle + JDK 21 nor Docker is available." >&2
-  echo "Install JDK 21 + Gradle, or install Docker to use gradle:8.12-jdk21." >&2
+  echo "Install JDK 21 + Gradle, or install Docker to use gradle:8.13-jdk21." >&2
   exit 1
 fi
 

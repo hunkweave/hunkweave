@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (e.g. v0.1.0-alpha.5). Required unless dry_run is checked.
+        description: Release tag (e.g. v0.2.0). Required unless dry_run is checked.
         required: false
         default: ""
         type: string
@@ -95,7 +95,7 @@ jobs:
                 tag="v0.0.0-dryrun"
                 ref="$GITHUB_REF_NAME_ENV"
               else
-                echo "Missing tag input (e.g. v0.1.0-alpha.5)." >&2
+                echo "Missing tag input (e.g. v0.2.0)." >&2
                 exit 1
               fi
             else
@@ -448,7 +448,7 @@ jobs:
               const m = /^(\d+)\.(\d+)\.(\d+)-.*?(\d+)$/.exec(raw);
               if (!m) { console.log("0.0.1"); }
               else if (m[1] === "0" && m[2] === "1" && m[3] === "0") { console.log(`0.0.${m[4]}`); }
-              else { console.log(`${m[1]}.${m[2]}.${m[3]}`); }
+              else { console.log(`${m[1]}.${m[2]}.${Number(m[3]) * 100 + Number(m[4])}`); }
             ' "$tag")
           else
             pre_flag=""
@@ -544,6 +544,7 @@ jobs:
         if: needs.resolve.outputs.dry_run != 'true' && env.OVSX_PAT != ''
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
+          PRE_FLAG: ${{ steps.pkg.outputs.pre_flag }}
         run: |
           set -euo pipefail
           universal="vsix-out/hunkweave-${TAG}-universal.vsix"
@@ -556,7 +557,7 @@ jobs:
           for vsix in "${files[@]}"; do
             echo "Publishing ${vsix} to Open VSX..."
             set +e
-            out=$(npx --yes ovsx publish "$vsix" -p "$OVSX_PAT" 2>&1)
+            out=$(npx --yes ovsx publish "$vsix" -p "$OVSX_PAT" ${PRE_FLAG:+"$PRE_FLAG"} 2>&1)
             rc=$?
             set -e
             echo "$out"

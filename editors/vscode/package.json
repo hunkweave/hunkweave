@@ -9,7 +9,7 @@
     "url": "https://github.com/MohamedSamir245"
   },
   "icon": "media/icon.png",
-  "license": "MIT",
+  "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/hunkweave/hunkweave.git"
@@ -33,12 +33,11 @@
     "pull request",
     "ai"
   ],
-  "activationEvents": [
-    "onStartupFinished"
-  ],
+  "activationEvents": [],
   "main": "./dist/extension.js",
   "scripts": {
     "sync-web": "node scripts/sync-web.mjs",
+    "vscode:prepublish": "pnpm run build",
     "build": "node scripts/sync-web.mjs && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap",
     "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --sourcemap --watch",
     "check": "tsc --noEmit",

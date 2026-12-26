@@ -10,12 +10,16 @@ Thank you for your interest in contributing to `hunkweave`!
    pnpm --dir web install --frozen-lockfile
    pnpm --dir web build
    ```
-3. Run the Rust & frontend test suites:
+3. Run the Rust, Web, and IDE plugin checks:
    ```bash
    pnpm --dir web check
    pnpm --dir web test
+   pnpm --dir editors/vscode run check
+   pnpm --dir editors/vscode run test
+   gradle -p editors/jetbrains test
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
+   cargo test -p hunkweave-server --features schemars --test schema
    ```
 
 ## Headless IDE / Server Work

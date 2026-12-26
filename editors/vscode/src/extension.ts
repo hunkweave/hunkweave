@@ -81,7 +81,39 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("hunkweave.openReview", async (reviewId?: string) => {
       if (!reviewId) {
-        await runWithErrorBanner(() => cockpit.open("/"));
+        await runWithErrorBanner(async () => {
+          const response = await server.apiRequest("/api/recent");
+          if (!response.ok) {
+            await cockpit.open("/");
+            return;
+          }
+          const recent = JSON.parse(response.bodyText) as RecentReviewContextTarget[];
+          if (!Array.isArray(recent) || recent.length === 0) {
+            await cockpit.open("/");
+            return;
+          }
+          const picked = await vscode.window.showQuickPick(
+            [
+              {
+                label: "$(rocket) Open Start Screen",
+                description: "Start a new review",
+                reviewId: null as string | null,
+              },
+              ...recent.map((r) => ({
+                label: r.title || r.id,
+                description: r.open ? `${r.id} · active` : r.id,
+                reviewId: r.id as string | null,
+              })),
+            ],
+            { title: "Hunkweave: Open Review", placeHolder: "Choose a recent review or open Start Screen" }
+          );
+          if (!picked) return;
+          if (!picked.reviewId) {
+            await cockpit.open("/");
+            return;
+          }
+          await cockpit.open(`/r/${encodeURIComponent(picked.reviewId)}`);
+        });
         return;
       }
       await runWithErrorBanner(() =>

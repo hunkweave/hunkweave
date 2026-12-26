@@ -73,7 +73,7 @@ enum Commands {
 
 #[derive(Debug, Args)]
 struct UpgradeArgs {
-    /// Install a specific release tag (e.g. v0.1.0-alpha.2)
+    /// Install a specific release tag (e.g. v0.2.0)
     #[arg(long, value_name = "TAG")]
     version: Option<String>,
 
@@ -138,7 +138,7 @@ struct SharedReviewArgs {
     #[arg(long, value_name = "STRATEGY")]
     strategy: Option<String>,
 
-    /// AI provider (auto | claude | codex | agy)
+    /// AI provider (auto | claude | codex | agy | copilot)
     #[arg(long, value_name = "PROVIDER")]
     provider: Option<String>,
 
@@ -199,7 +199,7 @@ struct BenchArgs {
     #[arg(long, value_name = "TEXT")]
     intent: Option<String>,
 
-    /// AI provider (auto | claude | codex | agy)
+    /// AI provider (auto | claude | codex | agy | copilot)
     #[arg(long, value_name = "PROVIDER")]
     provider: Option<String>,
 

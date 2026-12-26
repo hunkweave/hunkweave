@@ -157,4 +157,4 @@ jobs:
         with:
           gradle-version: 8.13
       - working-directory: editors/jetbrains
-        run: gradle test compileKotlin
+        run: gradle test compileKotlin verifyPluginProjectConfiguration

@@ -1,16 +1,16 @@
 <idea-plugin>
     <id>dev.hunkweave.jetbrains</id>
     <name>Hunkweave</name>
-    <vendor url="https://github.com/hunkweave/hunkweave">Hunkweave (Mohamed Samir)</vendor>
+    <vendor url="https://github.com/hunkweave/hunkweave" email="mohamedsamir245@users.noreply.github.com">Hunkweave (Mohamed Samir)</vendor>
     <description><![CDATA[
     Story-driven local code review cockpit inside JetBrains IDEs — across single or multi-repository diffs, pull requests, and design specs. Created by Mohamed Samir (<a href="https://github.com/MohamedSamir245">@MohamedSamir245</a>).
     <ul>
-      <li><b>Cockpit-in-a-Tab</b>: Focused Review Mode, Connected Ribbon, 3-Way Diff, IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, Ask chat, and Mermaid rendering in Markdown previews.</li>
-      <li><b>Dark Mode &amp; Live IDE Theme Sync</b>: Automatically tracks your JetBrains Light/Dark Look &amp; Feel (with manual override in Settings) and <code>github-dark</code> syntax highlighting.</li>
+      <li><b>Cockpit-in-a-Tab &amp; Offline AST</b>: Focused Review Mode, 5 diff modes (Unified, Split, Ribbon, Clean, 3-Way), IDE File Minimap, System Map, Workflow DAG, and 1-Click Demo Review — works immediately with zero AI setup.</li>
+      <li><b>Deep Understanding Tools</b>: Adaptive Slides Explainer, Line-Mapped Full-File Walkthrough (Shiki highlighted), Living Codebase Map, Context Health, Command Palette (<code>Cmd/Ctrl+K</code>), and customizable Built-in Prompts.</li>
+      <li><b>Dark Mode &amp; Accent Palettes</b>: Automatically tracks your JetBrains Light/Dark Look &amp; Feel with 5 selectable high-contrast accent palettes and <code>github-dark</code> syntax highlighting.</li>
       <li><b>Ignore Whitespace &amp; Live Change Detection</b>: Filter whitespace-only edits (<code>-w</code>) anytime and get prompted to refresh when files change on disk.</li>
-      <li><b>Quick Start Sidebar</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests directly for the active project.</li>
-      <li><b>Native IDE Integration</b>: Jump straight to files/lines in the editor, open native diffs, and track progress in the status bar.</li>
-      <li><b>Review Note Markers</b>: See unresolved Hunkweave notes in the editor gutter and hover for their text; changed-note markers are labeled.</li>
+      <li><b>Quick Start Sidebar &amp; PR Digest</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests directly across multi-root VCS projects and export paste-ready PR Review Digests.</li>
+      <li><b>Native IDE Integration &amp; Note Markers</b>: Jump to files/lines and library sources, open native diffs, see unresolved notes in the editor gutter, and track progress in the status bar.</li>
     </ul>
     ]]></description>
 
@@ -19,6 +19,10 @@
     <depends optional="true" config-file="hunkweave-jcef.xml">com.intellij.modules.jcef</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <notificationGroup
+            id="Hunkweave"
+            displayType="BALLOON"/>
+
         <applicationService
             serviceImplementation="dev.hunkweave.jetbrains.HunkweaveSettings"/>
         <projectService
