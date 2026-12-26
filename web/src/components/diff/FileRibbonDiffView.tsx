@@ -1,22 +1,16 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import type { HighlighterCore } from "shiki/core";
 import {
   buildContinuousFileRows,
   buildFileMinimapModel,
   computeIntralinePairs,
-  detectLanguageFromPath,
   foldUnchangedDiffRows,
   hunkEndLine,
   type MinimapStyle,
   type RibbonFoldRegion,
   type WordSegment,
 } from "../../lib/diff";
-import {
-  ensureShikiLanguage,
-  getShikiHighlighter,
-  highlightLinesSync,
-} from "../../lib/shiki";
-import { useTheme } from "../../lib/theme";
+import { highlightLinesSync } from "../../lib/shiki";
+import { useShikiHighlight } from "../../hooks/useShikiHighlight";
 import type {
   FileContextResponse,
   FileEntry,
@@ -142,8 +136,9 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   const hasActive = hunks.some((h) => h.id === activeHunkId);
   const mounted = useNearViewport(rootRef, hasActive);
 
-  const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
-  const [shikiLangTick, setShikiLangTick] = useState(0);
+  const { highlighter, lang, theme, tick: shikiLangTick } = useShikiHighlight(file.rel_path, {
+    enabled: mounted,
+  });
   const [oldLines, setOldLines] = useState<string[] | null>(null);
   const [newLines, setNewLines] = useState<string[] | null>(null);
   const [selection, setSelection] = useState<LineSelection | null>(null);
@@ -317,24 +312,6 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   useEffect(() => {
     setExpandedFoldIds(new Set());
   }, [file.repo_id, file.rel_path, ribbonFullFile]);
-
-  const { resolved: theme } = useTheme();
-  const lang = useMemo(() => detectLanguageFromPath(file.rel_path), [file.rel_path]);
-
-  useEffect(() => {
-    if (!mounted) return;
-    let alive = true;
-    getShikiHighlighter().then(async (hl) => {
-      if (!alive || !hl) return;
-      const loaded = await ensureShikiLanguage(hl, lang);
-      if (!alive) return;
-      setHighlighter(hl);
-      if (loaded) setShikiLangTick((n) => n + 1);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [mounted, lang]);
 
   useEffect(() => {
     if (!mounted) return;

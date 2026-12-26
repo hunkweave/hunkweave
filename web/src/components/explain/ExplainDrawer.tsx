@@ -35,7 +35,8 @@ import {
   IconTerminal,
   IconZap,
 } from "../ui/Icons";
-import type { FileSummaryState } from "../chapters/FileSummaryDrawer";
+import type { FileSummaryState } from "../../hooks/useFileSummaries";
+import { renderMermaidSvg } from "../../lib/mermaid";
 import { CodeBreakdownView } from "./CodeBreakdownView";
 import { MermaidLightbox, buildMermaidSrcDoc } from "./MermaidLightbox";
 
@@ -150,7 +151,6 @@ const MIN_IFRAME_HEIGHT = 120;
 const MAX_IFRAME_HEIGHT = 1200;
 const DEFAULT_IFRAME_HEIGHT = 360;
 
-let lastExplainMermaidTheme: string | null = null;
 
 export function ExplainDrawer({
   open,
@@ -339,20 +339,9 @@ export function ExplainDrawer({
 
     (async () => {
       try {
-        const mermaidModule = await import("mermaid");
-        const mermaid = mermaidModule.default;
-        const targetMermaidTheme = theme === "dark" ? "dark" : "default";
-        if (lastExplainMermaidTheme !== targetMermaidTheme) {
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: "strict",
-            theme: targetMermaidTheme,
-          });
-          lastExplainMermaidTheme = targetMermaidTheme;
-        }
-        const rendered = await mermaid.render(`hunkweave-mermaid-${mermaidId}`, diagramText);
+        const renderedSvg = await renderMermaidSvg(`hunkweave-mermaid-${mermaidId}`, diagramText, theme);
         if (!cancelled) {
-          setMermaidSvg(rendered.svg);
+          setMermaidSvg(renderedSvg);
           setMermaidError(null);
         }
       } catch (err) {

@@ -1,26 +1,11 @@
 import { useEffect, useState } from "react";
 import type { MinimapStyle } from "../../lib/diff";
+import { readPref, writePref } from "../../lib/prefs";
 import { useTheme, type ThemePreference } from "../../lib/theme";
 import { AccentPicker } from "../settings/AccentPicker";
 import { BuiltInPromptsModal } from "../settings/BuiltInPromptsModal";
 import { IconCode, IconEye, IconEyeOff, IconFile, IconSliders } from "../ui/Icons";
 import { CliUpdateSection } from "../ui/CliUpdateSection";
-
-function readPref(key: string): string | null {
-  try {
-    return window.localStorage.getItem(`hunkweave:${key}`);
-  } catch {
-    return null;
-  }
-}
-
-function writePref(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(`hunkweave:${key}`, value);
-  } catch {
-    // Ignore storage unavailability in sandboxed/test contexts.
-  }
-}
 
 export interface StartSettingsDrawerProps {
   open: boolean;

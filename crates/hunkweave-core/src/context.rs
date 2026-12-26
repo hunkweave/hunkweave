@@ -50,14 +50,20 @@ const HEALTH_ROOT_FILES: &[(&str, &str)] = &[
     (".hunkweaveignore", "ignore"),
 ];
 
+fn git_cmd(repo_root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(repo_root)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    cmd
+}
+
 fn collect_git_history_stats(
     repo_root: &Path,
 ) -> (HashMap<String, (Option<i64>, usize)>, HashMap<String, usize>, bool) {
     let mut last_touch: HashMap<String, (Option<i64>, usize)> = HashMap::new();
     let mut churn: HashMap<String, usize> = HashMap::new();
-    let Ok(out) = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
+    let Ok(out) = git_cmd(repo_root)
         .args(["log", "-n", "200", "--name-only", "--format=COMMIT %ct"])
         .output()
     else {
@@ -109,11 +115,8 @@ fn tracked_context_files(repo_root: &Path, rel_paths: &[String]) -> std::collect
     if rel_paths.is_empty() {
         return tracked;
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(repo_root)
-        .args(["ls-files", "-z", "--"])
-        .args(rel_paths);
+    let mut cmd = git_cmd(repo_root);
+    cmd.args(["ls-files", "-z", "--"]).args(rel_paths);
     if let Ok(out) = cmd.output()
         && out.status.success()
     {

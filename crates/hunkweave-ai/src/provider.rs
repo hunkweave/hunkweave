@@ -63,6 +63,12 @@ pub enum AiError {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error("{0}")]
+    Forbidden(String),
+
+    #[error("{0}")]
+    NotFound(String),
+
     #[error("analysis error: {0}")]
     Analysis(String),
 

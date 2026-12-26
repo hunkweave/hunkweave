@@ -49,13 +49,10 @@ import type { ViewSettings } from "./components/layout/SettingsDrawer";
 import { Dialog } from "./components/ui/Dialog";
 import type { CommandPaletteItem } from "./components/layout/CommandPalette";
 import { buildPrReviewDigest } from "./lib/prDigest";
-import {
-  ensureShikiLanguage,
-  getShikiHighlighter,
-  highlightLinesSync,
-} from "./lib/shiki";
+import { readPref, writePref } from "./lib/prefs";
+import { highlightLinesSync } from "./lib/shiki";
+import { useShikiHighlight } from "./hooks/useShikiHighlight";
 import { ACCENT_OPTIONS, useTheme } from "./lib/theme";
-import type { HighlighterCore } from "shiki/core";
 
 const CommandPalette = lazy(() =>
   import("./components/layout/CommandPalette").then((m) => ({ default: m.CommandPalette }))
@@ -141,22 +138,6 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
 }
 
-function readPref(key: string): string | null {
-  try {
-    return window.localStorage.getItem(`hunkweave:${key}`);
-  } catch {
-    return null;
-  }
-}
-
-function writePref(key: string, value: string) {
-  try {
-    window.localStorage.setItem(`hunkweave:${key}`, value);
-  } catch {
-    // Storage can be unavailable (private mode); preferences then last for the session only.
-  }
-}
-
 function hunkIdFromHash(): string | null {
   const match = /^#hunk=(.+)$/.exec(window.location.hash);
   if (!match) return null;
@@ -221,8 +202,6 @@ export function App({
   const [helpOpen, setHelpOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const { preference: themePref, resolved: resolvedTheme, accent: accentPref, setPreference: setThemePref, setAccent: setAccentPref } = useTheme();
-  const [walkHighlighter, setWalkHighlighter] = useState<HighlighterCore | null>(null);
-  const [walkShikiTick, setWalkShikiTick] = useState(0);
   const walkHighlightCacheRef = useRef<{
     key: string;
     tokens: ReturnType<typeof highlightLinesSync>;
@@ -1646,21 +1625,9 @@ export function App({
       ? activeSummaryFile?.relPath ?? activeFile?.rel_path ?? null
       : null;
 
-  useEffect(() => {
-    if (!activeWalkFilePath) return;
-    let cancelled = false;
-    const lang = detectLanguageFromPath(activeWalkFilePath);
-    getShikiHighlighter().then((hl) => {
-      if (cancelled || !hl) return;
-      setWalkHighlighter((prev) => (prev === hl ? prev : hl));
-      void ensureShikiLanguage(hl, lang).then((loaded) => {
-        if (!cancelled && loaded) setWalkShikiTick((t) => t + 1);
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeWalkFilePath]);
+  const { highlighter: walkHighlighter, tick: walkShikiTick } = useShikiHighlight(
+    activeWalkFilePath
+  );
 
   const commandPaletteItems = useMemo<CommandPaletteItem[]>(() => {
     if (!commandPaletteOpen || !session) return [];
@@ -1998,9 +1965,6 @@ export function App({
           setWalkthroughOpen(false);
           setManualDockTab("summary");
         }}
-        onOpenCodebaseMap={api.getRepoMap ? () => setCodebaseMapOpen(true) : undefined}
-        onOpenContextHealth={api.getContextHealth ? () => setContextHealthOpen(true) : undefined}
-        onOpenHelp={() => setHelpOpen(true)}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         focusMode={focusMode}

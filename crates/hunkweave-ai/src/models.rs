@@ -31,20 +31,7 @@ pub fn is_valid_model_id(raw: &str) -> bool {
 
 const MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
-const SESSION_MARKER_ENV: &[&str] = &[
-    "CLAUDECODE",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_CHILD_SESSION",
-    "CLAUDE_CODE_CHILD_NOTES_DIR",
-    "CLAUDE_CODE_MESSAGING_SOCKET",
-    "CLAUDE_CODE_MESSAGING_TOKEN",
-    "CLAUDE_CODE_SESSION_ATTENDED",
-    "CLAUDE_CODE_ARTIFACT",
-    "CLAUDE_CODE_SSE_PORT",
-    "CLAUDE_PID",
-    "AI_AGENT",
-];
+use crate::cli_adapter::SESSION_MARKER_ENV;
 
 /// One selectable model reported or suggested by a CLI provider.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

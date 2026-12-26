@@ -1,5 +1,4 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
-import type { HighlighterCore } from "shiki/core";
 import type {
   FileContextResponse,
   FileEntry,
@@ -33,7 +32,6 @@ import { PeekDefinitionCard } from "./PeekDefinitionCard";
 import {
   buildSplitDiffPairs,
   computeIntralinePairs,
-  detectLanguageFromPath,
   hunkEndLine,
   hunkTitle,
   isMetaHunk,
@@ -43,12 +41,10 @@ import {
   type WordSegment,
 } from "../../lib/diff";
 import {
-  ensureShikiLanguage,
-  getShikiHighlighter,
   highlightLinesSync,
   type HighlightedToken,
 } from "../../lib/shiki";
-import { useTheme } from "../../lib/theme";
+import { useShikiHighlight } from "../../hooks/useShikiHighlight";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
 import { CleanDiffView } from "./CleanDiffView";
 import { lineOfNode, renderCodeContent, useNearViewport } from "./diffCodeRender";
@@ -176,10 +172,10 @@ export const HunkViewer = memo(function HunkViewer({
   const rootRef = useRef<HTMLElement | null>(null);
   const diffContainerRef = useRef<HTMLDivElement | null>(null);
   const mounted = useNearViewport(rootRef, active);
-  const { resolved: theme } = useTheme();
 
-  const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
-  const [shikiLangTick, setShikiLangTick] = useState(0);
+  const { highlighter, lang, theme, tick: shikiLangTick } = useShikiHighlight(file.rel_path, {
+    enabled: mounted,
+  });
   const [selection, setSelection] = useState<LineSelection | null>(null);
   const [noteRange, setNoteRange] = useState<{ start: number; end: number } | null>(null);
 
@@ -258,23 +254,6 @@ export const HunkViewer = memo(function HunkViewer({
     }
     return map;
   }, [diagnostics]);
-
-  const lang = useMemo(() => detectLanguageFromPath(file.rel_path), [file.rel_path]);
-
-  useEffect(() => {
-    if (!mounted) return;
-    let alive = true;
-    getShikiHighlighter().then(async (hl) => {
-      if (!alive || !hl) return;
-      const loaded = await ensureShikiLanguage(hl, lang);
-      if (!alive) return;
-      setHighlighter(hl);
-      if (loaded) setShikiLangTick((n) => n + 1);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [mounted, lang]);
 
   useEffect(() => {
     if (!selection) return;

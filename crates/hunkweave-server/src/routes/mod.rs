@@ -172,8 +172,8 @@ impl From<AiError> for ApiError {
             AiError::Config(msg) => Self::bad_request(msg),
             AiError::ProviderNotFound(msg) => Self::unavailable(msg),
             err @ AiError::AuthRequired { .. } => Self::unavailable(err.to_string()),
-            AiError::Analysis(msg) if msg.contains("sensitive") => Self::forbidden(msg),
-            AiError::Analysis(msg) if msg.contains("not found") => Self::not_found(msg),
+            AiError::Forbidden(msg) => Self::forbidden(msg),
+            AiError::NotFound(msg) => Self::not_found(msg),
             other => Self::internal(other.to_string()),
         }
     }

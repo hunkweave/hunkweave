@@ -35,7 +35,7 @@ import { ChapterFileHeader } from "./ChapterFileHeader";
 import { ChapterStoryBrief, StoryBriefToggleButton } from "./ChapterStoryBrief";
 import { FocusCompleteCard, FocusHeaderBar, FocusNavFooter } from "./FocusReviewBar";
 import { IconArrowRight, IconCheck, IconCollapseAll, IconExpandAll } from "../ui/Icons";
-import type { FileSummaryState } from "./FileSummaryDrawer";
+import type { FileSummaryState } from "../../hooks/useFileSummaries";
 import type { SymbolCallSites, WalkthroughStep } from "../../types/api";
 import type {
   FoldRange,

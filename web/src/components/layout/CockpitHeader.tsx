@@ -52,9 +52,6 @@ export interface CockpitHeaderProps {
   onOpenFileFilters?: () => void;
   aiDockOpen?: boolean;
   onToggleAiDock?: () => void;
-  onOpenCodebaseMap?: () => void;
-  onOpenContextHealth?: () => void;
-  onOpenHelp: () => void;
   onOpenSettings: () => void;
   onOpenCommandPalette?: () => void;
   focusMode?: boolean;

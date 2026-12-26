@@ -15,7 +15,7 @@ import {
   IconSparkles,
   IconSplit,
 } from "../ui/Icons";
-import type { FileSummaryState } from "./FileSummaryDrawer";
+import type { FileSummaryState } from "../../hooks/useFileSummaries";
 
 const STATUS_BADGE: Record<string, string> = {
   added: "text-emerald-700",

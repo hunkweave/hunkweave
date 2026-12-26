@@ -296,10 +296,6 @@ pub enum ScopeChoice {
     },
 }
 
-fn empty_tree_oid(root: &Path) -> Result<String, CoreError> {
-    crate::git::empty_tree_oid(root)
-}
-
 fn range_or_with_uncommitted(range: String, include_uncommitted: bool) -> DiffScope {
     if include_uncommitted {
         DiffScope::RangePlusWorkingTree(range)
@@ -347,7 +343,7 @@ impl ScopeChoice {
                 );
                 let base = match parent.filter(|p| !p.is_empty()) {
                     Some(parent) => parent,
-                    None => empty_tree_oid(root)?,
+                    None => crate::git::empty_tree_oid(root)?,
                 };
                 (
                     range_or_with_uncommitted(format!("{base}..HEAD"), *include_uncommitted),

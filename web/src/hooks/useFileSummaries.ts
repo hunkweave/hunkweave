@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FileSummaryState } from "../components/chapters/FileSummaryDrawer";
+import type { AiUsage, ExplainDepth } from "../types/api";
+
+export interface FileSummaryState {
+  loading: boolean;
+  summary?: string;
+  status?: string;
+  cached?: boolean;
+  usage?: AiUsage | null;
+  error?: string;
+}
+
 import type { HunkweaveApi } from "../lib/api";
 import { fileKey } from "../lib/diff";
-import type { ExplainDepth } from "../types/api";
-
 export interface UseFileSummariesArgs {
   api: HunkweaveApi;
   explainProvider: string;

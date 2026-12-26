@@ -45,14 +45,118 @@ data class RecentReviewItem(
 }
 
 class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
-    private val gson = Gson()
-
     companion object {
+        private val gson = Gson()
+
         fun reviewStagedChanges(project: Project) {
-            HunkweaveToolWindowFactory().startProjectReview(
+            startProjectReview(
                 project,
                 mapOf("kind" to "uncommitted", "part" to "staged", "untracked" to false)
             )
+        }
+
+        private fun startProjectReview(project: Project, scope: Map<String, Any>) {
+            val roots = HunkweaveServerService.getInstance(project).reviewRoots()
+            if (roots.isEmpty()) {
+                HunkweaveCockpitEditorProvider.openOrNavigate(project, "/")
+                return
+            }
+            ApplicationManager.getApplication().executeOnPooledThread {
+                runCatching {
+                    val server = HunkweaveServerService.getInstance(project)
+                    val repos = roots.map { root -> mapOf("path" to root, "scope" to scope) }
+                    launchWithPreview(project, server, repos, emptyList())
+                }.onFailure { showError(project, it) }
+            }
+        }
+
+        private fun startPrReview(project: Project, prTarget: String) {
+            ApplicationManager.getApplication().executeOnPooledThread {
+                runCatching {
+                    val server = HunkweaveServerService.getInstance(project)
+                    val lookupRes = server.apiRequest(
+                        "/api/prs/lookup",
+                        "POST",
+                        gson.toJson(mapOf("pr" to prTarget, "repo_path" to (HunkweaveServerService.getInstance(project).reviewRoots().firstOrNull() ?: project.basePath)))
+                    )
+                    if (!lookupRes.ok) error(extractError(lookupRes.bodyText, lookupRes.status))
+                    val url = JsonParser.parseString(lookupRes.bodyText).asJsonObject.get("url").asString
+                    launchWithPreview(project, server, emptyList(), listOf(url))
+                }.onFailure { showError(project, it) }
+            }
+        }
+
+        private fun launchWithPreview(
+            project: Project,
+            server: HunkweaveServerService,
+            repos: List<Map<String, Any>>,
+            prs: List<String>
+        ) {
+            val configured = HunkweaveSettings.getInstance().state.defaultStrategy
+            val ctxRes = server.apiRequest("/api/start/context")
+            var strategy = if (configured != "default") configured else "digest-ai"
+            var provider: String? = null
+            var model: String? = null
+            if (ctxRes.ok) {
+                val defaults = JsonParser.parseString(ctxRes.bodyText).asJsonObject.getAsJsonObject("defaults")
+                if (configured == "default" && defaults.has("strategy")) {
+                    strategy = defaults.get("strategy").asString
+                }
+                if (strategy != "none") {
+                    provider = defaults.get("provider")?.takeIf { !it.isJsonNull }?.asString
+                    model = defaults.get("model")?.takeIf { !it.isJsonNull }?.asString
+                }
+            }
+
+            val previewRes = server.apiRequest(
+                "/api/start/preview",
+                "POST",
+                gson.toJson(
+                    mapOf(
+                        "repos" to repos,
+                        "prs" to prs,
+                        "spec_paths" to emptyList<String>(),
+                        "exclude_globs" to emptyList<String>()
+                    )
+                )
+            )
+            if (!previewRes.ok) error(extractError(previewRes.bodyText, previewRes.status))
+            val fingerprint = JsonParser.parseString(previewRes.bodyText).asJsonObject.get("fingerprint").asString
+
+            val startRes = server.apiRequest(
+                "/api/start",
+                "POST",
+                gson.toJson(
+                    mapOf(
+                        "repos" to repos,
+                        "prs" to prs,
+                        "spec_paths" to emptyList<String>(),
+                        "intent" to null,
+                        "strategy" to strategy,
+                        "provider" to provider,
+                        "model" to model,
+                        "exclude_globs" to emptyList<String>(),
+                        "group_id" to null,
+                        "fingerprint" to fingerprint
+                    )
+                )
+            )
+            if (!startRes.ok) error(extractError(startRes.bodyText, startRes.status))
+            val reviewId = JsonParser.parseString(startRes.bodyText).asJsonObject.get("review_id").asString
+            server.notifyReviewsChanged()
+            val encoded = URLEncoder.encode(reviewId, Charsets.UTF_8).replace("+", "%20")
+            HunkweaveCockpitEditorProvider.openOrNavigate(project, "/r/$encoded")
+        }
+
+        private fun extractError(bodyText: String, status: Int): String =
+            runCatching { JsonParser.parseString(bodyText).asJsonObject.get("error")?.asString }
+                .getOrNull() ?: bodyText.trim().ifEmpty { "HTTP $status" }
+
+        private fun showError(project: Project, err: Throwable) {
+            ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed) return@invokeLater
+                Messages.showErrorDialog(project, err.message ?: err.toString(), "Hunkweave Error")
+            }
         }
     }
 
@@ -306,113 +410,9 @@ class HunkweaveToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.contentManager.addContent(logsContent)
     }
 
-    private fun startProjectReview(project: Project, scope: Map<String, Any>) {
-        val roots = HunkweaveServerService.getInstance(project).reviewRoots()
-        if (roots.isEmpty()) {
-            HunkweaveCockpitEditorProvider.openOrNavigate(project, "/")
-            return
-        }
-        ApplicationManager.getApplication().executeOnPooledThread {
-            runCatching {
-                val server = HunkweaveServerService.getInstance(project)
-                val repos = roots.map { root -> mapOf("path" to root, "scope" to scope) }
-                launchWithPreview(project, server, repos, emptyList())
-            }.onFailure { showError(project, it) }
-        }
-    }
-
-    private fun startPrReview(project: Project, prTarget: String) {
-        ApplicationManager.getApplication().executeOnPooledThread {
-            runCatching {
-                val server = HunkweaveServerService.getInstance(project)
-                val lookupRes = server.apiRequest(
-                    "/api/prs/lookup",
-                    "POST",
-                    gson.toJson(mapOf("pr" to prTarget, "repo_path" to (HunkweaveServerService.getInstance(project).reviewRoots().firstOrNull() ?: project.basePath)))
-                )
-                if (!lookupRes.ok) error(extractError(lookupRes.bodyText, lookupRes.status))
-                val url = JsonParser.parseString(lookupRes.bodyText).asJsonObject.get("url").asString
-                launchWithPreview(project, server, emptyList(), listOf(url))
-            }.onFailure { showError(project, it) }
-        }
-    }
-
-    private fun launchWithPreview(
-        project: Project,
-        server: HunkweaveServerService,
-        repos: List<Map<String, Any>>,
-        prs: List<String>
-    ) {
-        val configured = HunkweaveSettings.getInstance().state.defaultStrategy
-        val ctxRes = server.apiRequest("/api/start/context")
-        var strategy = if (configured != "default") configured else "digest-ai"
-        var provider: String? = null
-        var model: String? = null
-        if (ctxRes.ok) {
-            val defaults = JsonParser.parseString(ctxRes.bodyText).asJsonObject.getAsJsonObject("defaults")
-            if (configured == "default" && defaults.has("strategy")) {
-                strategy = defaults.get("strategy").asString
-            }
-            if (strategy != "none") {
-                provider = defaults.get("provider")?.takeIf { !it.isJsonNull }?.asString
-                model = defaults.get("model")?.takeIf { !it.isJsonNull }?.asString
-            }
-        }
-
-        val previewRes = server.apiRequest(
-            "/api/start/preview",
-            "POST",
-            gson.toJson(
-                mapOf(
-                    "repos" to repos,
-                    "prs" to prs,
-                    "spec_paths" to emptyList<String>(),
-                    "exclude_globs" to emptyList<String>()
-                )
-            )
-        )
-        if (!previewRes.ok) error(extractError(previewRes.bodyText, previewRes.status))
-        val fingerprint = JsonParser.parseString(previewRes.bodyText).asJsonObject.get("fingerprint").asString
-
-        val startRes = server.apiRequest(
-            "/api/start",
-            "POST",
-            gson.toJson(
-                mapOf(
-                    "repos" to repos,
-                    "prs" to prs,
-                    "spec_paths" to emptyList<String>(),
-                    "intent" to null,
-                    "strategy" to strategy,
-                    "provider" to provider,
-                    "model" to model,
-                    "exclude_globs" to emptyList<String>(),
-                    "group_id" to null,
-                    "fingerprint" to fingerprint
-                )
-            )
-        )
-        if (!startRes.ok) error(extractError(startRes.bodyText, startRes.status))
-        val reviewId = JsonParser.parseString(startRes.bodyText).asJsonObject.get("review_id").asString
-        server.notifyReviewsChanged()
-        val encoded = URLEncoder.encode(reviewId, Charsets.UTF_8).replace("+", "%20")
-        HunkweaveCockpitEditorProvider.openOrNavigate(project, "/r/$encoded")
-    }
-
-    private fun extractError(bodyText: String, status: Int): String =
-        runCatching { JsonParser.parseString(bodyText).asJsonObject.get("error")?.asString }
-            .getOrNull() ?: bodyText.trim().ifEmpty { "HTTP $status" }
-
     private fun serverStatusText(next: ServerStatus): String = when (next) {
         is ServerStatus.Running -> "Server: v${next.handshake.server_version} (:${next.handshake.port})"
         is ServerStatus.Starting -> "Server: Starting..."
         is ServerStatus.Stopped -> next.error?.let { "Server: Error ($it)" } ?: "Server: Stopped"
-    }
-
-    private fun showError(project: Project, err: Throwable) {
-        ApplicationManager.getApplication().invokeLater {
-            if (project.isDisposed) return@invokeLater
-            Messages.showErrorDialog(project, err.message ?: err.toString(), "Hunkweave Error")
-        }
     }
 }

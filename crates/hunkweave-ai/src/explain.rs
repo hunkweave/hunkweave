@@ -212,7 +212,7 @@ pub async fn generate_explanation_streaming(
         .iter()
         .find(|f| f.repo_id.as_str() == req.repo_id && f.rel_path == req.file_path)
         .ok_or_else(|| {
-            AiError::Analysis(format!(
+            AiError::NotFound(format!(
                 "file '{}:{}' not found in hunk ledger",
                 req.repo_id, req.file_path
             ))
@@ -225,7 +225,7 @@ pub async fn generate_explanation_streaming(
             .is_some_and(|old| is_sensitive_path(old, &[]))
         || file_entry.is_sensitive
     {
-        return Err(AiError::Analysis(format!(
+        return Err(AiError::Forbidden(format!(
             "refusing to explain sensitive file '{}': sensitive files are local-only and never sent to AI providers",
             req.file_path
         )));
@@ -241,7 +241,7 @@ pub async fn generate_explanation_streaming(
             .as_deref()
             .is_some_and(contains_sensitive_content)
     {
-        return Err(AiError::Analysis(
+        return Err(AiError::Forbidden(
             "refusing to explain sensitive content: detected private key or secret token"
                 .to_string(),
         ));
@@ -260,7 +260,7 @@ pub async fn generate_explanation_streaming(
         .iter()
         .find(|r| r.repo_id == req.repo_id)
         .ok_or_else(|| {
-            AiError::Analysis(format!(
+            AiError::NotFound(format!(
                 "repository '{}' not found in session inputs",
                 req.repo_id
             ))
@@ -393,7 +393,7 @@ fn prepare_file_summary(
         .iter()
         .find(|f| f.repo_id.as_str() == req.repo_id && f.rel_path == req.file_path)
         .ok_or_else(|| {
-            AiError::Analysis(format!(
+            AiError::NotFound(format!(
                 "file '{}:{}' not found in hunk ledger",
                 req.repo_id, req.file_path
             ))
@@ -406,7 +406,7 @@ fn prepare_file_summary(
             .is_some_and(|old| is_sensitive_path(old, &[]))
         || file_entry.is_sensitive
     {
-        return Err(AiError::Analysis(format!(
+        return Err(AiError::Forbidden(format!(
             "refusing to summarize sensitive file '{}': sensitive files stay local-only",
             req.file_path
         )));
@@ -600,7 +600,7 @@ pub async fn stream_ask_chat(
         .iter()
         .find(|f| f.repo_id.as_str() == req.repo_id && f.rel_path == req.file_path)
         .ok_or_else(|| {
-            AiError::Analysis(format!(
+            AiError::NotFound(format!(
                 "file '{}:{}' not found in hunk ledger",
                 req.repo_id, req.file_path
             ))
@@ -613,7 +613,7 @@ pub async fn stream_ask_chat(
             .is_some_and(|old| is_sensitive_path(old, &[]))
         || file_entry.is_sensitive
     {
-        return Err(AiError::Analysis(format!(
+        return Err(AiError::Forbidden(format!(
             "refusing to chat about sensitive file '{}': sensitive files stay local-only",
             req.file_path
         )));
@@ -625,7 +625,7 @@ pub async fn stream_ask_chat(
             .iter()
             .any(|m| contains_sensitive_content(&m.content))
     {
-        return Err(AiError::Analysis(
+        return Err(AiError::Forbidden(
             "refusing to chat about sensitive content: detected private key or secret token"
                 .to_string(),
         ));
@@ -644,7 +644,7 @@ pub async fn stream_ask_chat(
         .iter()
         .find(|r| r.repo_id == req.repo_id)
         .ok_or_else(|| {
-            AiError::Analysis(format!(
+            AiError::NotFound(format!(
                 "repository '{}' not found in session inputs",
                 req.repo_id
             ))

@@ -1,12 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import type { HighlighterCore } from "shiki/core";
-import { detectLanguageFromPath } from "../../lib/diff";
-import {
-  ensureShikiLanguage,
-  getShikiHighlighter,
-  highlightLinesSync,
-} from "../../lib/shiki";
-import { useTheme } from "../../lib/theme";
+import { highlightLinesSync } from "../../lib/shiki";
+import { useShikiHighlight } from "../../hooks/useShikiHighlight";
 import type { IdeDefinitionTarget } from "../../types/ideIntel";
 import { IconExternalLink, IconSparkles, IconX } from "../ui/Icons";
 import { renderPlainTokens } from "./diffCodeRender";
@@ -31,10 +25,7 @@ export function PeekDefinitionCard({
   onExplainFunction,
   onClose,
 }: PeekDefinitionCardProps) {
-  const { resolved: theme } = useTheme();
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
-  const [shikiTick, setShikiTick] = useState(0);
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -50,25 +41,9 @@ export function PeekDefinitionCard({
 
   const active = targets[Math.min(selectedIdx, Math.max(0, targets.length - 1))] ?? null;
   const startLine = active?.previewStartLine ?? active?.line ?? 1;
-  const lang = useMemo(
-    () => detectLanguageFromPath(active?.repoRelPath || active?.absPath || ""),
-    [active?.repoRelPath, active?.absPath]
+  const { highlighter, lang, theme, tick: shikiTick } = useShikiHighlight(
+    active?.repoRelPath || active?.absPath || null
   );
-
-  useEffect(() => {
-    if (!active) return;
-    let alive = true;
-    getShikiHighlighter().then(async (hl) => {
-      if (!alive || !hl) return;
-      const loaded = await ensureShikiLanguage(hl, lang);
-      if (!alive) return;
-      setHighlighter(hl);
-      if (loaded) setShikiTick((n) => n + 1);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [active, lang]);
 
   const highlightedLines = useMemo(
     () => highlightLinesSync(highlighter, active?.previewLines ?? [], lang, theme),

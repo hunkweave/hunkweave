@@ -427,7 +427,7 @@ async fn explain_rejects_unknown_file_without_calling_provider() {
     let err = generate_explanation(&req, &ledger, &repos, &provider, "model-a", &store)
         .await
         .expect_err("unknown file should return error");
-    assert!(matches!(err, AiError::Analysis(_)));
+    assert!(matches!(err, AiError::NotFound(_)));
     assert_eq!(provider.call_count(), 0);
 }
 

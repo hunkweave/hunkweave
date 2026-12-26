@@ -1,14 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { HighlighterCore } from "shiki/core";
-import { detectLanguageFromPath } from "../../lib/diff";
 import type { FunctionExplainData } from "../../lib/functionExplain";
 import { Markdown } from "../../lib/markdown";
-import {
-  ensureShikiLanguage,
-  getShikiHighlighter,
-  highlightLinesSync,
-} from "../../lib/shiki";
-import { useTheme } from "../../lib/theme";
+import { highlightLinesSync } from "../../lib/shiki";
+import { useShikiHighlight } from "../../hooks/useShikiHighlight";
 import { renderPlainTokens } from "../diff/diffCodeRender";
 import { IconChevronLeft, IconChevronRight } from "../ui/Icons";
 
@@ -52,12 +46,10 @@ export function CodeBreakdownView({
   loadingLabel,
   enableKeyboardNav = false,
 }: CodeBreakdownViewProps) {
-  const { resolved: theme } = useTheme();
   const [internalPane, setInternalPane] = useState<"blackbox" | "slides">("blackbox");
   const [exampleIdx, setExampleIdx] = useState(0);
   const [slideIdx, setSlideIdx] = useState(0);
-  const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
-  const [shikiTick, setShikiTick] = useState(0);
+  const { highlighter, lang, theme, tick: shikiTick } = useShikiHighlight(filePath);
 
   const activePane = controlledPane ?? internalPane;
   const setPane = (next: "blackbox" | "slides") => {
@@ -67,7 +59,6 @@ export function CodeBreakdownView({
     onPaneChange?.(next);
   };
 
-  const lang = useMemo(() => detectLanguageFromPath(filePath), [filePath]);
   const codeLines = useMemo(() => code.split("\n"), [code]);
 
   const controlledPaneRef = useRef(controlledPane);
@@ -80,20 +71,6 @@ export function CodeBreakdownView({
     setExampleIdx(0);
     setSlideIdx(0);
   }, [filePath, startLine, code]);
-
-  useEffect(() => {
-    let alive = true;
-    getShikiHighlighter().then(async (hl) => {
-      if (!alive || !hl) return;
-      const loaded = await ensureShikiLanguage(hl, lang);
-      if (!alive) return;
-      setHighlighter(hl);
-      if (loaded) setShikiTick((n) => n + 1);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [lang]);
 
   const highlightedLines = useMemo(
     () => highlightLinesSync(highlighter, codeLines, lang, theme),

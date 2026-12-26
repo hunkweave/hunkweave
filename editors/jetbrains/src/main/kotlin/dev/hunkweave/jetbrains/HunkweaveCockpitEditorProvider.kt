@@ -17,7 +17,6 @@ import com.intellij.openapi.util.UserDataHolderBase
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import java.beans.PropertyChangeListener
-import java.net.URLDecoder
 import javax.swing.Icon
 import javax.swing.JComponent
 
@@ -234,13 +233,5 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
     }
 }
 
-private fun cockpitTabKey(routePath: String): String {
-    val encodedId = Regex("^/r/([^/?#]+)")
-        .find(routePath)
-        ?.groupValues
-        ?.get(1)
-        ?: return "start"
-    val reviewId = runCatching { URLDecoder.decode(encodedId, Charsets.UTF_8) }
-        .getOrDefault(encodedId)
-    return if (reviewId.isBlank()) "start" else "review:$reviewId"
-}
+private fun cockpitTabKey(routePath: String): String =
+    HunkweaveReviewNoteMarkers.reviewIdFromRoute(routePath)?.let { "review:$it" } ?: "start"

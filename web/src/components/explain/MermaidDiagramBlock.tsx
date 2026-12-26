@@ -1,9 +1,8 @@
 import { useEffect, useId, useState } from "react";
+import { renderMermaidSvg } from "../../lib/mermaid";
 import { useTheme } from "../../lib/theme";
 import { IconMaximize } from "../ui/Icons";
 import { MermaidLightbox, buildMermaidSrcDoc } from "./MermaidLightbox";
-
-let lastMermaidBlockTheme: string | null = null;
 
 export interface MermaidDiagramBlockProps {
   code: string;
@@ -29,20 +28,9 @@ export function MermaidDiagramBlock({ code, title = "Mermaid Diagram" }: Mermaid
 
     (async () => {
       try {
-        const mermaidModule = await import("mermaid");
-        const mermaid = mermaidModule.default;
-        const targetMermaidTheme = theme === "dark" ? "dark" : "default";
-        if (lastMermaidBlockTheme !== targetMermaidTheme) {
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: "strict",
-            theme: targetMermaidTheme,
-          });
-          lastMermaidBlockTheme = targetMermaidTheme;
-        }
-        const rendered = await mermaid.render(`hunkweave-md-mermaid-${mermaidId}`, trimmed);
+        const renderedSvg = await renderMermaidSvg(`hunkweave-md-mermaid-${mermaidId}`, trimmed, theme);
         if (!cancelled) {
-          setSvg(rendered.svg);
+          setSvg(renderedSvg);
           setRenderError(null);
         }
       } catch (err) {
