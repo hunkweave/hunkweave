@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import logoUrl from "../../assets/logo.png?inline";
 import { HttpError } from "../../lib/api";
+import { DEMO_REVIEW_ID } from "../../lib/demoReview";
 import { parseExcludeInput } from "../../lib/exclude";
 import type { FolderNode } from "../../lib/fileTree";
 import { startApi as defaultApi, type StartApi } from "../../lib/startApi";
@@ -28,9 +29,13 @@ import { RecentReviews } from "./RecentReviews";
 import { RepoRow, emptyRow, isIncludable, isPending, scopeKey, type RowState } from "./RepoRow";
 import { StartSettingsDrawer } from "./StartSettingsDrawer";
 import { Dialog } from "../ui/Dialog";
-import { IconArrowRight, IconBook, IconCheck, IconClock, IconFolder, IconGitBranch, IconGitPullRequest, IconLock, IconSearch, IconShield, IconSliders } from "../ui/Icons";
+import { IconArrowRight, IconBook, IconCheck, IconClock, IconFolder, IconGitBranch, IconGitPullRequest, IconLock, IconSearch, IconShield, IconSliders, IconSparkles } from "../ui/Icons";
 import { CodebaseMapDialog } from "../map/CodebaseMapDialog";
 import { ContextHealthDialog } from "../context/ContextHealthDialog";
+
+const SetupDoctorDialog = lazy(() =>
+  import("./SetupDoctorDialog").then((m) => ({ default: m.SetupDoctorDialog }))
+);
 import {
   initialAnalysis,
   matchesLocalExclude,
@@ -128,6 +133,9 @@ export function StartScreen({
   const pickingRef = useRef(new Set<string>());
   const inspectSeqRef = useRef(0);
   const [confirmDeleteGroupId, setConfirmDeleteGroupId] = useState<string | null>(null);
+  const [doctorOpen, setDoctorOpen] = useState(false);
+  const availableProviderCount = (context?.providers ?? []).filter((p) => p.available).length;
+  const totalProviderCount = context?.providers.length ?? 0;
   const pickPrUrl = async (url: string) => {
     if (pickingRef.current.has(url)) return;
     pickingRef.current.add(url);
@@ -840,16 +848,44 @@ export function StartScreen({
           </h1>
         </div>
 
-        <button
-          type="button"
-          aria-label="Settings"
-          title="Settings & appearance"
-          onClick={() => setSettingsOpen(true)}
-          className="inline-flex h-7 items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-        >
-          <IconSliders className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Settings</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Try Demo Review"
+            title="Explore an interactive multi-file demo review with zero setup"
+            onClick={() => navigate(`/r/${DEMO_REVIEW_ID}`)}
+            className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--hw-accent)]/40 bg-[var(--hw-accent-soft)] px-2.5 text-xs font-medium text-[var(--hw-accent-text)] hover:border-[var(--hw-accent)]"
+          >
+            <IconSparkles className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Try Demo</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Setup Doctor"
+            title="Check Offline AST, AI CLIs, and IDE Bridge readiness"
+            onClick={() => setDoctorOpen(true)}
+            className="inline-flex h-7 items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <IconShield className="h-3.5 w-3.5 text-emerald-600" />
+            <span className="hidden md:inline">
+              {totalProviderCount > 0 && availableProviderCount > 0
+                ? `${availableProviderCount}/${totalProviderCount} AI · Doctor`
+                : "Offline Ready · Doctor"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Settings"
+            title="Settings & appearance"
+            onClick={() => setSettingsOpen(true)}
+            className="inline-flex h-7 items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <IconSliders className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Settings</span>
+          </button>
+        </div>
       </header>
 
       {openRecentReview && (
@@ -1095,6 +1131,39 @@ export function StartScreen({
                   </li>
                 )}
               </ul>
+
+              {context !== null && repos.length === 0 && (
+                <div
+                  data-testid="empty-repos-welcome"
+                  className="rounded-lg border border-dashed border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] p-4 text-xs text-slate-700"
+                >
+                  <div className="font-semibold text-slate-900">
+                    Start reviewing in seconds — no AI setup required
+                  </div>
+                  <p className="mt-1 leading-relaxed text-slate-600">
+                    Add a local Git repository below, or try the interactive demo. Offline AST
+                    grouping, Ribbon/Split/Clean diffs, and Review Notes work out of the box.
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/r/${DEMO_REVIEW_ID}`)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)]"
+                    >
+                      <IconSparkles className="h-3.5 w-3.5" />
+                      <span>Try Demo Review</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDoctorOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-[var(--hw-subtle)]"
+                    >
+                      <IconShield className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>Open Setup Doctor</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <form
                 className="flex flex-wrap items-center gap-2 pt-1"
@@ -1371,6 +1440,17 @@ export function StartScreen({
           onClose={() => setContextRepoPath(null)}
           loadHealth={() => api.getContextHealth!(contextRepoPath)}
         />
+      )}
+
+      {doctorOpen && (
+        <Suspense fallback={null}>
+          <SetupDoctorDialog
+            open={doctorOpen}
+            onClose={() => setDoctorOpen(false)}
+            context={context}
+            repoCount={repos.length}
+          />
+        </Suspense>
       )}
     </main>
   );

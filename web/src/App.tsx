@@ -12,6 +12,7 @@ import {
   buildFocusFileList,
   buildLedgerIndex,
   buildReviewOrder,
+  detectLanguageFromPath,
   fileKey,
   findNextUnreviewedFocusFile,
   groupChapterFiles,
@@ -46,6 +47,19 @@ import { AppStatusBanners } from "./components/layout/AppStatusBanners";
 import { CockpitHeader } from "./components/layout/CockpitHeader";
 import type { ViewSettings } from "./components/layout/SettingsDrawer";
 import { Dialog } from "./components/ui/Dialog";
+import type { CommandPaletteItem } from "./components/layout/CommandPalette";
+import { buildPrReviewDigest } from "./lib/prDigest";
+import {
+  ensureShikiLanguage,
+  getShikiHighlighter,
+  highlightLinesSync,
+} from "./lib/shiki";
+import { ACCENT_OPTIONS, useTheme } from "./lib/theme";
+import type { HighlighterCore } from "shiki/core";
+
+const CommandPalette = lazy(() =>
+  import("./components/layout/CommandPalette").then((m) => ({ default: m.CommandPalette }))
+);
 
 const SystemMap = lazy(() =>
   import("./components/map/SystemMap").then((m) => ({ default: m.SystemMap }))
@@ -205,6 +219,14 @@ export function App({
   const comparisonRequestIdRef = useRef(0);
   const lastInitialHunkIdRef = useRef<string | null>(initialHunkId ?? null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const { preference: themePref, resolved: resolvedTheme, accent: accentPref, setPreference: setThemePref, setAccent: setAccentPref } = useTheme();
+  const [walkHighlighter, setWalkHighlighter] = useState<HighlighterCore | null>(null);
+  const [walkShikiTick, setWalkShikiTick] = useState(0);
+  const walkHighlightCacheRef = useRef<{
+    key: string;
+    tokens: ReturnType<typeof highlightLinesSync>;
+  } | null>(null);
   const [fileFiltersDefaultOpen, setFileFiltersDefaultOpen] = useState(false);
   const [aiDockWidth, setAiDockWidth] = useState<number>(() => {
     const raw = Number(readPref("aiDockWidth") ?? "430");
@@ -361,7 +383,6 @@ export function App({
     []
   );
 
-  const [walkModifierHeld, setWalkModifierHeld] = useState(false);
   const [walkIntelPopover, setWalkIntelPopover] = useState<{
     x: number;
     y: number;
@@ -451,20 +472,7 @@ export function App({
   );
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") setWalkModifierHeld(true);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") setWalkModifierHeld(false);
-    };
-    const onBlur = () => setWalkModifierHeld(false);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", onBlur);
       if (walkHoverTimerRef.current) clearTimeout(walkHoverTimerRef.current);
       if (walkCloseTimerRef.current) clearTimeout(walkCloseTimerRef.current);
     };
@@ -1279,15 +1287,15 @@ export function App({
   onKeyDownRef.current = (event: KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
       event.preventDefault();
-      if (!sidebarOpen) {
-        setSidebarOpen(true);
-        writePref("sidebar", "open");
-      }
-      window.requestAnimationFrame(() => sidebarSearchRef.current?.focus());
+      setCommandPaletteOpen((prev) => !prev);
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === "Escape") {
+      if (commandPaletteOpen) {
+        setCommandPaletteOpen(false);
+        return;
+      }
       if (
         helpOpen ||
         notesModalOpen ||
@@ -1308,6 +1316,7 @@ export function App({
     }
     if (
       isEditableElement(event.target) ||
+      commandPaletteOpen ||
       helpOpen ||
       notesModalOpen ||
       comparison !== null ||
@@ -1632,6 +1641,230 @@ export function App({
     if (originalId) openComparisonHunk(originalId, hunkId);
   };
 
+  const activeWalkFilePath =
+    walkthroughOpen && walkthroughScope === "full"
+      ? activeSummaryFile?.relPath ?? activeFile?.rel_path ?? null
+      : null;
+
+  useEffect(() => {
+    if (!activeWalkFilePath) return;
+    let cancelled = false;
+    const lang = detectLanguageFromPath(activeWalkFilePath);
+    getShikiHighlighter().then((hl) => {
+      if (cancelled || !hl) return;
+      setWalkHighlighter((prev) => (prev === hl ? prev : hl));
+      void ensureShikiLanguage(hl, lang).then((loaded) => {
+        if (!cancelled && loaded) setWalkShikiTick((t) => t + 1);
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWalkFilePath]);
+
+  const commandPaletteItems = useMemo<CommandPaletteItem[]>(() => {
+    if (!commandPaletteOpen || !session) return [];
+    const items: CommandPaletteItem[] = [
+      {
+        id: "act-digest",
+        group: "Actions",
+        label: "Copy PR Review Digest",
+        detail: "Paste-ready Markdown summary",
+        onSelect: () => {
+          const md = buildPrReviewDigest({
+            title: session.title,
+            plan,
+            ledger: session.ledger,
+            reviewedHashes,
+            notes,
+          });
+          void navigator.clipboard?.writeText(md).catch(() => {});
+          setNotesModalOpen(true);
+        },
+      },
+      {
+        id: "act-focus",
+        group: "Actions",
+        label: focusMode ? "Exit Focus Mode" : "Enter Focus Mode",
+        onSelect: () => {
+          if (focusMode) {
+            setFocusMode(false);
+          } else {
+            setFocusMode(true);
+            setFocusComplete(false);
+          }
+        },
+      },
+      {
+        id: "act-map",
+        group: "Actions",
+        label: "Toggle System Map",
+        shortcut: "m",
+        onSelect: () => {
+          if (mapFull) setMapFull(false);
+          else toggleMap();
+        },
+      },
+      {
+        id: "act-dock",
+        group: "Actions",
+        label: "Toggle AI Dock",
+        onSelect: () => {
+          const isOpen =
+            explainOpen || activeSummaryFile !== null || walkthroughOpen || manualDockTab !== null;
+          if (isOpen) {
+            setManualDockTab(null);
+            setWalkthroughOpen(false);
+            closeSummaryDrawer();
+            closeExplain();
+          } else {
+            setExplainOpen(false);
+            closeSummaryDrawer();
+            setWalkthroughOpen(false);
+            setManualDockTab("summary");
+          }
+        },
+      },
+      {
+        id: "act-notes",
+        group: "Actions",
+        label: "Open Review Notes & Export",
+        shortcut: "N",
+        onSelect: () => setNotesModalOpen(true),
+      },
+      {
+        id: "act-settings",
+        group: "Actions",
+        label: "Settings & Built-in Prompts",
+        onSelect: () => setSettingsOpen(true),
+      },
+      {
+        id: "act-help",
+        group: "Actions",
+        label: "Keyboard Shortcuts",
+        shortcut: "?",
+        onSelect: () => setHelpOpen(true),
+      },
+      {
+        id: "act-home",
+        group: "Actions",
+        label: "Back to Start Screen",
+        onSelect: () => {
+          if (onNavigateHome) onNavigateHome();
+          else window.location.assign("/");
+        },
+      },
+    ];
+    if (api.getRepoMap) {
+      items.push({
+        id: "act-codebase-map",
+        group: "Actions",
+        label: "Open Living Codebase Map",
+        onSelect: () => setCodebaseMapOpen(true),
+      });
+    }
+    if (api.getContextHealth) {
+      items.push({
+        id: "act-context-health",
+        group: "Actions",
+        label: "Open Context Health",
+        onSelect: () => setContextHealthOpen(true),
+      });
+    }
+
+    const diffModes: Array<{ mode: DiffViewMode; label: string }> = [
+      { mode: "unified", label: "Unified diff" },
+      { mode: "split", label: "Split diff" },
+      { mode: "ribbon", label: "Ribbon diff" },
+      { mode: "clean", label: "Clean final code" },
+      { mode: "three_way", label: "3-way diff" },
+    ];
+    for (const dm of diffModes) {
+      items.push({
+        id: `mode-${dm.mode}`,
+        group: "Diff Mode",
+        label: dm.label,
+        active: viewMode === dm.mode,
+        onSelect: () => {
+          setViewMode(dm.mode);
+          writePref("view", dm.mode);
+        },
+      });
+    }
+
+    for (const ch of chapters) {
+      items.push({
+        id: `ch-${ch.id}`,
+        group: "Chapters",
+        label: ch.title,
+        detail: `${ch.risk} risk`,
+        active: activeChapterId === ch.id,
+        onSelect: () => selectChapter(ch.id),
+      });
+    }
+
+    for (const file of session.ledger.files) {
+      const firstHunk = file.hunks[0];
+      if (!firstHunk) continue;
+      items.push({
+        id: `file-${file.repo_id}-${file.rel_path}`,
+        group: "Files",
+        label: file.rel_path,
+        detail: `+${file.added_lines} -${file.removed_lines}`,
+        onSelect: () => selectHunk(firstHunk.id),
+      });
+    }
+
+    for (const pref of ["auto", "light", "dark"] as const) {
+      items.push({
+        id: `theme-${pref}`,
+        group: "Theme",
+        label: pref === "auto" ? "Theme: Auto (system/IDE)" : `Theme: ${pref[0].toUpperCase()}${pref.slice(1)}`,
+        active: themePref === pref,
+        onSelect: () => setThemePref(pref),
+      });
+    }
+
+    for (const opt of ACCENT_OPTIONS) {
+      items.push({
+        id: `accent-${opt.id}`,
+        group: "Accent",
+        label: `Accent: ${opt.label}`,
+        active: accentPref === opt.id,
+        onSelect: () => setAccentPref(opt.id),
+      });
+    }
+
+    return items;
+  }, [
+    accentPref,
+    activeChapterId,
+    activeSummaryFile,
+    api.getContextHealth,
+    api.getRepoMap,
+    chapters,
+    closeExplain,
+    closeSummaryDrawer,
+    commandPaletteOpen,
+    explainOpen,
+    focusMode,
+    manualDockTab,
+    mapFull,
+    notes,
+    onNavigateHome,
+    plan,
+    reviewedHashes,
+    selectChapter,
+    selectHunk,
+    session,
+    setAccentPref,
+    setThemePref,
+    themePref,
+    toggleMap,
+    viewMode,
+    walkthroughOpen,
+  ]);
+
   if (loadError) {
     return (
       <main className="flex h-screen items-center justify-center bg-slate-50 p-6 text-slate-900">
@@ -1768,6 +2001,7 @@ export function App({
         onOpenCodebaseMap={api.getRepoMap ? () => setCodebaseMapOpen(true) : undefined}
         onOpenContextHealth={api.getContextHealth ? () => setContextHealthOpen(true) : undefined}
         onOpenHelp={() => setHelpOpen(true)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         focusMode={focusMode}
         remainingUnreviewedFiles={remainingUnreviewedFiles}
@@ -2446,6 +2680,25 @@ export function App({
                   const walkHiddenLines = computeHiddenLines(walkFoldRanges, walkCollapsedFolds);
                   const walkAllFolded =
                     walkActiveFolds.size > 0 && walkCollapsedFolds.size >= walkActiveFolds.size;
+                  const walkLang = detectLanguageFromPath(wtData.file_path);
+                  const walkCacheKey = `${walkFileKey}:${resolvedTheme}:${walkShikiTick}:${wtData.lines.length}`;
+                  let walkHighlightedLines: ReturnType<typeof highlightLinesSync> = null;
+                  if (walkHighlighter) {
+                    if (walkHighlightCacheRef.current?.key === walkCacheKey) {
+                      walkHighlightedLines = walkHighlightCacheRef.current.tokens;
+                    } else {
+                      walkHighlightedLines = highlightLinesSync(
+                        walkHighlighter,
+                        wtData.lines.map((l) => l.text),
+                        walkLang,
+                        resolvedTheme
+                      );
+                      walkHighlightCacheRef.current = {
+                        key: walkCacheKey,
+                        tokens: walkHighlightedLines,
+                      };
+                    }
+                  }
                   const walkDiagnostics = diagnosticsByFile[walkFileKey] ?? [];
                   const walkRepo = session?.ledger.repos.find((r) => r.repo_id === wtData.repo_id);
                   const walkRepoRoot = walkRepo && !walkRepo.is_readonly_cache ? walkRepo.root : null;
@@ -2734,10 +2987,16 @@ export function App({
                                   onMouseLeave={cancelWalkHover}
                                   onClick={(e) => handleWalkTokenClick(e, lineNum, line.text)}
                                   className={`whitespace-pre px-3 text-slate-900 ${
-                                    walkModifierHeld && ideCapabilities.definition ? "cursor-pointer" : ""
+                                    ideCapabilities.definition ? "hw-ide-nav-target" : ""
                                   }`}
                                 >
-                                  {renderCodeContent(line.text, undefined, undefined, undefined, lineDiags)}
+                                  {renderCodeContent(
+                                    line.text,
+                                    walkHighlightedLines?.[i],
+                                    undefined,
+                                    undefined,
+                                    lineDiags
+                                  )}
                                 </td>
                               </tr>,
                               walkPeekState &&
@@ -3273,6 +3532,15 @@ export function App({
         agentProvider={runTarget === "offline grouping" ? null : runTarget}
         onExportPrompt={async (noteIds) => (await api.exportAgentPrompt(noteIds)).prompt}
         onExportMarkdown={async () => (await api.exportMarkdown()).markdown}
+        onExportPrDigest={() =>
+          buildPrReviewDigest({
+            title: session.title,
+            plan,
+            ledger: session.ledger,
+            reviewedHashes,
+            notes,
+          })
+        }
           />
         </Suspense>
       )}
@@ -3345,6 +3613,15 @@ export function App({
                   })
               : undefined
           }
+          />
+        </Suspense>
+      )}
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            items={commandPaletteItems}
           />
         </Suspense>
       )}

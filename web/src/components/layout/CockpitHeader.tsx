@@ -56,6 +56,7 @@ export interface CockpitHeaderProps {
   onOpenContextHealth?: () => void;
   onOpenHelp: () => void;
   onOpenSettings: () => void;
+  onOpenCommandPalette?: () => void;
   focusMode?: boolean;
   remainingUnreviewedFiles?: number;
   hasStartedReview?: boolean;
@@ -104,6 +105,7 @@ export function CockpitHeader({
   aiDockOpen = false,
   onToggleAiDock,
   onOpenSettings,
+  onOpenCommandPalette,
   focusMode = false,
   remainingUnreviewedFiles = 0,
   hasStartedReview = false,
@@ -402,6 +404,18 @@ export function CockpitHeader({
             }`}
           >
             <IconColumns className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            aria-label="Command palette"
+            title="Command palette (Cmd/Ctrl+K)"
+            onClick={onOpenCommandPalette}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 font-mono text-[10.5px] font-medium text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
+          >
+            <span>⌘K</span>
           </button>
         )}
 

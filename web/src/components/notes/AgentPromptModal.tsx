@@ -21,6 +21,7 @@ export interface AgentPromptModalProps {
   agentProvider?: string | null;
   onExportPrompt: (noteIds?: string[]) => Promise<string>;
   onExportMarkdown: () => Promise<string>;
+  onExportPrDigest?: () => string;
 }
 
 export function AgentPromptModal({
@@ -39,9 +40,10 @@ export function AgentPromptModal({
   agentProvider = null,
   onExportPrompt,
   onExportMarkdown,
+  onExportPrDigest,
 }: AgentPromptModalProps) {
   const [exportedText, setExportedText] = useState<string | null>(null);
-  const [exportKind, setExportKind] = useState<"prompt" | "markdown" | null>(null);
+  const [exportKind, setExportKind] = useState<"prompt" | "markdown" | "digest" | null>(null);
   const [exportedNoteId, setExportedNoteId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -194,6 +196,15 @@ export function AgentPromptModal({
     } finally {
       setExportBusy(false);
     }
+  };
+
+  const handleExportPrDigest = async () => {
+    if (!onExportPrDigest) return;
+    setError(null);
+    const digest = onExportPrDigest();
+    setExportKind("digest");
+    setExportedText(digest);
+    await copyToClipboard(digest);
   };
 
   return (
@@ -428,6 +439,8 @@ export function AgentPromptModal({
                 <span className="font-semibold uppercase tracking-wide text-slate-500">
                   {exportKind === "prompt"
                     ? `${exportedNoteId ? "Focused " : ""}Agent Fix Prompt${agentProvider ? ` · ${agentProvider} CLI` : ""}`
+                    : exportKind === "digest"
+                    ? "PR Review Digest (ready to paste)"
                     : "Markdown Review Export"}
                 </span>
                 {copied && (
@@ -453,6 +466,16 @@ export function AgentPromptModal({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+          {onExportPrDigest && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleExportPrDigest()}
+              className="rounded border border-[var(--hw-accent)]/40 bg-[var(--hw-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--hw-accent-text)] hover:border-[var(--hw-accent)] disabled:opacity-50"
+            >
+              Copy PR Digest
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
