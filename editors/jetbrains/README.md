@@ -2,19 +2,32 @@
 
 Story-driven local code review inside IntelliJ IDEA, RustRover, WebStorm, PyCharm, GoLand, CLion, and Android Studio.
 
+[![Watch the Hunkweave 0.3.0 Tour](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+
+*Watch the [3-minute walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU).*
+
 ## Features
 
-- **Cockpit-in-a-Tab (JCEF)**: Opens the full Hunkweave cockpit inside an IDE editor tab, with a separate tab for each review session, plus a shared Start tab. Includes Focused Review Mode, 5 diff modes (Connected Ribbon, 3-Way Diff, Split, Unified, Word-level), IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, and Ask chat.
-- **Quick Start Tool Window**: Start Working Tree, Staged, Branch Range, or PR reviews directly for the open project, resume saved reviews, inspect, start, stop, or restart the local sidecar server, view live sidecar logs (**Show Logs** / **Logs** tab), and check for or apply CLI updates (**Check Updates**). Search, rename, and delete saved reviews from the Start Screen.
-- **Native VCS Entry Point**: Launch an optional review of staged Git changes from the Local Changes context menu, including the Git staging tree's staged-changes menu. Hunkweave does not intercept or block commits.
-- **Curated Context**: Use editor/project-view context actions to add a file or selected lines to either a new review or an existing open review. For files open in an editor, choose saved contents or the current buffer; selected lines always use the current buffer, including unsaved edits. Existing reviews use the previewed **Context version** flow, creating a separate review from the exact snapshot without changing the original. Context drafts persist across IDE/server restarts, and context-only reviews are supported.
-- **Native IDE Jumps & Status Bar**:
-  - **Open in Editor** jumps directly to the exact file and line inside your JetBrains editor.
-  - Unresolved review notes appear as native editor gutter markers with note text on hover; notes whose code changed since the last run are labeled.
-  - **IDE Hover** and **Go to Definition** in Explain Selection invoke the IDE's Quick Documentation and Go to Declaration actions at the reviewed location.
-  - **Open Native Diff** opens JetBrains' native Git diff view when local VCS changes are available (with editor fallback).
-  - **Status Bar Widget** shows `Hunkweave: X/Y hunks` for the active review.
+See the full [Feature Guide](https://github.com/hunkweave/hunkweave/blob/main/docs/FEATURES.md) for everything inside the cockpit (Focused Review Mode, 5 diff modes, sticky real-code minimap, Adaptive Slides Explainer, Full-File Walkthrough, Living Codebase Map, Context Health, Built-in Prompts, Demo Review, Command Palette, Setup Doctor, and PR Review Digest), and the [Changelog](https://github.com/hunkweave/hunkweave/blob/main/CHANGELOG.md) for release notes.
+
+JetBrains IDE integration:
+
+- **Cockpit-in-a-Tab (JCEF)**: Opens a dedicated tab per review session plus a shared Start tab, with automatic JetBrains Light/Dark theme sync, dark-mode plugin icon, and **5 high-contrast accent palettes**.
+- **Native IDE Code Intelligence**: Powered by JetBrains' PSI/analyzer — hover documentation with links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library and dependency sources), and collapsible code blocks across all diff modes.
+- **Quick Start Tool Window, Logs & Updates**: Start Working Tree, Staged, Branch Range, or PR reviews across multi-root VCS projects, resume saved reviews, start/stop/restart the sidecar server, inspect live logs (**Show Logs** / **Logs** tab), and check or apply CLI updates (**Check Updates**).
+- **Native VCS Entry Point**: Launch an optional review of staged Git changes from Local Changes or the Git staging tree (never intercepts or blocks commits).
+- **Curated Editor Context**: Right-click files (saved or current buffer) or selections (including unsaved edits) in the editor or Project View to add context to a new review or fork an existing one via **Context version**.
+- **Native Editor Integration**: **Open in Editor**, **Open Native Diff**, unresolved review notes as editor gutter markers with hover text and click-to-focus, balloon notifications, and live `Hunkweave: X/Y hunks` status bar progress.
 - **Zero Setup**: Uses a configured `Binary path`, `hunkweave` on `PATH`, or offers 1-click SHA-256-verified download from GitHub Releases (with static `musl` binaries on Linux).
+
+## What's New in 0.3.0
+
+- **Native IDE Code Intelligence**: Hover docs with links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library and dependency sources), and collapsible code blocks across all diff modes.
+- **Adaptive Slides Explainer & Full-File Walkthrough**: Interactive slide-by-slide explanations (Black Box + Step-by-Step Slides) for functions and selections, plus a syntax-highlighted walkthrough synced side by side with code.
+- **Living Codebase Map, Context Health & Built-in Prompts**: Visualize project structure and module heat, keep `AGENTS.md` / `docs/` context aligned, and customize or reset built-in AI prompts in Settings.
+- **Demo Review, Command Palette & Diagnostics**: Try Hunkweave with zero setup, jump anywhere with `Cmd/Ctrl+K`, copy a paste-ready **PR Review Digest**, and run **Setup Doctor** in one panel.
+- **Redesigned UI, Performance & Security**: Editorial themes with 5 high-contrast accent palettes, vector icons, unified resizable **AI Dock**, sticky real-code minimap, dark-mode plugin icon, faster large-repo loading, Windows compatibility fixes, and hardened webview/file security.
+- See the [Changelog](https://github.com/hunkweave/hunkweave/blob/main/CHANGELOG.md) for full details.
 
 ## Building Locally
 

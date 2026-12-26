@@ -12,7 +12,7 @@ This guide covers `hunkweave`'s local configuration file, ignore/filtering rules
 | SQLite state & cache DB | `$XDG_DATA_HOME/hunkweave/state.db` | `~/.local/share/hunkweave/state.db` |
 | PR/MR git clone cache | `$XDG_CACHE_HOME/hunkweave` | `~/.cache/hunkweave` |
 
-> SQLite data and PR clone caches are stored locally with user-private permissions (`0600` files / `0700` directories).
+> SQLite data and PR clone caches are stored locally with user-private permissions (`0600` files / `0700` directories). On **Windows**, `hunkweave` falls back to `%APPDATA%\hunkweave\config.toml` for configuration and `%LOCALAPPDATA%\hunkweave\` for SQLite data and caches (and `%USERPROFILE%` when locating the home directory).
 
 ---
 
@@ -34,6 +34,10 @@ editor_uri_template = "vscode://file/{abs_path}:{line}"
 cli_timeout_secs = 300
 bulk_line_threshold = 1500
 custom_sensitive_globs = ["**/secrets/**"]
+
+# Optional overrides for built-in AI prompts (editable in Settings -> Prompts)
+# [prompts]
+# "explain.file_summary" = "Keep summaries concise and highlight edge cases."
 ```
 
 ### Keys & Defaults
@@ -51,6 +55,7 @@ custom_sensitive_globs = ["**/secrets/**"]
 | `cli_timeout_secs` | `300` | Subprocess timeout in seconds for AI CLI invocations. |
 | `bulk_line_threshold` | `1500` | Line-count threshold above which non-code/bulk changes are automatically folded. |
 | `custom_sensitive_globs` | `[]` | Additional glob patterns treated as sensitive by Secret Guard. |
+| `[prompts]` | `{}` | Optional table of custom instruction overrides keyed by built-in prompt ID (also editable directly in **Settings → Prompts**). |
 
 ### Editor URI Templates
 
@@ -187,16 +192,17 @@ hunkweave schema [--out <FILE>]
 
 #### `hunkweave upgrade`
 
-Download, SHA-256 verify, and atomically replace the current `hunkweave` binary from GitHub Releases (Linux & macOS):
+Download, SHA-256 verify, and atomically replace the current `hunkweave` binary from GitHub Releases (Linux, macOS & Windows):
 
 ```bash
-hunkweave upgrade [--version <TAG>] [--prerelease] [--check] [--force]
+hunkweave upgrade [--version <TAG>] [--prerelease] [--check] [--force] [--json]
 ```
 
-- `--version <TAG>`: Install a specific release tag (e.g. `v0.1.0`).
+- `--version <TAG>`: Install a specific release tag (e.g. `v0.3.0`).
 - `--prerelease`: Include prerelease tags when resolving the latest release (enabled automatically while running an alpha build).
 - `--check`: Check if a newer release exists without modifying the installed binary.
 - `--force`: Reinstall even if the resolved tag matches the running version.
+- `--json`: Emit machine-readable JSON output on `stdout` (used by IDE update checks).
 
 ### Exit Codes
 

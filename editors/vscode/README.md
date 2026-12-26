@@ -2,30 +2,32 @@
 
 Story-driven local code review inside your IDE — across single or multi-repository diffs, pull requests, and design specs.
 
+[![Watch the Hunkweave 0.3.0 Tour](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+
+*Watch the [3-minute walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU).*
+
 ## Features
 
-- **Cockpit-in-a-Tab**: Opens the full Hunkweave cockpit inside an editor tab, with a separate tab for each review session, plus a shared Start tab. Includes Focused Review Mode, 5 diff modes (including Connected Ribbon and 3-Way Diff), IDE File Minimap, System Map, Workflow DAG, File Summary, Explain Selection, Ask chat, and Mermaid rendering inside Markdown previews.
-- **Dark Mode & Live VS Code Theme Sync**: Automatically matches your active VS Code color theme (plus manual `Auto / Light / Dark` override in Settings), with Shiki `github-dark` syntax highlighting.
-- **Ignore Whitespace & Live Change Detection**: Toggle whitespace-only diff filtering (`-w`) anytime and get notified immediately when working-tree files change on disk.
-- **Quick Start Sidebar**: Launch reviews directly for your open workspace folder(s) (`Working Tree`, `Staged Changes`, `Branch Range`, `Pull Request`, or the `Start Screen`) and resume saved reviews. Search, rename, and delete saved reviews from the Start Screen.
-- **Native Source Control Entry Point**: Start an optional review of staged Git changes from the Source Control view. It opens a normal Hunkweave review; it never intercepts or blocks commits.
-- **Sidecar Controls**: Start, stop, and restart the local server from the Hunkweave Server view. A manually stopped server stays stopped until explicitly started or restarted.
-- **Curated Context**: Use editor/explorer context actions to add a saved file, current buffer, or selected lines to either a new review or an existing open review. File actions ask whether to use saved contents or the current buffer; selections include unsaved editor text. Existing reviews use the previewed **Context version** flow, creating a separate review from the exact snapshot without changing the original. Context drafts persist across IDE/server restarts, are previewed before analysis, and can start a context-only review.
-- **Native Editor Integration**:
-  - **Open in Editor** jumps directly to the exact file and line inside VS Code.
-  - Unresolved review notes appear as native editor gutter markers with note text on hover; notes whose code changed since the last run are labeled.
-  - **IDE Hover** and **Go to Definition** in Explain Selection open the reviewed location and invoke VS Code's native language features.
-  - **Open Native Diff** opens VS Code's native diff editor side-by-side for live editing and LSP diagnostics.
-  - **Status Bar Progress** shows `Hunkweave: X/Y hunks` for the active review.
-- **Remote-SSH Ready**: Runs directly on remote Linux hosts (including AlmaLinux via static `musl` binaries) without manual SSH port forwarding.
+See the full [Feature Guide](https://github.com/hunkweave/hunkweave/blob/main/docs/FEATURES.md) for everything inside the cockpit (Focused Review Mode, 5 diff modes, sticky real-code minimap, Adaptive Slides Explainer, Full-File Walkthrough, Living Codebase Map, Context Health, Built-in Prompts, Demo Review, Command Palette, Setup Doctor, and PR Review Digest).
 
-## What's New in 0.2.0
+VS Code, Cursor & Windsurf integration:
 
-- **GitHub Copilot CLI Provider**: Choose `copilot` alongside `claude`, `codex`, and `agy`.
-- **Fix Verification & Version Comparison**: Copy single-note fix prompts, preview/start separate verification reviews, compare hunks/notes side by side, and jump directly across linked versions.
-- **Curated Editor Context & Context-Only Reviews**: Add saved files, unsaved buffers, or selections to new or existing reviews with persistent drafts and snapshot-preserving context forks.
-- **Multi-Tab Cockpit, Sidecar Controls & Native Editor Integration**: Dedicated tab per review, Start/Stop/Restart server controls, SCM **Review Staged Changes** entry point, editor gutter note markers, and Explain Selection **IDE Hover** / **Go to Definition**.
-- **Fail-Fast CLI Auth Handling & Upgrade Checks**: Immediately detects unauthenticated AI CLIs with actionable login commands and surfaces clear errors for older CLIs lacking `upgrade --json`.
+- **Cockpit-in-a-Tab**: Opens a dedicated tab per review session plus a shared Start tab, with **Auto / Light / Dark** live theme sync and **5 high-contrast accent palettes**.
+- **Native IDE Code Intelligence**: Powered by VS Code's language servers — hover docs with links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library and dependency sources), and collapsible code blocks across all diff modes.
+- **Quick Start Sidebar & Review Picker**: Start Working Tree, Staged, Branch Range, or PR reviews across multi-root workspaces, resume saved reviews, or pick any open review from the Command Palette.
+- **Native Source Control Entry Point**: Launch an optional review of staged Git changes directly from the Source Control view (never intercepts or blocks commits).
+- **Sidecar Controls**: Start, stop, and restart the local server from the Hunkweave Server view; manually stopped servers stay stopped until restarted.
+- **Curated Editor Context**: Right-click files (saved or current buffer) or selections (including unsaved edits) in the editor or Explorer to add context to a new review or fork an existing one via **Context version**.
+- **Native Editor Integration**: **Open in Editor**, **Open Native Diff**, unresolved review notes as editor gutter markers with hover text and click-to-focus, and live `Hunkweave: X/Y hunks` status bar progress.
+- **Remote-SSH Ready**: Runs directly on remote Linux hosts without manual SSH port forwarding.
+
+## What's New in 0.3.0
+
+- **Native IDE Code Intelligence**: Hover docs with links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including library sources), and collapsible code blocks across all diff modes.
+- **Adaptive Slides Explainer & Full-File Walkthrough**: Interactive slide-by-slide explanations for functions and selections, plus a syntax-highlighted walkthrough synced side by side with code.
+- **Living Codebase Map, Context Health & Built-in Prompts**: Visualize project structure, keep codebase context organized, and customize or reset built-in AI prompts in Settings.
+- **Demo Review, Command Palette & Diagnostics**: Try Hunkweave with zero setup, jump anywhere with `Cmd/Ctrl+K`, copy a PR Review Digest, and run Setup Doctor in one panel.
+- **Redesigned UI, Performance & Security**: Editorial themes with 5 accent palettes, vector icons, unified resizable **AI Dock**, sticky real-code minimap, faster large-repo loading, Windows compatibility fixes, and hardened webview/file security.
 - See the [Changelog](./CHANGELOG.md) for full details.
 
 ## Settings

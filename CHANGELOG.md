@@ -1,118 +1,127 @@
 # Changelog
 
-All notable changes to `hunkweave` are documented in this file.
+All notable changes to **hunkweave** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] - 2026-12-20
+## [0.3.0] - 2026-12-26
 
-Feature release adding fix verification workflows, curated editor context reviews, GitHub Copilot support, IDE multi-tab & gutter-note integration, CLI upgrade checks, and fail-fast CLI authentication handling.
+Major UX, code-intelligence, and hardening release bringing native IDE hover/peek/navigation inside diffs, interactive slide-by-slide explanations, a redesigned editorial interface, and security and performance improvements across CLI, Web, VS Code, and JetBrains.
 
 ### Added
 
-- **GitHub Copilot CLI Provider**: Added `copilot` as a supported AI CLI provider alongside `claude`, `codex`, and `agy`.
-- **Fix Verification Reviews & Version Comparison**:
-  - Copy focused fix prompts for individual unresolved notes in **Notes & Export**.
-  - Preview and start a separate verification review (`POST /api/r/{id}/verify-version/preview`, `/verify-version`) without mutating the source snapshot.
-  - Compare original and verification sessions in the new **Version Comparison** modal (hunk diff, note diff, single-line & new-side overlap matching, in-modal **Mark verified**, and cross-review `#hunk=` jumps).
-  - Indexed `verification_parent_id` column in SQLite with chronological verification lineage in `GET /api/r/{id}/session`.
-- **Curated Editor Context, Context-Only Reviews & Snapshot Forking**:
-  - Editor and Explorer/Project View context actions in VS Code and JetBrains to add a file (saved or current buffer) or selection to a new review or an existing open review.
-  - Persistent context drafts (`GET/PUT /api/start/draft`), context-only reviews that synthesize reviewable files/hunks (preserving extensions and line numbers), and snapshot-preserving **Context version** forks (`POST /api/r/{id}/fork/preview`, `/fork`).
-- **Recent Reviews Management**: Added structured, bounded search (`GET /api/recent?q=...`), inline rename (`PATCH /api/recent/{id}`, `Escape` cancels), and inline two-step delete (`DELETE /api/recent/{id}`, replacing `window.confirm` for webview compatibility).
-- **IDE Multi-Tab Cockpit, Sidecar Controls & Native Integration**:
-  - Separate cockpit tab per review session plus a shared Start tab in both VS Code and JetBrains.
-  - Explicit **Start / Stop / Restart** sidecar controls with manual-stop guards in both IDEs.
-  - Native **Review Staged Changes** entry points in VS Code Git SCM and JetBrains Local Changes / Git Staging menus.
-  - Unresolved review notes rendered as native editor gutter markers with hover text and click-to-focus in both IDEs.
-  - **IDE Hover** and **Go to Definition** buttons in **Explain Selection**.
-  - JetBrains **Logs** tab (**Show Logs** with Copy/Clear) and **Check Updates** action matching VS Code.
-- **CLI Upgrade JSON Mode & Release Testing Automation**: Added `hunkweave upgrade --json`, in-IDE update checks, `scripts/setup-test-repo.sh`, and `docs/RELEASE_TESTING.md`.
-- **Fail-Fast CLI Authentication Detection**: Detects interactive login prompts across `agy`, `claude`, `codex`, and `copilot` in streaming runs, persistent Ask chat sessions, and model discovery; terminates the waiting subprocess immediately and surfaces an amber banner with **Copy `<login-command>`**, **Switch provider**, and **Retry**.
+- **Native IDE Code Intelligence**: Hover documentation with external and source links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library and dependency sources), and collapsible code blocks across all diff modes.
+- **Adaptive Slides Explainer**: Interactive, slide-by-slide visual explanations for functions and code selections.
+- **Line-Mapped Full-File Walkthrough**: Syntax-highlighted walkthrough synchronized side by side with code lines.
+- **Living Codebase Map & Context Health**: Explore your project's structure visually and keep codebase context organized across reviews.
+- **Customizable Built-in Prompts**: View, override, or reset all built-in AI prompts directly from Settings.
+- **1-Click Demo Review**: Try Hunkweave immediately on an interactive sample review with zero setup.
+- **Command Palette (`Cmd/Ctrl+K`), PR Review Digest & Setup Doctor**: Jump anywhere with keyboard search, copy a paste-ready PR review digest, and diagnose CLI or AI provider setup in one panel.
 
 ### Improved
 
-- **API Schema & Validation**: Exported `ContextDraftRequest`, `ContextDraftResponse`, `RecentReviewsQuery`, `ForkContextRequest`, `ForkContextPreview`, `VerificationVersionRequest`, `RenameRecentReviewRequest`, `RenameRecentReviewResponse`, and `DeleteRecentReviewResponse` in `schemas/hunkweave-api.schema.json`.
-- **Accessibility & Modal UX**: Wrapped `VersionComparisonModal`, comparison loading/error overlays, and the Start Screen context fork modal in native `<Dialog>` with keyboard shortcut guards; disambiguated multi-version header labels in `CockpitHeader`.
+- **Redesigned UI & Themes**: Editorial layout, 5 high-contrast accent palettes, crisp vector icons replacing emojis, compact Focus Mode and header layout, a sticky real-code file minimap, and a unified resizable **AI Dock**.
+- **Performance**: Faster startup and diff loading on large repositories, smoother scrolling, and a much smaller initial web bundle.
+- **IDE Experience**: Closer JetBrains and VS Code feature parity, quick review picker in VS Code, dark-mode plugin icon, and cleaner IDE notifications.
 
 ### Fixed
 
-- **Context Payload Limit**: Raised Axum `DefaultBodyLimit` to 12 MiB on context-accepting routes so the 8 MiB context cap works with JSON escaping overhead.
-- **Title Preservation & Concurrency**: Serialized `open_review` under `rebuild_lock(id)` and preserved renamed custom titles across re-starts and reopens; cleared `verification_parent_id` on context forks; rejected sensitive context item names, NUL bytes, and whitespace-only `spec_paths`.
-- **Start Screen Layout**: Kept the two-column grid locked when searching recent reviews with zero matches.
-- **Older CLI Upgrade Error**: Surfaces a clear upgrade/binary-path message when `hunkweave upgrade --check --json` runs against an older CLI lacking `--json`.
-- **IDE Stability & Security**: Added `resolveRepoPath` containment checks in both IDEs, fixed VS Code `showHover`/`revealDefinition` invocation args and `stopProcess()` `SIGKILL` fallback, fixed JetBrains `GutterIconRenderer` `equals`/`hashCode`, empty-document crashes, Windows path normalization, cross-project marker bleed, JCEF disposal ordering, `openOrNavigate` error handling, `startProcessBlocking()` stop race, and EDT file reads.
+- **Windows Compatibility**: Fixed Windows path handling, PowerShell installer `PATH` setup, and CLI self-upgrade on Windows.
+- **Stability & Edge Cases**: Fixed IDE threading and lifecycle issues, hover/peek/folding glitches, Focus Mode scrolling and verification checkpoints, and dark-mode contrast issues.
+
+### Security
+
+- Hardened IDE webviews and rendered documentation against XSS, restricted local proxy and file access to workspace repositories, and improved sensitive-file filtering and CLI upgrade verification.
+
+## [0.2.0] - 2026-12-20
+
+Feature release adding fix verification workflows, curated editor context reviews, GitHub Copilot support, multi-tab IDE integration, update checks, and faster CLI authentication feedback.
+
+### Added
+
+- **GitHub Copilot CLI Support**: Choose `copilot` alongside `claude`, `codex`, and `agy` as your AI provider.
+- **Fix Verification & Version Comparison**: Copy focused fix prompts from unresolved notes, start separate verification reviews without modifying the original snapshot, compare changes and notes side by side, mark notes verified, and jump across linked versions.
+- **Curated Editor Context & Context-Only Reviews**: Add saved files, unsaved editor buffers, or selected lines to new or existing reviews with persistent drafts and snapshot-preserving **Context version** forks.
+- **Recent Reviews Management**: Search, rename inline, and safely delete saved reviews with two-step confirmation.
+- **Multi-Tab IDE Cockpit & Sidecar Controls**: Dedicated tab per review alongside a shared Start tab, explicit **Start / Stop / Restart** server controls, and **Review Staged Changes** actions in VS Code and JetBrains.
+- **Native Editor Notes & Code Links**: View unresolved review notes as editor gutter markers with hover text and click-to-focus, plus **IDE Hover** and **Go to Definition** actions inside **Explain Selection**.
+- **In-IDE Logs & Update Checks**: Added JetBrains **Logs** viewer and in-IDE CLI update checks matching VS Code.
+- **Instant Login Detection**: Immediately detects unauthenticated AI CLI sessions and displays an actionable banner with a copyable login command, provider switch, and retry.
+
+### Improved
+
+- **Clearer Version Navigation & Dialogs**: Added keyboard-friendly modals and clearer labels when switching between linked review versions.
+- **Large Context Support**: Raised context payload limits so larger files and selections attach reliably.
+
+### Fixed
+
+- **Review Titles & Search Layout**: Preserved custom renamed titles across restarts and kept the Start Screen layout steady when search returns no matches.
+- **Upgrade Error Messages**: Shown clearer guidance when checking for updates against an older CLI version.
+- **IDE Stability & Safety**: Improved workspace path checks, Windows path handling, gutter note consistency, and background task reliability across VS Code and JetBrains.
 
 ## [0.1.0] - 2026-12-08
 
-First stable release of **hunkweave** — consolidating all alpha releases into a production-ready local code review cockpit across CLI, Web, VS Code / Cursor / Windsurf, and JetBrains IDEs.
+First stable release of **hunkweave** — a local, story-driven code review cockpit across CLI, Web, VS Code / Cursor / Windsurf, and JetBrains IDEs.
 
 ### Highlights
 
-- **Deterministic Local Diff Engine & 100% Hunk Coverage**: Rust-powered parsing, sensitive-file guards, bulk/generated folding, multi-repo & GitHub/GitLab PR review, and pluggable analysis strategies (`digest-ai`, `ast-hybrid`, `none`).
-- **Rich Local Cockpit**: Focused Review Mode, 5 diff modes (Unified, Split, Word-level, Connected Ribbon, 3-Way), IDE File Minimap, multi-view System Map, interactive Workflow DAG, Dark Mode + live IDE theme sync, Ignore Whitespace (`-w`), live working-tree watcher, Mermaid previews, and AI File Summary / Explain Selection / Ask chat.
-- **Official IDE Extensions**: Stable VS Code / Cursor / Windsurf extension (universal + platform-specific `.vsix` bundles with OIDC publishing and CLI drift warnings) and JetBrains IDE plugin (version-aware binary cache and drift warnings).
-- **Cross-Platform Installers**: Prebuilt Linux (`glibc` & static `musl`), macOS (Apple Silicon & Intel), and Windows binaries with SHA-256 verification via `scripts/install.sh`, `scripts/install.ps1`, and `hunkweave upgrade`.
+- **Deterministic Local Diff Engine**: Full hunk coverage, sensitive-file filtering, bulk/generated folding, multi-repo and GitHub/GitLab PR review, and pluggable analysis strategies.
+- **Rich Local Cockpit**: Focused Review Mode, 5 diff modes (Unified, Split, Word-level, Connected Ribbon, 3-Way), IDE File Minimap, System Map, Workflow DAG, Dark Mode with live IDE theme sync, Ignore Whitespace, live working-tree change detection, Mermaid previews, and AI File Summary / Explain Selection / Ask chat.
+- **Official IDE Extensions**: Stable VS Code / Cursor / Windsurf extension and JetBrains IDE plugin with automatic CLI version mismatch warnings.
+- **Cross-Platform Installers**: Prebuilt Linux, macOS, and Windows binaries with checksum verification via installer scripts and built-in self-upgrade.
 
 ## [0.1.0-alpha.6] - 2026-12-08
 
 ### Added
 
-- **Version-Aware JetBrains Binary Caching & IDE Drift Warnings**: Both the JetBrains plugin and VS Code extension now detect CLI version or API mismatch against `server_version` and warn cleanly; JetBrains isolates cached CLI downloads per plugin version (`ide-bin/<version>/<target>/`) so plugin upgrades automatically fetch matching CLI binaries.
-- **Windows PowerShell Installer (`scripts/install.ps1`) & CI Coverage**: Added `scripts/install.ps1` with SHA-256 verification and added Windows unit-test CI checks plus path-filtered monorepo CI.
-- **API Schema Parity**: Added `RefreshRequest` and `WatchResponse` to `schemas/hunkweave-api.schema.json`.
+- **Version-Aware Binary Caching & Drift Warnings**: Both IDE plugins now warn when the CLI version mismatches the plugin, and JetBrains keeps separate cached CLI binaries per plugin version.
+- **Windows PowerShell Installer**: Added a checksum-verified Windows installer script (`scripts/install.ps1`).
 
-### Changed
+### Improved
 
-- **Unified 2-Workflow CI/CD Pipeline**: Consolidated GitHub Actions down to `ci.yml` and `release.yml` with single-pass `web/dist` artifacts, decoupled JetBrains/macOS builds, OIDC-compatible selective republish/retry inputs, and updated `README.md` (deferring Homebrew/AUR packaging for later).
+- **Streamlined Builds & Releases**: Simplified multi-platform builds and artifact publishing across Linux, macOS, and Windows.
 
 ## [0.1.0-alpha.5] - 2026-12-08
 
 ### Added
 
-- **Dark Mode + Live IDE Theme Sync**: Added `Auto / Light / Dark` theme switching in Settings (both Start page and Cockpit), dark surface/diff palettes across every view, Shiki `github-dark` syntax highlighting, dark ReactFlow System Map, dark-aware Mermaid diagrams, and automatic live theme sync from VS Code (`activeColorTheme`) and JetBrains IDEs (`JBColor` / `LafManagerListener`).
-- **Ignore Whitespace (`-w`) Toggle**: Filter indentation and whitespace-only edits on demand from the Settings drawer (`POST /api/r/{id}/refresh` and `git diff -w`).
-- **Real-Time Working-Tree Watcher**: Polls local working-tree `HEAD`, status, tracked diff, and untracked files via `GET /api/r/{id}/watch` and shows a non-disruptive `Refresh diff` banner when disk changes occur.
-- **Mermaid Rendering in Markdown File Previews**: Renders `mermaid` fenced code blocks inside zero-capability sandboxed iframes (`<iframe sandbox="">`) with a zoomable lightbox and source fallback.
-- **Start Page Header, Configuration Drawer & Compact Layout**: Added a persistent top header with **Settings** (including Theme and display defaults) on the Start page, moved **Recent reviews** into a compact sticky right sidebar, and unified analysis mode selection into a single **Strategy** dropdown.
-- **Local Plugin Build Scripts**: Added `scripts/build-jetbrains.sh` (local Gradle or Docker `gradle:8.12-jdk21`) and `scripts/build-vscode.sh` (`vsce package`) for local plugin verification before CI.
+- **Dark Mode & Live IDE Theme Sync**: Added `Auto / Light / Dark` theme switching with dark palettes across all views, syntax highlighting, maps, and diagrams, automatically tracking VS Code and JetBrains themes.
+- **Ignore Whitespace Toggle**: Filter indentation and whitespace-only edits on demand from Settings.
+- **Live Working-Tree Change Detection**: Shows a subtle refresh banner whenever reviewed files change on disk.
+- **Mermaid Diagrams in Previews**: Safely renders `mermaid` blocks in Markdown previews with a zoomable viewer and source fallback.
+- **Redesigned Start Page**: Added a persistent header with **Settings**, a compact sticky **Recent reviews** sidebar, and a single **Strategy** selector.
 
 ### Improved
 
-- **Cockpit Ergonomics & Minimal Toolbars**: Moved the **System Map** toggle to the header so it takes zero space when collapsed, arranged Settings AI provider/model selectors into two clean rows, and streamlined the Focus Review bar and floating Change Navigator into compact icon buttons with tooltips.
-- **GitHub-Style Context Expansion & Ordered Exclude/Include Filters**: Deduplicated hidden-line expanders to show only `Show all N` for small gaps and capped `above` / `below` increments for large gaps, removed duplicate gutter numbers/labels, and added ordered negation rules (`!<path>`) with single-file `Only` / `Exclude all` / `Include all` controls.
-
-### Refactored
-
-- **Frontend Maintainability**: Extracted `useAnalysisStream`, `useExplainAndChat`, `useFileSummaries`, and `ChapterFileHeader` from `App.tsx` and `ChapterView.tsx`.
+- **Cleaner Toolbars & Filters**: Moved **System Map** to the header, tightened Focus Review and navigation controls to icon buttons with tooltips, improved context expansion controls, and added include/exclude negation filters.
 
 ## [0.1.0-alpha.4] - 2026-12-07
 
 ### Fixed
 
-- **VS Code Multi-Platform + Universal Marketplace Publishing**: Publish a universal fallback `.vsix` alongside all platform `.vsix` packages in a single `vsce publish` invocation so Linux/macOS/Windows clients resolve README, icon, and matching binaries cleanly.
-- **JetBrains Plugin Build & Release Attachment**: Fixed Kotlin 2024.3 `FileEditor.setState` and `FormBuilder.addComponentFillVertically` compile errors, and made manual `jetbrains.yml` release attachments explicit.
+- **VS Code Package Resolution**: Published a universal fallback extension alongside platform-specific builds so every OS resolves icons, documentation, and matching binaries cleanly.
+- **JetBrains Compatibility**: Fixed IntelliJ 2024.3 compatibility issues and release packaging.
 
 ## [0.1.0-alpha.3] - 2026-12-07
 
 ### Added
 
-- **VS Code / Cursor / Windsurf Extension (`editors/vscode/`)**: Cockpit-in-a-Tab embedding the full Hunkweave UI, minimal Quick Start / Reviews / Server sidebar, multi-root workspace commands, native **Open in Editor** & **Open Native Diff**, status bar review progress (`Hunkweave: X/Y hunks`), Remote-SSH compatibility, and platform-specific `.vsix` bundles with embedded static binaries.
-- **JetBrains IDE Plugin (`editors/jetbrains/`)**: Cockpit-in-a-Tab (JCEF) for IntelliJ IDEA, RustRover, WebStorm, PyCharm, GoLand, and CLion, Quick Start & recent reviews tool window, native file/diff jumps, status bar progress widget, and SHA-256-verified binary auto-download.
-- **Custom Hunkweave Brand Icon**: New transparent squircle icon exported across the VS Code extension, JetBrains plugin, and web cockpit favicon.
+- **VS Code / Cursor / Windsurf Extension**: Embedded the full Hunkweave cockpit inside an editor tab with a Quick Start sidebar, multi-root workspace support, native file and diff jumps, status bar progress, and Remote-SSH support.
+- **JetBrains IDE Plugin**: Embedded the cockpit in IntelliJ IDEA, RustRover, WebStorm, PyCharm, GoLand, and CLion with a Quick Start tool window, native jumps, status bar progress, and verified automatic CLI download.
+- **Hunkweave Brand Icon**: New icon across the web cockpit, VS Code extension, and JetBrains plugin.
 
 ## [0.1.0-alpha.2] - 2026-12-07
 
 ### Added
 
-- **Focused Review Mode**: Walk through large reviews one file at a time (`Start Review` / `Continue Review` / `Pause Review`) with separated all-files and unreviewed-only navigation, auto-advance on file approval, and quick file-tree jumping.
-- **5 Diff View Modes + IDE File Minimap**: Added JetBrains-style **Connected Ribbon** (single-scroller GPU-translated layout with symmetrical unchanged-region folding) and **3-Way Diff** (`Base | Result | HEAD` with LCS highlighting) alongside Unified, Split, and Word-level modes, plus a global toggle for an Overview Ruler or Code Minimap.
-- **Interactive AI Assistance**: Added the on-demand **File Summary** drawer and context-aware **Ask** chat powered by warm CLI sessions alongside **Explain Selection** (Markdown walkthroughs, Mermaid diagrams, and sandboxed interactive widgets).
-- **GitHub Actions–Style Workflow DAG**: Visual analysis progress graph showing sequential and parallel stage columns with click-to-inspect step logs.
-- **Easy Install & Self-Upgrade**: Added [`scripts/install.sh`](./scripts/install.sh) one-liner (with automatic static `musl` selection on Linux) and the built-in `hunkweave upgrade` CLI subcommand with SHA-256 verification.
-- **Open-Source Docs & Community Files**: Added [docs/CONFIGURATION.md](./docs/CONFIGURATION.md), [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md), [CODEOWNERS](./.github/CODEOWNERS), and GitHub Issue/PR templates.
+- **Focused Review Mode**: Review large changes one file at a time with progress tracking, unreviewed-only navigation, auto-advance on approval, and quick file jumping.
+- **5 Diff View Modes & File Minimap**: Added **Connected Ribbon** and **3-Way Diff** alongside Unified, Split, and Word-level modes, plus an overview ruler and code minimap.
+- **Interactive AI Assistance**: Added on-demand **File Summary**, context-aware **Ask** chat, and **Explain Selection** with diagrams and interactive visuals.
+- **Visual Analysis Progress**: Added a stage-by-stage workflow graph with click-to-inspect progress logs.
+- **One-Line Installer & Self-Upgrade**: Added [`scripts/install.sh`](https://github.com/hunkweave/hunkweave/blob/main/scripts/install.sh) and checksum-verified `hunkweave upgrade`.
+- **Documentation & Community Guides**: Added [Configuration](https://github.com/hunkweave/hunkweave/blob/main/docs/CONFIGURATION.md), [Architecture](https://github.com/hunkweave/hunkweave/blob/main/docs/ARCHITECTURE.md), [Code of Conduct](https://github.com/hunkweave/hunkweave/blob/main/CODE_OF_CONDUCT.md), and issue/PR templates.
 
 ### Improved
 
-- **Seamless File Flow & Context Expansion**: Added a floating bottom-right change navigator and deduplicated hunk context controls (`above` / `between` / `below`).
+- **Smoother Navigation**: Added a floating change navigator and cleaner inline context-expansion controls.

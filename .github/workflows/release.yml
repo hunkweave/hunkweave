@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (e.g. v0.2.0). Required unless dry_run is checked.
+        description: Release tag (e.g. v0.3.0). Required unless dry_run is checked.
         required: false
         default: ""
         type: string
@@ -95,7 +95,7 @@ jobs:
                 tag="v0.0.0-dryrun"
                 ref="$GITHUB_REF_NAME_ENV"
               else
-                echo "Missing tag input (e.g. v0.2.0)." >&2
+                echo "Missing tag input (e.g. v0.3.0)." >&2
                 exit 1
               fi
             else

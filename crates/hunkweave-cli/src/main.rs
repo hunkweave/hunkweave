@@ -73,7 +73,7 @@ enum Commands {
 
 #[derive(Debug, Args)]
 struct UpgradeArgs {
-    /// Install a specific release tag (e.g. v0.2.0)
+    /// Install a specific release tag (e.g. v0.3.0)
     #[arg(long, value_name = "TAG")]
     version: Option<String>,
 

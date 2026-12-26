@@ -7,26 +7,28 @@
 
 Story-driven local code review across single or multi-repository diffs, pull requests, and design specs.
 
-`hunkweave` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, guards sensitive files from ever leaving your machine, and weaves the review into ordered chapters and multi-view dependency maps rendered in a single-binary local web cockpit.
+Modern AI tools write code faster than ever — the real bottleneck is **understanding and reviewing it**. `hunkweave` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, guards sensitive files from ever leaving your machine, and weaves the review into ordered chapters, native code intelligence, and multi-view dependency maps in a single-binary local cockpit.
+
+[![Watch the Hunkweave 0.3.0 Tour](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+
+*Watch the [3-minute walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU) — or explore individual feature demos in the [Feature Guide](./docs/FEATURES.md).*
 
 ## Features
 
-- **100% hunk coverage guarantee**: Every non-excluded hunk is deterministically indexed by stable content hash and verified against the generated review plan — nothing is silently dropped.
-- **Focused Review Mode**: Walk through large reviews one file at a time (`Start Review` / `Continue Review` / `Pause Review`) with separated all-files and unreviewed-only navigation, auto-advance on file approval, and quick file-tree jumping.
-- **5 Diff View Modes + IDE File Minimap**: Switch between **Unified**, **Split**, **Word-level**, JetBrains-style **Connected Ribbon** (with symmetrical unchanged-region folding), and **3-Way Diff**, paired with a global toggle for an Overview Ruler or Code Minimap across all modes.
-- **Multi-repository & PR support**: Review combinations like `./api:main..HEAD ./web:main..HEAD` or GitHub/GitLab PRs (`hunkweave pr ...`) in one unified story.
-- **Multi-view System Map & Live Workflow DAG**: Switch between **Story Flow**, **Architecture Graph** (with Focus Selected filtering), **Swimlanes**, and **Dependency Table**, while tracking analysis progress in a GitHub Actions–style interactive DAG with parallel stage visibility and click-to-inspect step logs.
+See the full [Feature Guide](./docs/FEATURES.md) for how each feature fits into your review workflow.
+
+- **100% hunk coverage & Focused Review Mode**: Every non-excluded hunk is deterministically indexed and verified, with a one-file-at-a-time focus flow, verification checkpoints, and auto-advance on approval.
+- **5 Diff View Modes + Sticky Real-Code Minimap**: Switch between **Unified**, **Split**, **Connected Ribbon**, **Clean Reading**, and **3-Way Diff**, paired with a sticky real-code minimap and overview ruler.
+- **Native IDE Code Intelligence**: Hover documentation with external and source links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library and dependency sources), and collapsible code blocks across all diff modes.
+- **Interactive AI Understanding (Optional)**: **Adaptive Slides Explainer**, line-mapped **Full-File Walkthrough** (Shiki-highlighted), unified resizable **AI Dock** (File Summary, Explain, Ask chat), and **Customizable Built-in Prompts** — or run 100% offline with `--strategy none`.
+- **Codebase Awareness & Curated Context**: Multi-view **System Map**, **Living Codebase Map**, **Context Health** (spotting stale `AGENTS.md` / `CLAUDE.md` / `docs/`), **Curated Editor Context & Context-Only Reviews**, plus multi-repo and GitHub/GitLab PR reviews.
+- **Review Persistence, Fix Verification & Export**: SQLite-backed inline notes with IDE gutter markers, focused fix prompts, separate verification reviews with side-by-side **Version Comparison**, and 1-click **PR Review Digest** export.
+- **Zero-Setup Onboarding & Themes**: **1-Click Demo Review**, **Command Palette (`Cmd/Ctrl+K`)**, **Setup & Environment Doctor**, `Auto / Light / Dark` themes with **5 high-contrast accent palettes**, live IDE theme sync, **Ignore Whitespace (`-w`)**, and live working-tree change detection.
 - **Pluggable analysis strategies**:
-  - `digest-ai` (default): Language-agnostic diff analysis (single-pass direct synthesis up to 25 files / 120 KB; parallel low-effort map batches + synthesis for massive diffs).
-  - `ast-hybrid`: Extracts Rust/TypeScript/JavaScript symbols & imports locally via `tree-sitter` to build verified static dependency edges in a single bounded prompt.
+  - `digest-ai` (default): Language-agnostic diff analysis (single-pass synthesis for compact diffs; parallel map batches for large diffs).
+  - `ast-hybrid`: Extracts Rust/TypeScript/JavaScript symbols & imports locally via `tree-sitter` for verified static dependency edges.
   - `none`: Instant zero-token offline grouping by repository and file role.
-- **Interactive AI Assistance**: Use **Explain Selection** to generate Markdown walkthroughs, Mermaid diagrams, adaptive **Black Box + Slides** breakdowns, or sandboxed interactive widgets; open the docked **AI Dock** for File Summaries and line-mapped **Full-File Walkthroughs** (Shiki highlighted); or ask questions in context-aware **Ask** chat powered by warm CLI sessions.
-- **Launch & Onboarding UX**: Includes a zero-setup **1-Click Demo Review** sandbox (`/r/demo`), an interactive **Setup & Environment Doctor**, global **Command Palette (`Cmd/Ctrl+K`)**, customizable **Built-in Prompts**, and 1-click **PR Review Digest** Markdown export.
-- **Codebase Awareness**: Explore the **Living Codebase Map** (module heat & dependency edges) and **Context Health** (detecting stale `AGENTS.md` / `CLAUDE.md` / `docs/` files).
-- **Dark Mode, Accent Palettes & Live IDE Theme Sync**: Choose `Auto`, `Light`, or `Dark` in Settings (Start page or Cockpit) with **5 high-contrast accent palettes**, `github-dark` syntax highlighting, dark System Map, and automatic theme synchronization in VS Code and JetBrains IDEs.
-- **Live Change Detection & Noise Controls**: Toggle **Ignore Whitespace (`-w`)** on the fly, render Mermaid diagrams inside Markdown file previews, and refresh immediately when on-disk working-tree files change.
-- **Review persistence & fix verification**: Sticky review checkboxes and inline notes tracked in SQLite (`~/.local/share/hunkweave/state.db`), exportable to Markdown or structured AI agent prompts. Copy a focused prompt for an individual note into your selected CLI, then preview and start a separate verification review when fixes are ready; compare and jump directly to related verification hunks, explicitly mark notes verified, and navigate between linked versions without changing either code snapshot.
-- **IDE extensions & headless mode**: Official **VS Code / Cursor / Windsurf** extension and **JetBrains IDE** plugin backed by `hunkweave serve --headless --json --exit-on-stdin-eof` and `/api/v1/health`.
+- **Official IDE extensions & headless mode**: **VS Code / Cursor / Windsurf** extension and **JetBrains IDE** plugin backed by `hunkweave serve --headless --json --exit-on-stdin-eof` and `/api/v1/health`.
 
 ## Prerequisites
 
@@ -45,7 +47,7 @@ are attached to each [GitHub Release](https://github.com/hunkweave/hunkweave/rel
 # Quick install on Linux & macOS (downloads & verifies the latest GitHub Release)
 curl -fsSL https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.sh | sh
 
-# Upgrade an existing installation in place (Linux & macOS)
+# Upgrade an existing installation in place (Linux, macOS & Windows)
 hunkweave upgrade
 ```
 
@@ -114,23 +116,25 @@ You can also place a `.gitignore`-syntax `.hunkweaveignore` file at the root of 
 | Crate | Purpose |
 | --- | --- |
 | `hunkweave-core` | Git diff collection, secret guard, bulk/generated noise detection, SQLite store, verifier, `lol_html` sanitizer |
-| `hunkweave-ast` | `tree-sitter` symbol & static dependency graph extraction |
-| `hunkweave-ai` | `claude` / `codex` / `agy` / GitHub `copilot` CLI passthrough adapters, `digest-ai` & `ast-hybrid` analyzers, Explain generator |
+| `hunkweave-ast` | `tree-sitter` symbol, static dependency graph, and code-folding extraction |
+| `hunkweave-ai` | `claude` / `codex` / `agy` / GitHub `copilot` CLI passthrough adapters, `digest-ai` & `ast-hybrid` analyzers, customizable prompt catalog (`prompts.rs`), Explain generator |
 | `hunkweave-server` | Loopback-only Axum HTTP/SSE server, CSRF/auth middleware, embedded UI (`embed-ui` feature) |
-| `hunkweave-cli` | CLI binary (`hunkweave`, `pr`, `bench`, `serve`) |
+| `hunkweave-cli` | CLI binary (`hunkweave`, `pr`, `bench`, `serve`, `schema`, `upgrade`) |
 | `web/` | React 19 + TypeScript + Vite + Tailwind web cockpit |
 
 ## Troubleshooting & FAQ
 
-- **Do I need an AI CLI or API key?** No. Unified, Split, Ribbon, Clean, and 3-Way diffs, Review Notes, Walkthrough UI, the Demo Review sandbox, and Offline AST grouping (`--strategy none`) work locally with zero AI setup.
+- **Do I need an AI CLI or API key?** No. Unified, Split, Connected Ribbon, Clean Reading, and 3-Way diffs, Review Notes, Walkthrough UI, the Demo Review sandbox, and Offline AST grouping (`--strategy none`) work locally with zero AI setup.
 - **JetBrains says JCEF is unavailable:** Hunkweave's embedded cockpit requires a JetBrains Boot Runtime (JBR) compiled with JCEF. Run `Help | Find Action | Choose Boot Java Runtime for the IDE`, pick a JBR with JCEF, and restart.
 - **IDE warns about CLI version drift:** Run `hunkweave upgrade` in your terminal (or use the in-app **Upgrade** button in the IDE sidebar/settings). On Windows, stop any running sidecar first — the IDE plugins do this automatically before upgrading.
 - **Custom CLI binary path:** If `hunkweave` is not on your IDE's `PATH`, set `hunkweave.binaryPath` (VS Code) or `Settings -> Tools -> Hunkweave -> Binary path` (JetBrains).
 
 ## Documentation
 
+- [Feature Guide](./docs/FEATURES.md) — Workflow-by-workflow guide to every Hunkweave feature and how it helps you review code.
 - [Configuration & CLI Reference](./docs/CONFIGURATION.md) — `config.toml`, `.hunkweaveignore`, Secret Guard, editor URI templates, and CLI subcommands.
 - [Architecture Overview](./docs/ARCHITECTURE.md) — Workspace crate layout, data flow, 100% hunk coverage verifier, and local HTTP/SSE API.
+- [Changelog](./CHANGELOG.md) — Release-by-release history of what's new.
 
 ## Contributing
 

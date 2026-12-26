@@ -5,13 +5,13 @@
     <description><![CDATA[
     Story-driven local code review cockpit inside JetBrains IDEs — across single or multi-repository diffs, pull requests, and design specs. Created by Mohamed Samir (<a href="https://github.com/MohamedSamir245">@MohamedSamir245</a>).
     <ul>
-      <li><b>Cockpit-in-a-Tab &amp; Offline AST</b>: Focused Review Mode, 5 diff modes (Unified, Split, Ribbon, Clean, 3-Way), IDE File Minimap, System Map, Workflow DAG, and 1-Click Demo Review — works immediately with zero AI setup.</li>
-      <li><b>Deep Understanding Tools</b>: Adaptive Slides Explainer, Line-Mapped Full-File Walkthrough (Shiki highlighted), Living Codebase Map, Context Health, Command Palette (<code>Cmd/Ctrl+K</code>), and customizable Built-in Prompts.</li>
-      <li><b>Dark Mode &amp; Accent Palettes</b>: Automatically tracks your JetBrains Light/Dark Look &amp; Feel with 5 selectable high-contrast accent palettes and <code>github-dark</code> syntax highlighting.</li>
-      <li><b>Ignore Whitespace &amp; Live Change Detection</b>: Filter whitespace-only edits (<code>-w</code>) anytime and get prompted to refresh when files change on disk.</li>
-      <li><b>Quick Start Sidebar &amp; PR Digest</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests directly across multi-root VCS projects and export paste-ready PR Review Digests.</li>
-      <li><b>Native IDE Integration &amp; Note Markers</b>: Jump to files/lines and library sources, open native diffs, see unresolved notes in the editor gutter, and track progress in the status bar.</li>
+      <li><b>Native IDE Code Intelligence</b>: Hover docs with external and source links, syntax-highlighted <b>Peek Definition</b>, <b>Usages</b>, <b>Go to Definition</b> (including standard library and dependency sources), and collapsible code blocks across all diff modes.</li>
+      <li><b>Cockpit-in-a-Tab &amp; Offline AST</b>: Focused Review Mode, 5 diff modes (Unified, Split, Connected Ribbon, Clean Reading, 3-Way), sticky real-code File Minimap, 4-view System Map, Live Workflow DAG, and 1-Click Demo Review — works offline with zero AI setup.</li>
+      <li><b>Deep AI Understanding (Optional)</b>: Unified resizable <b>AI Dock</b>, <b>Adaptive Slides Explainer</b> (Black Box + Step-by-Step Slides), Line-Mapped Full-File Walkthrough, Living Codebase Map, Context Health, and <b>Customizable Built-in Prompts</b>.</li>
+      <li><b>Dark Mode, Themes &amp; Productivity</b>: Auto Light/Dark sync with JetBrains Look &amp; Feel, 5 high-contrast accent palettes, Command Palette (<code>Cmd/Ctrl+K</code>), Setup Doctor, Ignore Whitespace (<code>-w</code>), and live change detection.</li>
+      <li><b>Quick Start, Curated Context &amp; Verification</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests across multi-root projects; right-click files or selections for curated context; track gutter notes, run separate verification reviews, and export paste-ready <b>PR Review Digests</b>.</li>
     </ul>
+    <p><a href="https://youtu.be/q1IPtE_tTWU">Watch the 3-minute video walkthrough</a> · <a href="https://github.com/hunkweave/hunkweave/blob/main/docs/FEATURES.md">Full Feature Guide</a></p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>

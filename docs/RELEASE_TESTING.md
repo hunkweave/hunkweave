@@ -11,7 +11,8 @@ All commands below assume your working directory is the repository root (`hunkwe
 ## 1. Automated Pre-Flight Checks
 
 ```bash
-# Rust workspace + API schema freshness
+# Rust workspace + clippy + API schema freshness
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p hunkweave-server --features schemars --test schema
 
@@ -24,7 +25,7 @@ pnpm --dir editors/vscode check
 pnpm --dir editors/vscode test
 
 # JetBrains plugin
-gradle -p editors/jetbrains test compileKotlin
+gradle -p editors/jetbrains test verifyPluginProjectConfiguration compileKotlin
 gradle -p editors/jetbrains verifyPlugin
 ```
 
@@ -161,6 +162,10 @@ Run this checklist in **both** VS Code and IntelliJ against a disposable git rep
   - [ ] Use **View original**, **Compare original**, and **Compare** → verify hunk diff, single-line note matching, **Mark verified**, cross-review hunk jump, and `Escape` closing the modal without triggering cockpit shortcuts behind it.
 - [ ] **Explain Selection → IDE Code Actions**: Trigger **Explain Selection** on a symbol → click **IDE Hover** and **Go to Definition** → verify the IDE jumps to the right file/line and triggers native hover/declaration.
 - [ ] **Recent reviews management**: Search (confirm raw JSON keys like `repos` don't match), inline rename (`Escape` cancels), re-start the renamed review (confirm custom title survives), and delete via the inline two-step **Confirm delete** button.
+- [ ] **Native IDE code intelligence**: Verify hover docs with links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library/dependency sources), and collapsible code blocks across all 5 diff modes (Unified, Split, Connected Ribbon, Clean Reading, 3-Way).
+- [ ] **AI Dock, Slides & Walkthrough**: Open the resizable **AI Dock** manually without auto-starting a run, generate an **Adaptive Slides Explainer** on a function or selection, and verify the Shiki-highlighted line-mapped **Full-File Walkthrough**.
+- [ ] **Codebase awareness & prompts**: Open **Living Codebase Map**, **Context Health**, and **Built-in Prompts** (test overriding a prompt and resetting it to default).
+- [ ] **Launch UX & themes**: Open the **1-Click Demo Review**, test the **`Cmd/Ctrl+K` Command Palette**, **Setup & Environment Doctor**, **PR Review Digest** export, and switching `Auto / Light / Dark` + accent palettes.
 
 ---
 

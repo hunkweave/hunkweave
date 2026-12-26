@@ -28,12 +28,12 @@ flowchart LR
 
 | Component | Path | Responsibilities |
 | --- | --- | --- |
-| `hunkweave-core` | [`crates/hunkweave-core`](../crates/hunkweave-core) | Git diff collection (`collect.rs`, `git.rs`), XDG & `.hunkweaveignore` config (`config.rs`), Secret Guard & noise detection (`noise.rs`), deterministic hunk ledger (`ledger.rs`), 100% coverage verifier (`verifier.rs`), SQLite persistence (`store.rs`), HTML sanitization (`sanitize.rs`), Markdown & AI prompt export (`export.rs`), PR resolution (`pr.rs`), selection filters (`selection.rs`). |
-| `hunkweave-ast` | [`crates/hunkweave-ast`](../crates/hunkweave-ast) | Local `tree-sitter` symbol & import extraction for Rust (`rust_lang.rs`) and TypeScript/JavaScript (`ts_lang.rs`). |
-| `hunkweave-ai` | [`crates/hunkweave-ai`](../crates/hunkweave-ai) | Provider resolution (`provider.rs`), CLI passthrough adapters (`cli_adapter.rs`, `agy_session.rs`), `digest-ai` and `ast-hybrid` analyzers, and streaming Explain Selection / File Summary / warm Ask chat (`explain.rs`). |
-| `hunkweave-server` | [`crates/hunkweave-server`](../crates/hunkweave-server) | Loopback Axum HTTP/SSE router (`lib.rs`), Host/Origin/CSRF & BLAKE3+`subtle` auth (`auth.rs`), multi-review registry (`review.rs`), provider pool (`pool.rs`), Start-screen handlers (`start.rs`), JSON Schema (`schema.rs`), and embedded SPA assets (`embed-ui` default feature). |
-| `hunkweave-cli` | [`crates/hunkweave-cli`](../crates/hunkweave-cli) | CLI entrypoint (`main.rs`), target & PR resolution (`targets.rs`, `pr.rs`), and analyzer benchmarking (`bench.rs`). |
-| `web/` | [`web/`](../web) | React 19 + TypeScript + Vite + Tailwind web cockpit (Start screen, Story Flow / Architecture Graph / Swimlanes / Dependency Table, Focused Review Mode, 5 diff viewers including Connected Ribbon & 3-Way Diff, IDE File Minimap, live workflow DAG, Explain/Summary/Ask panels). |
+| `hunkweave-core` | [`crates/hunkweave-core`](../crates/hunkweave-core) | Git diff collection (`collect.rs`, `git.rs`), XDG & `.hunkweaveignore` config (`config.rs`), repository discovery (`discover.rs`), codebase context & health scanning (`context.rs`), Secret Guard & noise detection (`noise.rs`), deterministic hunk ledger (`ledger.rs`), 100% coverage verifier (`verifier.rs`), SQLite persistence (`store.rs`), HTML sanitization (`sanitize.rs`), Markdown & AI prompt export (`export.rs`), PR resolution (`pr.rs`), selection filters (`selection.rs`). |
+| `hunkweave-ast` | [`crates/hunkweave-ast`](../crates/hunkweave-ast) | Local `tree-sitter` symbol & import extraction for Rust (`rust_lang.rs`) and TypeScript/JavaScript (`ts_lang.rs`), plus AST code folding (`folding.rs`) for functions, types, and control-flow blocks. |
+| `hunkweave-ai` | [`crates/hunkweave-ai`](../crates/hunkweave-ai) | Provider resolution (`provider.rs`), CLI passthrough adapters (`cli_adapter.rs`, `agy_session.rs`), model discovery (`models.rs`), built-in prompt catalog & overrides (`prompts.rs`), `digest-ai` and `ast-hybrid` analyzers, and streaming Explain Selection / Adaptive Slides / Walkthrough / File Summary / warm Ask chat (`explain.rs`). |
+| `hunkweave-server` | [`crates/hunkweave-server`](../crates/hunkweave-server) | Loopback Axum HTTP/SSE router (`lib.rs`), route modules (`routes/` — codebase, walkthrough, prompts, folding, context drafts/forks, notes/export), Start-screen handlers (`start/`), Host/Origin/CSRF & BLAKE3+`subtle` auth (`auth.rs`), multi-review registry (`review.rs`), provider pool (`pool.rs`), JSON Schema (`schema.rs`), and embedded SPA assets (`embed-ui` default feature). |
+| `hunkweave-cli` | [`crates/hunkweave-cli`](../crates/hunkweave-cli) | CLI entrypoint (`main.rs`), target & PR resolution (`targets.rs`, `pr.rs`), analyzer benchmarking (`bench.rs`), and SHA-256 self-upgrade with `--json` (`upgrade.rs`). |
+| `web/` | [`web/`](../web) | React 19 + TypeScript + Vite + Tailwind web cockpit (Start screen, Demo Review sandbox, Setup Doctor, Command Palette, Story Flow / Architecture Graph / Swimlanes / Dependency Table, Living Codebase Map, Context Health, Focused Review Mode, 5 diff viewers, Native IDE Code Intelligence with hover/Peek Definition/Usages/folding, sticky real-code minimap, live workflow DAG, unified resizable AI Dock with Summary/Walkthrough/Explain/Slides/Ask, and 5 accent palettes). |
 
 > Because `hunkweave-server` embeds `web/dist` at compile time via the default `embed-ui` Cargo feature, run `pnpm --dir web build` before building `hunkweave-cli` or running `cargo test --workspace`. For headless API-only checks, use `cargo check -p hunkweave-server --no-default-features`.
 
@@ -65,14 +65,23 @@ All `/api/*` routes require either an authenticated session cookie (obtained fro
 | Auth | `GET /auth` | Exchanges the one-time launch token for a port-scoped `HttpOnly; SameSite=Strict` cookie. |
 | Global | `GET /api/v1/health`, `GET /api/health` | Server health and capability probe. |
 | Global | `GET /api/reviews` | List active review sessions in the registry. |
+| Global | `GET/PATCH/DELETE /api/recent`, `/api/recent/{review_id}` | Search, rename, or delete saved reviews. |
+| Global | `GET/PUT/DELETE /api/prompts`, `/api/prompts/{id}` | List, override, or reset built-in AI prompt templates (also under `/api/v1/prompts`). |
+| Global | `GET/PUT /api/start/draft` | Load or persist curated editor context drafts. |
 | Global | `POST /api/start` | Start a new review session from the Start screen or IDE client. |
 | Review | `GET /api/r/{review_id}/session` | Fetch current review snapshot, chapters, files, hunks, and notes. |
 | Review | `GET /api/r/{review_id}/revision` | Poll current diff/analysis revision metadata. |
+| Review | `GET /api/r/{review_id}/watch` | Watch local working-tree changes for refresh prompts. |
 | Review | `POST /api/r/{review_id}/refresh` | Re-collect git diffs for the review session. |
+| Review | `POST /api/r/{review_id}/fork/preview`, `/fork` | Preview and create a snapshot-preserving context version fork. |
 | Review | `POST /api/r/{review_id}/verify-version/preview`, `/verify-version` | Preview the current working diff and start it as a separate verification review without mutating the source review. Verification lineage is persisted with the review selection and exposed in the session response for navigation and comparison. |
 | Review | `GET /api/r/{review_id}/analysis/stream` | SSE stream for live workflow DAG stage/batch progress and final plan. |
 | Review | `POST /api/r/{review_id}/analysis/rerun` | Re-run analysis (e.g. switching strategy/provider/model). |
 | Review | `GET /api/r/{review_id}/file-context` | Load full file/base/HEAD context lines for folding, minimap, and 3-way views. |
+| Review | `GET /api/r/{review_id}/repo-map` | Fetch Living Codebase Map module heat and dependency edges. |
+| Review | `GET /api/r/{review_id}/context-health` | Inspect staleness of repository context files (e.g. `AGENTS.md`, `CLAUDE.md`, `docs/`). |
+| Review | `POST /api/r/{review_id}/walkthrough` | Generate a line-mapped full-file walkthrough. |
+| Review | `POST /api/r/{review_id}/folding` | Compute AST code-folding ranges for a file. |
 | Review | `PUT /api/r/{review_id}/hunks/{content_hash}/status` | Persist hunk reviewed status to SQLite. |
 | Review | `POST /api/r/{review_id}/chapters/{id}/reviewed` | Mark an entire chapter reviewed. |
 | Review | `POST /api/r/{review_id}/notes`, `PATCH/DELETE /api/r/{review_id}/notes/{id}` | Create, update, or delete inline review notes. |

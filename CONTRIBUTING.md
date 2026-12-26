@@ -39,14 +39,15 @@ cargo check -p hunkweave-server --no-default-features
 
 ## Releasing
 
-1. Update `CHANGELOG.md` with a `## [X.Y.Z]` section (used directly as the GitHub Release notes when tagging).
-2. Bump `version` in `[workspace.package]` in `Cargo.toml`; run `cargo check` to update `Cargo.lock`.
+1. Update documentation:
+   - Update [`docs/FEATURES.md`](./docs/FEATURES.md) if user-facing features were added or changed, and [`docs/CONFIGURATION.md`](./docs/CONFIGURATION.md) if CLI flags or `config.toml` keys changed.
+   - Add a user-facing `## [X.Y.Z]` section (no internal milestone IDs or code jargon; flat `- ` bullets and absolute GitHub URLs) to root [`CHANGELOG.md`](./CHANGELOG.md). It feeds GitHub Release notes, JetBrains `changeNotes`, and `editors/vscode/CHANGELOG.md` (copied automatically by `editors/vscode/scripts/sync-web.mjs`).
+   - Refresh **What's New in X.Y.Z** in [`editors/vscode/README.md`](./editors/vscode/README.md) and [`editors/jetbrains/README.md`](./editors/jetbrains/README.md) (and `<description>` in `editors/jetbrains/src/main/resources/META-INF/plugin.xml` when major features are added).
+2. Bump `X.Y.Z` across `Cargo.toml` (run `cargo check` to update `Cargo.lock`), `web/package.json`, `editors/vscode/package.json`, and `editors/jetbrains/gradle.properties`.
 3. Regenerate the API schema if wire types changed:
    `cargo run -p hunkweave-cli -- schema --out schemas/hunkweave-api.schema.json`.
 4. Merge to `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-5. `.github/workflows/release.yml` builds all seven targets (including static Linux musl builds), publishes
-   the GitHub Release, and on stable tags (no `-` suffix) updates `hunkweave/homebrew-tap` (when `HOMEBREW_TAP_TOKEN`
-   is set) and `hunkweave-bin` on the AUR (when `AUR_SSH_PRIVATE_KEY` is set).
+5. `.github/workflows/release.yml` builds all platform CLI binaries with SHA-256 checksums, publishes the GitHub Release, and publishes the VS Code / Open VSX `.vsix` packages and JetBrains Marketplace `.zip`.
    Run the workflow manually (`workflow_dispatch`) to dry-run the builds without releasing.
 
 ## License

@@ -37,7 +37,7 @@ body:
     attributes:
       label: hunkweave version
       description: Output of `hunkweave --version` (or git commit SHA if built from source).
-      placeholder: "e.g. hunkweave 0.2.0"
+      placeholder: "e.g. hunkweave 0.3.0"
     validations:
       required: true
   - type: dropdown
