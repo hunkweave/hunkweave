@@ -1574,7 +1574,7 @@ fn hash_git_diff_head(root: &Path, hasher: &mut blake3::Hasher) {
                     let take = (n as u64).min(remaining) as usize;
                     hasher.update(&buf[..take]);
                     total += take as u64;
-                    if (take as usize) < n || total >= WATCH_DIFF_HASH_LIMIT_BYTES {
+                    if take < n || total >= WATCH_DIFF_HASH_LIMIT_BYTES {
                         truncated = true;
                         break;
                     }

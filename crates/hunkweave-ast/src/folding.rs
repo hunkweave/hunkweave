@@ -144,7 +144,7 @@ fn classify_ts_kind(kind: &str) -> Option<&'static str> {
     }
 }
 
-fn walk_ts_node(node: Node<'_>, lines: &[&str], is_rust: bool, out: &mut Vec<FoldRange>) {
+fn walk_ts_node(node: Node<'_>, lines: &[&str], _is_rust: bool, out: &mut Vec<FoldRange>) {
     if let Some(fold_kind) = classify_ts_kind(node.kind()) {
         let start_line = node.start_position().row + 1;
         let end_line = node.end_position().row + 1;
@@ -166,7 +166,7 @@ fn walk_ts_node(node: Node<'_>, lines: &[&str], is_rust: bool, out: &mut Vec<Fol
         if child.kind() == "use_declaration" || child.kind() == "import_statement" {
             continue;
         }
-        walk_ts_node(child, lines, is_rust, out);
+        walk_ts_node(child, lines, _is_rust, out);
     }
 }
 

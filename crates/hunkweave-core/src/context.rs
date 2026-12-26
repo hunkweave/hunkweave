@@ -58,9 +58,10 @@ fn git_cmd(repo_root: &Path) -> Command {
     cmd
 }
 
-fn collect_git_history_stats(
-    repo_root: &Path,
-) -> (HashMap<String, (Option<i64>, usize)>, HashMap<String, usize>, bool) {
+type FileHistoryMap = HashMap<String, (Option<i64>, usize)>;
+type ModuleChurnMap = HashMap<String, usize>;
+
+fn collect_git_history_stats(repo_root: &Path) -> (FileHistoryMap, ModuleChurnMap, bool) {
     let mut last_touch: HashMap<String, (Option<i64>, usize)> = HashMap::new();
     let mut churn: HashMap<String, usize> = HashMap::new();
     let Ok(out) = git_cmd(repo_root)
@@ -338,7 +339,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(dir.path().join("CLAUDE.md"), "Use Result everywhere.\n").unwrap();
         fs::write(dir.path().join("AGENTS.md"), "Never unwrap in server routes.\n").unwrap();
-        fs::write(dir.path().join("CONTRIBUTING.md"), &"x".repeat(500)).unwrap();
+        fs::write(dir.path().join("CONTRIBUTING.md"), "x".repeat(500)).unwrap();
 
         let entries = discover_repo_conventions(dir.path(), 80);
         assert_eq!(entries.len(), 3);

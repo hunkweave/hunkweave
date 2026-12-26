@@ -267,8 +267,11 @@ pub fn summarize_bulk_diff(rel_path: &str, diff_lines: &[String], is_binary: boo
     }
 }
 
-fn compile_sensitive_glob_sets(extra_globs: &[String]) -> Arc<(GlobSet, GlobSet)> {
-    static CACHE: LazyLock<Mutex<HashMap<Vec<String>, Arc<(GlobSet, GlobSet)>>>> =
+type SensitiveGlobSets = Arc<(GlobSet, GlobSet)>;
+type SensitiveGlobCache = HashMap<Vec<String>, SensitiveGlobSets>;
+
+fn compile_sensitive_glob_sets(extra_globs: &[String]) -> SensitiveGlobSets {
+    static CACHE: LazyLock<Mutex<SensitiveGlobCache>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = cache.get(extra_globs) {

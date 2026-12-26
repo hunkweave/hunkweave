@@ -232,7 +232,7 @@ pub fn hash_prompt_overrides(
 
 /// Hashes the current task's active prompt overrides for `prompt_ids` into `hasher`.
 pub fn hash_active_prompt_overrides(hasher: &mut blake3::Hasher, prompt_ids: &[&str]) {
-    let _ = ACTIVE_PROMPT_OVERRIDES
+    ACTIVE_PROMPT_OVERRIDES
         .try_with(|map| hash_prompt_overrides(hasher, map, prompt_ids))
         .unwrap_or_else(|_| hash_prompt_overrides(hasher, &BTreeMap::new(), prompt_ids));
 }

@@ -608,8 +608,8 @@ fn test_verification_questions_and_drift_alerts_sanitized_and_merged() {
     let ledger = sample_ledger_with_14_hw_2_noise_1_sensitive();
     let hw = ledger.handwritten_hunk_ids();
     let mut chapters = Vec::new();
-    for i in 0..11 {
-        let mut ch = make_feature_chapter(&format!("ch-{}", i + 1), i + 1, RiskLevel::Low, vec![hw[i].clone()]);
+    for (i, hunk_id) in hw.iter().enumerate().take(11) {
+        let mut ch = make_feature_chapter(&format!("ch-{}", i + 1), i + 1, RiskLevel::Low, vec![hunk_id.clone()]);
         if i == 9 {
             ch.verification_questions = vec![
                 VerificationQuestion {

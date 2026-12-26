@@ -402,40 +402,40 @@ pub async fn generate_walkthrough(
         .cloned();
 
     let mut lines: Vec<WalkthroughLine> = Vec::new();
-    if scope == "diff" {
-        if let Some(entry) = file_entry.as_ref() {
-            for hunk in &entry.hunks {
-                let mut cur_new = hunk.new_start;
-                for raw in &hunk.lines {
-                    if let Some(rest) = raw.strip_prefix('+') {
-                        lines.push(WalkthroughLine {
-                            line_number: cur_new,
-                            text: rest.to_string(),
-                            kind: "add".to_string(),
-                        });
-                        cur_new += 1;
-                    } else if let Some(rest) = raw.strip_prefix('-') {
-                        lines.push(WalkthroughLine {
-                            line_number: cur_new,
-                            text: rest.to_string(),
-                            kind: "del".to_string(),
-                        });
-                    } else {
-                        let rest = raw.strip_prefix(' ').unwrap_or(raw);
-                        lines.push(WalkthroughLine {
-                            line_number: cur_new,
-                            text: rest.to_string(),
-                            kind: "ctx".to_string(),
-                        });
-                        cur_new += 1;
-                    }
-                    if lines.len() >= 350 {
-                        break;
-                    }
+    if scope == "diff"
+        && let Some(entry) = file_entry.as_ref()
+    {
+        for hunk in &entry.hunks {
+            let mut cur_new = hunk.new_start;
+            for raw in &hunk.lines {
+                if let Some(rest) = raw.strip_prefix('+') {
+                    lines.push(WalkthroughLine {
+                        line_number: cur_new,
+                        text: rest.to_string(),
+                        kind: "add".to_string(),
+                    });
+                    cur_new += 1;
+                } else if let Some(rest) = raw.strip_prefix('-') {
+                    lines.push(WalkthroughLine {
+                        line_number: cur_new,
+                        text: rest.to_string(),
+                        kind: "del".to_string(),
+                    });
+                } else {
+                    let rest = raw.strip_prefix(' ').unwrap_or(raw);
+                    lines.push(WalkthroughLine {
+                        line_number: cur_new,
+                        text: rest.to_string(),
+                        kind: "ctx".to_string(),
+                    });
+                    cur_new += 1;
                 }
                 if lines.len() >= 350 {
                     break;
                 }
+            }
+            if lines.len() >= 350 {
+                break;
             }
         }
     }

@@ -929,7 +929,7 @@ fn is_searchable_source_file(path: &Path) -> bool {
     )
 }
 
-fn walk_source_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
+fn walk_source_files(_root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
     if out.len() >= max_files {
         return;
     }
@@ -952,14 +952,14 @@ fn walk_source_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files:
             if let Some(name_str) = name.to_str()
                 && !should_skip_dir_name(name_str)
             {
-                walk_source_files(root, &path, out, max_files);
+                walk_source_files(_root, &path, out, max_files);
             }
-        } else if file_type.is_file() && is_searchable_source_file(&path) {
-            if let Ok(meta) = entry.metadata()
-                && meta.len() <= 512 * 1024
-            {
-                out.push(path);
-            }
+        } else if file_type.is_file()
+            && is_searchable_source_file(&path)
+            && let Ok(meta) = entry.metadata()
+            && meta.len() <= 512 * 1024
+        {
+            out.push(path);
         }
     }
 }
