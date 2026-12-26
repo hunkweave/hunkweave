@@ -51,6 +51,10 @@
   --hw-accent-btn-text: #082f49;
 }
 
+html.hw-mod-held .hw-ide-nav-target {
+  cursor: pointer;
+}
+
 /* 5 selectable high-contrast non-purple accent palettes */
 :root[data-accent="cobalt"] {
   --hw-accent: #0369a1;

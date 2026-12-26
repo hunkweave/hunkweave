@@ -38,7 +38,6 @@ export interface ThreeWayDiffViewProps {
     side?: "old" | "base" | "head" | "head_commit"
   ) => Promise<FileContextResponse>;
   diagnosticsByLine?: Map<number, IdeDiagnostic[]>;
-  modifierHeld?: boolean;
   canIdeNavigate?: boolean;
   onLineHover?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
   onLineHoverLeave?: () => void;
@@ -66,7 +65,6 @@ export function ThreeWayDiffView({
   intralinePairs,
   onLoadFileContext,
   diagnosticsByLine,
-  modifierHeld = false,
   canIdeNavigate = false,
   onLineHover,
   onLineHoverLeave,
@@ -253,7 +251,7 @@ export function ThreeWayDiffView({
                   onLineTokenClick && row.newLine != null ? (e) => onLineTokenClick(e, row.newLine, row.text) : undefined
                 }
                 className={`min-w-0 flex-1 whitespace-pre-wrap px-2 text-slate-900 [overflow-wrap:anywhere] ${
-                  modifierHeld && canIdeNavigate && row.newLine != null ? "cursor-pointer" : ""
+                  canIdeNavigate && row.newLine != null ? "hw-ide-nav-target" : ""
                 }`}
               >
                 {renderCodeContent(

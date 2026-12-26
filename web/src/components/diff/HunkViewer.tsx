@@ -204,7 +204,6 @@ export const HunkViewer = memo(function HunkViewer({
   const [blastSymbolLabel, setBlastSymbolLabel] = useState<string | null>(null);
   const [fullDiffLoading, setFullDiffLoading] = useState(false);
   const [viewerError, setViewerError] = useState<string | null>(null);
-  const [modifierHeld, setModifierHeld] = useState(false);
   const [intelPopover, setIntelPopover] = useState<{
     x: number;
     y: number;
@@ -243,20 +242,7 @@ export const HunkViewer = memo(function HunkViewer({
   }, [file.head_line_count, file.repo_id, file.rel_path]);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") setModifierHeld(true);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") setModifierHeld(false);
-    };
-    const onBlur = () => setModifierHeld(false);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", onBlur);
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
@@ -902,7 +888,7 @@ export const HunkViewer = memo(function HunkViewer({
           onMouseMove={(e) => scheduleHoverQuery(e, newLine, text)}
           onMouseLeave={cancelHoverSchedule}
           onClick={(e) => handleTokenClick(e, newLine, text)}
-          className={`whitespace-pre px-2 text-slate-700 ${modifierHeld && canIdeNavigate ? "cursor-pointer" : ""}`}
+          className={`whitespace-pre px-2 text-slate-700 ${canIdeNavigate ? "hw-ide-nav-target" : ""}`}
         >
           {renderCodeContent(text, tokens, undefined, undefined, diagnosticsByLine.get(newLine))}
         </td>
@@ -920,7 +906,7 @@ export const HunkViewer = memo(function HunkViewer({
           onMouseMove={(e) => scheduleHoverQuery(e, newLine, text)}
           onMouseLeave={cancelHoverSchedule}
           onClick={(e) => handleTokenClick(e, newLine, text)}
-          className={`px-2 align-top text-slate-700 ${modifierHeld && canIdeNavigate ? "cursor-pointer" : ""}`}
+          className={`px-2 align-top text-slate-700 ${canIdeNavigate ? "hw-ide-nav-target" : ""}`}
         >
           <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">
             {renderCodeContent(text, tokens, undefined, undefined, diagnosticsByLine.get(newLine))}
@@ -1423,8 +1409,8 @@ export const HunkViewer = memo(function HunkViewer({
                               : undefined
                           }
                           className={`whitespace-pre px-2 text-slate-900 ${
-                            row.kind !== "del" && modifierHeld && canIdeNavigate
-                              ? "cursor-pointer"
+                            row.kind !== "del" && canIdeNavigate
+                              ? "hw-ide-nav-target"
                               : ""
                           }`}
                         >
@@ -1491,7 +1477,6 @@ export const HunkViewer = memo(function HunkViewer({
                 highlightedBelow={highlightedBelow}
                 intralinePairs={intralinePairs}
                 diagnosticsByLine={diagnosticsByLine}
-                modifierHeld={modifierHeld}
                 canIdeNavigate={canIdeNavigate}
                 onLineHover={scheduleHoverQuery}
                 onLineHoverLeave={cancelHoverSchedule}
@@ -1519,7 +1504,6 @@ export const HunkViewer = memo(function HunkViewer({
                 collapsedFoldStarts={collapsedFoldStarts}
                 onToggleFoldStart={onToggleFoldStart}
                 diagnosticsByLine={diagnosticsByLine}
-                modifierHeld={modifierHeld}
                 canIdeNavigate={canIdeNavigate}
                 onLineHover={scheduleHoverQuery}
                 onLineHoverLeave={cancelHoverSchedule}
@@ -1541,7 +1525,6 @@ export const HunkViewer = memo(function HunkViewer({
                 intralinePairs={intralinePairs}
                 onLoadFileContext={onLoadFileContext}
                 diagnosticsByLine={diagnosticsByLine}
-                modifierHeld={modifierHeld}
                 canIdeNavigate={canIdeNavigate}
                 onLineHover={scheduleHoverQuery}
                 onLineHoverLeave={cancelHoverSchedule}
@@ -1666,7 +1649,7 @@ export const HunkViewer = memo(function HunkViewer({
                                 : undefined
                             }
                             className={`px-2 align-top text-slate-900 ${rightBg} ${
-                              pair.right && modifierHeld && canIdeNavigate ? "cursor-pointer" : ""
+                              pair.right && canIdeNavigate ? "hw-ide-nav-target" : ""
                             }`}
                           >
                             <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">

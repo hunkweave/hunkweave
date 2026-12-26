@@ -52,6 +52,12 @@ export function useExplainAndChat({
   const explainAbortRef = useRef<AbortController | null>(null);
   const askChatSeqRef = useRef(0);
   const askChatAbortRef = useRef<AbortController | null>(null);
+  const explainCacheRef = useRef(explainCache);
+  explainCacheRef.current = explainCache;
+  const askChatsRef = useRef(askChatsBySelection);
+  askChatsRef.current = askChatsBySelection;
+  const askSessionRef = useRef(askSessionBySelection);
+  askSessionRef.current = askSessionBySelection;
 
   const syncRuntimeFromSession = useCallback((resp: SessionResponse) => {
     setExplainProvider(
@@ -84,7 +90,7 @@ export function useExplainAndChat({
       explainAbortRef.current = abort;
 
       const selKey = explainSelectionKey(ctx);
-      const priorPayload = explainCache[selKey]?.[mode] ?? null;
+      const priorPayload = explainCacheRef.current[selKey]?.[mode] ?? null;
 
       setExplainSelection(ctx);
       setExplainMode(mode);
@@ -182,7 +188,7 @@ export function useExplainAndChat({
         }
       }
     },
-    [api, depth, explainCache, explainProvider, explainModel]
+    [api, depth, explainProvider, explainModel]
   );
 
   const sendAskMessage = useCallback(
@@ -196,7 +202,7 @@ export function useExplainAndChat({
       const abort = new AbortController();
       askChatAbortRef.current = abort;
 
-      const existingTurns = (askChatsBySelection[selKey] ?? []).filter(
+      const existingTurns = (askChatsRef.current[selKey] ?? []).filter(
         (t) => !t.streaming && !t.error && t.content.trim()
       );
       const nextHistory = [
@@ -229,7 +235,7 @@ export function useExplainAndChat({
       const runtimeModel = explainModel.trim() || undefined;
       const providerKey = runtimeProvider ?? "auto";
       const modelKey = runtimeModel ?? "";
-      const storedSession = askSessionBySelection[selKey];
+      const storedSession = askSessionRef.current[selKey];
       const activeSessionId =
         storedSession &&
         storedSession.provider === providerKey &&
@@ -363,7 +369,7 @@ export function useExplainAndChat({
         }));
       }
     },
-    [api, askChatsBySelection, askSessionBySelection, depth, explainProvider, explainModel]
+    [api, depth, explainProvider, explainModel]
   );
 
   const stopAskChat = useCallback(() => {
@@ -374,7 +380,7 @@ export function useExplainAndChat({
     (ctx: ExplainSelectionContext) => {
       askChatAbortRef.current?.abort();
       const selKey = explainSelectionKey(ctx);
-      const stored = askSessionBySelection[selKey];
+      const stored = askSessionRef.current[selKey];
       if (stored?.sessionId) {
         void api.closeAskChatSession?.(stored.sessionId).catch(() => {});
       }
@@ -389,7 +395,7 @@ export function useExplainAndChat({
         return next;
       });
     },
-    [api, askSessionBySelection]
+    [api]
   );
 
   const abortAll = useCallback(() => {

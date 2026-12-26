@@ -150,7 +150,6 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   const [noteRange, setNoteRange] = useState<{ start: number; end: number } | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
   const [expandedFoldIds, setExpandedFoldIds] = useState<Set<string>>(() => new Set());
-  const [modifierHeld, setModifierHeld] = useState(false);
   const [intelPopover, setIntelPopover] = useState<{
     x: number;
     y: number;
@@ -181,20 +180,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   intelPinnedRef.current = Boolean(intelPopover?.pinned);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") setModifierHeld(true);
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Control" || e.key === "Meta") setModifierHeld(false);
-    };
-    const onBlur = () => setModifierHeld(false);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", onBlur);
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
@@ -606,7 +592,6 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
             minimapStyle={minimapStyle}
             minimapModel={minimapModel}
             diagnosticsByLine={diagnosticsByLine}
-            modifierHeld={modifierHeld}
             canIdeNavigate={canIdeNavigate}
             onLineHover={scheduleHoverQuery}
             onLineHoverLeave={cancelHoverSchedule}

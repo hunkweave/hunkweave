@@ -81,7 +81,8 @@ where
             }
         }
     });
-    futures::future::join_all(jobs).await
+    use futures::StreamExt;
+    futures::stream::iter(jobs).buffered(8).collect().await
 }
 
 /// `GET /api/repos` — remembered repositories, in the order they were added.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   REVIEW_NOT_OPEN,
   createHunkweaveApi,
@@ -31,9 +31,6 @@ import type {
   WalkthroughResponse,
 } from "./types/api";
 import { matchesLocalExclude } from "./components/start/startHelpers";
-import { SystemMap } from "./components/map/SystemMap";
-import { CodebaseMapDialog } from "./components/map/CodebaseMapDialog";
-import { ContextHealthDialog } from "./components/context/ContextHealthDialog";
 import { ChapterSidebar } from "./components/chapters/ChapterSidebar";
 import { ChapterView } from "./components/chapters/ChapterView";
 import type { DiffViewMode } from "./components/diff/HunkViewer";
@@ -41,19 +38,48 @@ import { CodeIntelPopover } from "./components/diff/CodeIntelPopover";
 import { PeekDefinitionCard } from "./components/diff/PeekDefinitionCard";
 import { renderCodeContent } from "./components/diff/diffCodeRender";
 import { resolveCodeTokenAtPoint } from "./lib/codeHitTest";
-import { ExplainDrawer } from "./components/explain/ExplainDrawer";
-import { FunctionExplainModal } from "./components/explain/FunctionExplainModal";
 import {
   buildFunctionExplainPrompt,
   type FunctionExplainRequest,
 } from "./lib/functionExplain";
 import { AppStatusBanners } from "./components/layout/AppStatusBanners";
 import { CockpitHeader } from "./components/layout/CockpitHeader";
-import { VersionComparisonModal } from "./components/layout/VersionComparisonModal";
-import { SettingsDrawer, type ViewSettings } from "./components/layout/SettingsDrawer";
-import { ShortcutsDialog } from "./components/layout/ShortcutsDialog";
-import { AgentPromptModal } from "./components/notes/AgentPromptModal";
+import type { ViewSettings } from "./components/layout/SettingsDrawer";
 import { Dialog } from "./components/ui/Dialog";
+
+const SystemMap = lazy(() =>
+  import("./components/map/SystemMap").then((m) => ({ default: m.SystemMap }))
+);
+const CodebaseMapDialog = lazy(() =>
+  import("./components/map/CodebaseMapDialog").then((m) => ({ default: m.CodebaseMapDialog }))
+);
+const ContextHealthDialog = lazy(() =>
+  import("./components/context/ContextHealthDialog").then((m) => ({
+    default: m.ContextHealthDialog,
+  }))
+);
+const ExplainDrawer = lazy(() =>
+  import("./components/explain/ExplainDrawer").then((m) => ({ default: m.ExplainDrawer }))
+);
+const FunctionExplainModal = lazy(() =>
+  import("./components/explain/FunctionExplainModal").then((m) => ({
+    default: m.FunctionExplainModal,
+  }))
+);
+const VersionComparisonModal = lazy(() =>
+  import("./components/layout/VersionComparisonModal").then((m) => ({
+    default: m.VersionComparisonModal,
+  }))
+);
+const SettingsDrawer = lazy(() =>
+  import("./components/layout/SettingsDrawer").then((m) => ({ default: m.SettingsDrawer }))
+);
+const ShortcutsDialog = lazy(() =>
+  import("./components/layout/ShortcutsDialog").then((m) => ({ default: m.ShortcutsDialog }))
+);
+const AgentPromptModal = lazy(() =>
+  import("./components/notes/AgentPromptModal").then((m) => ({ default: m.AgentPromptModal }))
+);
 import { IconArrowLeft, IconChevronDown, IconChevronRight, IconCollapseAll, IconExpandAll } from "./components/ui/Icons";
 import { useAnalysisStream, formatProgressLabel, runTargetLabel } from "./hooks/useAnalysisStream";
 import { useCodeIntelligence } from "./hooks/useCodeIntelligence";
@@ -1763,8 +1789,10 @@ export function App({
       />
       )}
 
-      <SettingsDrawer
-        open={settingsOpen}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDrawer
+            open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         minimapEnabled={minimapEnabled}
         minimapStyle={minimapStyle}
@@ -1845,6 +1873,8 @@ export function App({
         onOpenContextHealth={api.getContextHealth ? () => setContextHealthOpen(true) : undefined}
         onOpenHelp={() => setHelpOpen(true)}
       />
+        </Suspense>
+      )}
 
       <AppStatusBanners
         closedByServer={closedByServer}
@@ -1872,7 +1902,8 @@ export function App({
       />
 
       {systemMapOpen && plan && (
-        <SystemMap
+        <Suspense fallback={null}>
+          <SystemMap
           chapters={chapters}
           edges={plan.edges}
           activeChapterId={activeChapterId}
@@ -1888,7 +1919,8 @@ export function App({
             selectChapter(id);
             setMapFull(false);
           }}
-        />
+          />
+        </Suspense>
       )}
 
       <main
@@ -2077,7 +2109,8 @@ export function App({
             : null;
 
           const renderExplainDrawerPane = () => (
-            <ExplainDrawer
+            <Suspense fallback={null}>
+              <ExplainDrawer
               open={true}
               docked={true}
               activePanel={activePanel}
@@ -2217,7 +2250,8 @@ export function App({
                 closeExplain();
                 if (effectiveDiffSurface === "native") setNativeShellTab("chapters");
               }}
-            />
+              />
+            </Suspense>
           );
 
           if (effectiveDiffSurface === "native") {
@@ -3160,18 +3194,22 @@ export function App({
         </div>
       </Dialog>
       {comparison?.review && (
-        <VersionComparisonModal
+        <Suspense fallback={null}>
+          <VersionComparisonModal
           original={comparison.currentIsOriginal ? session : comparison.review}
           verification={comparison.currentIsOriginal ? comparison.review : session}
           onClose={closeComparison}
           onSetVerificationNoteResolved={setComparisonNoteResolved}
           onOpenOriginalHunk={openOriginalHunk}
           onOpenVerificationHunk={openVerificationHunk}
-        />
+          />
+        </Suspense>
       )}
 
-      <AgentPromptModal
-        open={notesModalOpen}
+      {notesModalOpen && (
+        <Suspense fallback={null}>
+          <AgentPromptModal
+            open={notesModalOpen}
         notes={notes}
         changedNotes={changedNotes}
         focusNoteId={focusedNoteId}
@@ -3235,12 +3273,20 @@ export function App({
         agentProvider={runTarget === "offline grouping" ? null : runTarget}
         onExportPrompt={async (noteIds) => (await api.exportAgentPrompt(noteIds)).prompt}
         onExportMarkdown={async () => (await api.exportMarkdown()).markdown}
-      />
+          />
+        </Suspense>
+      )}
 
-      <ShortcutsDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {helpOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+        </Suspense>
+      )}
 
-      <FunctionExplainModal
-        open={fnExplainState.open}
+      {fnExplainState.open && (
+        <Suspense fallback={null}>
+          <FunctionExplainModal
+            open={fnExplainState.open}
         request={fnExplainState.request}
         loading={fnExplainState.loading}
         streamingText={fnExplainState.streamingText}
@@ -3269,18 +3315,23 @@ export function App({
           fnExplainAbortRef.current?.abort();
           setFnExplainState((prev) => ({ ...prev, open: false }));
         }}
-      />
+          />
+        </Suspense>
+      )}
 
-      {api.getRepoMap && (
-        <CodebaseMapDialog
+      {api.getRepoMap && codebaseMapOpen && (
+        <Suspense fallback={null}>
+          <CodebaseMapDialog
           open={codebaseMapOpen}
           onClose={() => setCodebaseMapOpen(false)}
           loadMap={() => api.getRepoMap!()}
-        />
+          />
+        </Suspense>
       )}
 
-      {api.getContextHealth && (
-        <ContextHealthDialog
+      {api.getContextHealth && contextHealthOpen && (
+        <Suspense fallback={null}>
+          <ContextHealthDialog
           open={contextHealthOpen}
           onClose={() => setContextHealthOpen(false)}
           loadHealth={() => api.getContextHealth!()}
@@ -3294,7 +3345,8 @@ export function App({
                   })
               : undefined
           }
-        />
+          />
+        </Suspense>
       )}
     </div>
   );

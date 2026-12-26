@@ -248,15 +248,54 @@ pub fn read_full_blob(
                 format!("{}:{normalized}", checked_rev(rev)?)
             };
             // No trailing `--`: it would turn git's "does not exist" diagnosis into "bad revision".
-            let output = run_git_output(root, &["show", "--end-of-options", &spec], None)?;
-            if !output.status.success() {
-                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let mut cmd = git_command(root, &["show", "--end-of-options", &spec]);
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = cmd.spawn()?;
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            let (bytes, over_limit, stderr_bytes) = std::thread::scope(|scope| {
+                // Drain stderr concurrently so a verbose error cannot fill the pipe and block stdout.
+                let err_handle = stderr.map(|mut s| {
+                    scope.spawn(move || {
+                        let mut buf = Vec::new();
+                        let _ = s.read_to_end(&mut buf);
+                        buf
+                    })
+                });
+                let mut buf = Vec::new();
+                let mut read_ok = true;
+                if let Some(out) = stdout {
+                    read_ok = out
+                        .take(UNTRACKED_READ_LIMIT_BYTES + 1)
+                        .read_to_end(&mut buf)
+                        .is_ok();
+                }
+                let over = !read_ok || (buf.len() as u64 > UNTRACKED_READ_LIMIT_BYTES);
+                if over {
+                    let _ = child.kill();
+                }
+                let err_bytes = err_handle
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                (buf, over, err_bytes)
+            });
+            let status = child.wait()?;
+            if over_limit {
+                return Err(CoreError::Other(format!(
+                    "blob '{spec}' exceeds {} MiB limit",
+                    UNTRACKED_READ_LIMIT_BYTES / (1024 * 1024)
+                )));
+            }
+            if !status.success() {
+                let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
                 if stderr.contains("does not exist") || stderr.contains("exists on disk") {
                     return Err(CoreError::NotFound(stderr));
                 }
                 return Err(CoreError::Git(format!("git show {spec} failed: {stderr}")));
             }
-            String::from_utf8(output.stdout)
+            String::from_utf8(bytes)
                 .map_err(|err| CoreError::Other(format!("blob '{spec}' is not valid UTF-8: {err}")))
         }
     }
@@ -1295,11 +1334,9 @@ fn read_blob_previews(
         if let Some(stdout) = stdout {
             let mut reader = BufReader::new(stdout);
             for (path, _) in &batch {
-                match read_batch_blob(&mut reader) {
-                    Ok(Some(bytes)) => {
-                        if let Ok(text) = String::from_utf8(bytes) {
-                            out.insert((*path).to_string(), preview_and_total(&text));
-                        }
+                match read_batch_blob_preview(&mut reader) {
+                    Ok(Some(preview)) => {
+                        out.insert((*path).to_string(), preview);
                     }
                     Ok(None) => {}
                     Err(_) => break,
@@ -1315,8 +1352,15 @@ fn read_blob_previews(
     out
 }
 
-/// One `git cat-file --batch` answer: the blob's bytes, or `None` for a missing or non-blob object.
-fn read_batch_blob(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
+const WATCH_DIFF_HASH_LIMIT_BYTES: u64 = 32 * 1024 * 1024;
+const WATCH_UNTRACKED_HASH_LIMIT_BYTES: u64 = 256 * 1024;
+const BATCH_PREVIEW_BUF_LIMIT: usize = 32 * 1024;
+
+/// Streams one `git cat-file --batch` answer in fixed 8 KiB chunks to extract up to
+/// `HEAD_LINE_PREVIEW_LIMIT` preview lines and the total line count without buffering the full blob.
+fn read_batch_blob_preview(
+    reader: &mut impl BufRead,
+) -> std::io::Result<Option<(Vec<String>, usize)>> {
     let mut header = Vec::new();
     if reader.read_until(b'\n', &mut header)? == 0 {
         return Err(std::io::ErrorKind::UnexpectedEof.into());
@@ -1326,13 +1370,225 @@ fn read_batch_blob(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>
     let [_, kind, size] = fields[..] else {
         return Ok(None);
     };
-    let Ok(size) = size.parse::<usize>() else {
+    let Ok(size) = size.parse::<u64>() else {
         return Ok(None);
     };
-    let mut body = vec![0u8; size + 1];
-    reader.read_exact(&mut body)?;
-    body.pop();
-    Ok((kind == "blob").then_some(body))
+
+    let mut remaining = size;
+    let mut buf = [0u8; 8192];
+    let is_blob = kind == "blob";
+    let mut preview_buf: Vec<u8> = Vec::new();
+    let mut newlines = 0usize;
+    let mut last_byte: Option<u8> = None;
+
+    while remaining > 0 {
+        let to_read = remaining.min(buf.len() as u64) as usize;
+        reader.read_exact(&mut buf[..to_read])?;
+        let chunk = &buf[..to_read];
+        remaining -= to_read as u64;
+        if is_blob {
+            if newlines <= HEAD_LINE_PREVIEW_LIMIT && preview_buf.len() < BATCH_PREVIEW_BUF_LIMIT {
+                let take = (BATCH_PREVIEW_BUF_LIMIT - preview_buf.len()).min(chunk.len());
+                preview_buf.extend_from_slice(&chunk[..take]);
+            }
+            newlines += chunk.iter().filter(|&&b| b == b'\n').count();
+            last_byte = chunk.last().copied();
+        }
+    }
+
+    // Consume the trailing '\n' delimiter emitted by `git cat-file --batch`.
+    let mut trailer = [0u8; 1];
+    reader.read_exact(&mut trailer)?;
+
+    if !is_blob {
+        return Ok(None);
+    }
+
+    let total = match last_byte {
+        None => 0,
+        Some(b'\n') => newlines,
+        Some(_) => newlines + 1,
+    };
+
+    // Match `str::lines()` on the accumulated preview prefix.
+    let preview_str = match std::str::from_utf8(&preview_buf) {
+        Ok(s) => s,
+        Err(err) if size as usize > preview_buf.len() && err.error_len().is_none() => {
+            // Truncated mid-UTF-8 character at the preview cap boundary.
+            std::str::from_utf8(&preview_buf[..err.valid_up_to()]).unwrap_or("")
+        }
+        Err(_) => return Ok(None),
+    };
+    let preview: Vec<String> = preview_str
+        .lines()
+        .take(HEAD_LINE_PREVIEW_LIMIT)
+        .map(str::to_string)
+        .collect();
+    Ok(Some((preview, total)))
+}
+
+/// Reads UTF-8 contents for each `rev:path` blob through one `git cat-file --batch` call,
+/// skipping missing, non-blob, non-UTF-8, or oversized (`> max_bytes`) entries.
+pub fn read_blobs_bounded(
+    root: &Path,
+    rev: &str,
+    paths: &[&str],
+    max_bytes: u64,
+) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(rev) = checked_rev(rev) else {
+        return out;
+    };
+    let mut seen = HashSet::new();
+    let mut batch: Vec<(&str, String)> = Vec::new();
+    for &path in paths {
+        if !seen.insert(path) {
+            continue;
+        }
+        let Ok(normalized) = normalize_rel_path_str(path) else {
+            continue;
+        };
+        if normalized.contains('\n') {
+            if let Ok(blob) = read_full_blob(root, Some(rev), path)
+                && (blob.len() as u64) <= max_bytes
+            {
+                out.insert(path.to_string(), blob);
+            }
+            continue;
+        }
+        let spec = if rev == ":" {
+            format!(":{normalized}")
+        } else {
+            format!("{rev}:{normalized}")
+        };
+        batch.push((path, spec));
+    }
+    if batch.is_empty() {
+        return out;
+    }
+
+    let mut cmd = git_command(root, &["cat-file", "--batch"]);
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
+        return out;
+    };
+    let mut input = Vec::new();
+    for (_, spec) in &batch {
+        input.extend_from_slice(spec.as_bytes());
+        input.push(b'\n');
+    }
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    std::thread::scope(|scope| {
+        let writer = stdin.map(|mut stdin| scope.spawn(move || stdin.write_all(&input)));
+        if let Some(stdout) = stdout {
+            let mut reader = BufReader::new(stdout);
+            for (path, _) in &batch {
+                match read_batch_blob_bounded(&mut reader, max_bytes) {
+                    Ok(Some(text)) => {
+                        out.insert((*path).to_string(), text);
+                    }
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    out
+}
+
+fn read_batch_blob_bounded(
+    reader: &mut impl BufRead,
+    max_bytes: u64,
+) -> std::io::Result<Option<String>> {
+    let mut header = Vec::new();
+    if reader.read_until(b'\n', &mut header)? == 0 {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    let header = String::from_utf8_lossy(&header);
+    let fields: Vec<&str> = header.trim_end_matches('\n').split(' ').collect();
+    let [_, kind, size] = fields[..] else {
+        return Ok(None);
+    };
+    let Ok(size) = size.parse::<u64>() else {
+        return Ok(None);
+    };
+    let keep = kind == "blob" && size <= max_bytes;
+    let mut body = if keep {
+        vec![0u8; size as usize]
+    } else {
+        Vec::new()
+    };
+    if keep {
+        reader.read_exact(&mut body)?;
+    } else {
+        let mut remaining = size;
+        let mut discard = [0u8; 8192];
+        while remaining > 0 {
+            let to_read = remaining.min(discard.len() as u64) as usize;
+            reader.read_exact(&mut discard[..to_read])?;
+            remaining -= to_read as u64;
+        }
+    }
+    let mut trailer = [0u8; 1];
+    reader.read_exact(&mut trailer)?;
+    if !keep {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(body).ok())
+}
+
+fn hash_git_diff_head(root: &Path, hasher: &mut blake3::Hasher) {
+    let mut cmd = git_command(
+        root,
+        &[
+            "diff",
+            "HEAD",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+        ],
+    );
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = cmd.spawn() else {
+        return;
+    };
+    let mut total = 0u64;
+    let mut truncated = false;
+    if let Some(mut stdout) = child.stdout.take() {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let remaining = WATCH_DIFF_HASH_LIMIT_BYTES.saturating_sub(total);
+                    let take = (n as u64).min(remaining) as usize;
+                    hasher.update(&buf[..take]);
+                    total += take as u64;
+                    if (take as usize) < n || total >= WATCH_DIFF_HASH_LIMIT_BYTES {
+                        truncated = true;
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    hasher.update(&total.to_le_bytes());
+    if truncated {
+        hasher.update(b":truncated:");
+        let _ = child.kill();
+    }
+    let _ = child.wait();
 }
 
 /// Computes a compact blake3 fingerprint of local repositories' `HEAD`, status, tracked diff, and untracked files.
@@ -1340,7 +1596,12 @@ fn read_batch_blob(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>
 pub fn compute_working_tree_fingerprint(repos: &[RepoInput]) -> Option<String> {
     let mut local_repos: Vec<&RepoInput> = repos
         .iter()
-        .filter(|r| !r.is_readonly_cache && r.pr_url.is_none() && r.root.is_dir())
+        .filter(|r| {
+            !r.is_readonly_cache
+                && r.pr_url.is_none()
+                && r.root.is_dir()
+                && !matches!(r.scope, DiffScope::CommitRefs { .. })
+        })
         .collect();
     if local_repos.is_empty() {
         return None;
@@ -1355,6 +1616,9 @@ pub fn compute_working_tree_fingerprint(repos: &[RepoInput]) -> Option<String> {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default();
         hash_str(&mut hasher, &head);
+        if matches!(repo.scope, DiffScope::Range(_)) {
+            continue;
+        }
         let status = run_git_output(&repo.root, &["status", "--porcelain=v1", "-z"], None)
             .ok()
             .filter(|o| o.status.success())
@@ -1362,33 +1626,45 @@ pub fn compute_working_tree_fingerprint(repos: &[RepoInput]) -> Option<String> {
             .unwrap_or_default();
         hasher.update(&(status.len() as u64).to_le_bytes());
         hasher.update(&status);
-        // Include `git diff HEAD` so subsequent edits to already-modified files change the fingerprint.
-        let tracked_diff = run_git_output(
-            &repo.root,
-            &[
-                "diff",
-                "HEAD",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-            ],
-            None,
-        )
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| o.stdout)
-        .unwrap_or_default();
-        hasher.update(&(tracked_diff.len() as u64).to_le_bytes());
-        hasher.update(&tracked_diff);
-        // Include untracked file contents so edits to newly created files are detected too.
+        // Stream `git diff HEAD` so subsequent edits to already-modified files change the fingerprint without OOM.
+        hash_git_diff_head(&repo.root, &mut hasher);
+        // Hash untracked regular file metadata + bounded prefix (skipping symlinks/FIFOs/devices).
         for record in status.split(|&b| b == 0) {
             if let Some(rel_bytes) = record.strip_prefix(b"?? ")
                 && let Ok(rel_str) = std::str::from_utf8(rel_bytes)
-                && let Ok(bytes) = fs::read(repo.root.join(rel_str))
             {
+                let path = repo.root.join(rel_str);
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if !meta.file_type().is_file() {
+                    continue;
+                }
                 hash_str(&mut hasher, rel_str);
-                hasher.update(&(bytes.len() as u64).to_le_bytes());
-                hasher.update(&bytes);
+                hasher.update(&meta.len().to_le_bytes());
+                if let Ok(mtime) = meta.modified()
+                    && let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH)
+                {
+                    hasher.update(&dur.as_secs().to_le_bytes());
+                    hasher.update(&dur.subsec_nanos().to_le_bytes());
+                }
+                if let Ok(mut file) = fs::File::open(&path) {
+                    let mut buf = [0u8; 16 * 1024];
+                    let mut hashed = 0u64;
+                    while hashed < WATCH_UNTRACKED_HASH_LIMIT_BYTES {
+                        let want = ((WATCH_UNTRACKED_HASH_LIMIT_BYTES - hashed) as usize)
+                            .min(buf.len());
+                        match file.read(&mut buf[..want]) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                hasher.update(&buf[..n]);
+                                hashed += n as u64;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    hasher.update(&hashed.to_le_bytes());
+                }
             }
         }
     }
@@ -1478,5 +1754,49 @@ mod tests {
             std::os::unix::fs::symlink(&secret, repo.path().join("link.txt")).unwrap();
             assert!(read_repo_file_bounded(repo.path(), "link.txt", 64).is_err());
         }
+    }
+
+    #[test]
+    fn read_batch_blob_preview_matches_preview_and_total() {
+        let cases = [
+            "",
+            "single line",
+            "line1\nline2\n",
+            "line1\nline2",
+            &(0..80).map(|i| format!("row {i}\n")).collect::<String>(),
+        ];
+        for text in cases {
+            let mut framed = format!("deadbeef blob {}\n{text}\n", text.len()).into_bytes();
+            let mut cursor = std::io::Cursor::new(&mut framed);
+            let got = read_batch_blob_preview(&mut cursor).unwrap().unwrap();
+            assert_eq!(got, preview_and_total(text));
+        }
+
+        // Non-blob objects are drained cleanly and return None.
+        let mut framed = b"deadbeef tree 5\nhello\ndeadbeef blob 2\nab\n".to_vec();
+        let mut cursor = std::io::Cursor::new(&mut framed);
+        assert_eq!(read_batch_blob_preview(&mut cursor).unwrap(), None);
+        assert_eq!(
+            read_batch_blob_preview(&mut cursor).unwrap(),
+            Some((vec!["ab".to_string()], 1))
+        );
+    }
+
+    #[test]
+    fn compute_working_tree_fingerprint_skips_commit_refs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = RepoInput {
+            repo_id: "pinned".to_string(),
+            root: dir.path().to_path_buf(),
+            scope: DiffScope::CommitRefs {
+                base_sha: "abc".to_string(),
+                head_sha: "def".to_string(),
+            },
+            branch_hint: None,
+            pr_url: None,
+            is_readonly_cache: false,
+            exclude_untracked: false,
+        };
+        assert_eq!(compute_working_tree_fingerprint(&[repo]), None);
     }
 }

@@ -459,11 +459,15 @@ fn strip_markdown_fence(text: &str) -> Option<&str> {
 }
 
 fn scan_balanced_json_for_schema(text: &str, json_schema: &Value) -> Result<Value, Option<String>> {
+    const MAX_CANDIDATES: usize = 64;
+    const MAX_SCAN_BYTES: usize = 100_000;
     let bytes = text.as_bytes();
     let mut start_idx = 0usize;
     let mut first_schema_err: Option<String> = None;
+    let mut candidates = 0usize;
+    let mut total_scanned = 0usize;
 
-    while start_idx < bytes.len() {
+    while start_idx < bytes.len() && candidates < MAX_CANDIDATES && total_scanned < MAX_SCAN_BYTES {
         let Some(offset) = text[start_idx..].find(['{', '[']) else {
             break;
         };
@@ -475,8 +479,10 @@ fn scan_balanced_json_for_schema(text: &str, json_schema: &Value) -> Result<Valu
         let mut in_string = false;
         let mut escaped = false;
         let mut i = open_pos;
+        let mut closed = false;
 
-        while i < bytes.len() {
+        while i < bytes.len() && total_scanned < MAX_SCAN_BYTES {
+            total_scanned += 1;
             let b = bytes[i];
             if in_string {
                 if escaped {
@@ -493,6 +499,8 @@ fn scan_balanced_json_for_schema(text: &str, json_schema: &Value) -> Result<Valu
                     c if c == close_byte => {
                         depth = depth.saturating_sub(1);
                         if depth == 0 {
+                            closed = true;
+                            candidates += 1;
                             let candidate = &text[open_pos..=i];
                             if let Ok(val) = serde_json::from_str::<Value>(candidate) {
                                 match validate_json_schema(&val, json_schema) {
@@ -512,6 +520,9 @@ fn scan_balanced_json_for_schema(text: &str, json_schema: &Value) -> Result<Valu
             i += 1;
         }
 
+        if !closed && total_scanned >= MAX_SCAN_BYTES {
+            break;
+        }
         start_idx = open_pos + 1;
     }
 

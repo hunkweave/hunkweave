@@ -350,15 +350,35 @@ fn leading_indent(line: &str) -> usize {
 }
 
 fn extract_indent_folds(source: &str, ext: &str) -> Vec<FoldRange> {
-    let lines: Vec<&str> = source.lines().collect();
     let mut out = Vec::new();
     let is_yaml = ext == "yml" || ext == "yaml";
+    // Monotonic indent stack: (start_line_idx, base_indent, kind, label) — O(n) single pass.
+    let mut stack: Vec<(usize, usize, String, String)> = Vec::new();
+    let mut last_code_line = 0usize;
 
-    for (i, line) in lines.iter().enumerate() {
+    for (i, line) in source.lines().enumerate() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
+        let indent = leading_indent(line);
+        while let Some((_, base_indent, _, _)) = stack.last() {
+            if indent <= *base_indent {
+                let (start_idx, _, kind, label) = stack.pop().unwrap();
+                if last_code_line > start_idx {
+                    out.push(FoldRange {
+                        start_line: start_idx + 1,
+                        end_line: last_code_line + 1,
+                        kind,
+                        label: Some(label),
+                    });
+                }
+            } else {
+                break;
+            }
+        }
+        last_code_line = i;
+
         let is_header = if is_yaml {
             trimmed.ends_with(':')
         } else {
@@ -378,37 +398,27 @@ fn extract_indent_folds(source: &str, ext: &str) -> Vec<FoldRange> {
                     || starts_with_keyword(trimmed, "match")
                     || starts_with_keyword(trimmed, "case"))
         };
-        if !is_header {
-            continue;
-        }
-
-        let base_indent = leading_indent(line);
-        let mut last_body_line = i;
-        for (j, next_line) in lines.iter().enumerate().skip(i + 1) {
-            let next_trimmed = next_line.trim();
-            if next_trimmed.is_empty() || next_trimmed.starts_with('#') {
-                continue;
-            }
-            if leading_indent(next_line) > base_indent {
-                last_body_line = j;
-            } else {
-                break;
-            }
-        }
-        if last_body_line > i {
+        if is_header {
             let kind = if is_yaml {
                 "block".to_string()
             } else {
                 classify_header_line(trimmed).to_string()
             };
+            stack.push((i, indent, kind, trimmed.chars().take(60).collect()));
+        }
+    }
+
+    while let Some((start_idx, _, kind, label)) = stack.pop() {
+        if last_code_line > start_idx {
             out.push(FoldRange {
-                start_line: i + 1,
-                end_line: last_body_line + 1,
+                start_line: start_idx + 1,
+                end_line: last_code_line + 1,
                 kind,
-                label: Some(trimmed.chars().take(60).collect()),
+                label: Some(label),
             });
         }
     }
+    out.sort_by_key(|r| (r.start_line, r.end_line));
     out
 }
 

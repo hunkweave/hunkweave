@@ -3,7 +3,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use crate::git::{DiffScope, RepoInput};
 use crate::types::CoreError;
@@ -462,15 +462,20 @@ pub async fn resolve_pr_targets(
 }
 
 /// One lock per cache clone, so two PRs of one repository never clone or fetch into it at once.
+/// Uses `Weak` entries and prunes dead slots so the global map never grows unboundedly.
 fn cache_lock(cache_path: &Path) -> Arc<Mutex<()>> {
-    static LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
+    static LOCKS: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
-    LOCKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .entry(cache_path.to_path_buf())
-        .or_default()
-        .clone()
+    let mut map = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = map.get(cache_path).and_then(Weak::upgrade) {
+        return existing;
+    }
+    if map.len() > 64 {
+        map.retain(|_, weak| weak.strong_count() > 0);
+    }
+    let fresh = Arc::new(Mutex::new(()));
+    map.insert(cache_path.to_path_buf(), Arc::downgrade(&fresh));
+    fresh
 }
 
 fn ensure_partial_clone(cache_path: &Path, meta: &PrMetadata) -> Result<(), CoreError> {

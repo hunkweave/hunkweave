@@ -1020,3 +1020,59 @@ fn new_columns_are_added_to_an_older_database() {
         (Some(1), Some(4), Some(0))
     );
 }
+
+#[test]
+fn prune_caches_removes_expired_and_excess_rows() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("state.db");
+    let store = StateStore::open(&db_path).expect("open store");
+    {
+        let conn = Connection::open(&db_path).expect("raw sqlite");
+        let old_ts = 1_000i64;
+        conn.execute(
+            "INSERT INTO analysis_cache (cache_key, strategy, provider, model, plan_json, created_at)
+             VALUES ('stale', 'digest', 'p', 'm', '{}', ?1)",
+            rusqlite::params![old_ts],
+        )
+        .unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..520 {
+            tx.execute(
+                "INSERT INTO analysis_cache (cache_key, strategy, provider, model, plan_json, created_at)
+                 VALUES (?1, 'digest', 'p', 'm', '{}', ?2)",
+                rusqlite::params![format!("k-{i:04}"), now - (520 - i)],
+            )
+            .unwrap();
+        }
+        tx.execute(
+            "INSERT INTO explain_cache (cache_key, format, payload_json, created_at)
+             VALUES ('stale-explain', 'plain', '{}', ?1)",
+            rusqlite::params![old_ts],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+
+    store.prune_caches().expect("prune caches");
+    let conn = Connection::open(&db_path).expect("raw sqlite");
+    let analysis_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM analysis_cache", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(analysis_count, 500);
+    let has_stale_analysis: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM analysis_cache WHERE cache_key = 'stale'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(has_stale_analysis, 0);
+    let explain_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM explain_cache", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(explain_count, 0);
+}

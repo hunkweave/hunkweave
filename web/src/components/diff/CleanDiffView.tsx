@@ -30,7 +30,6 @@ export interface CleanDiffViewProps {
   collapsedFoldStarts?: Set<number>;
   onToggleFoldStart?: (startLine: number) => void;
   diagnosticsByLine?: Map<number, IdeDiagnostic[]>;
-  modifierHeld?: boolean;
   canIdeNavigate?: boolean;
   onLineHover?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
   onLineHoverLeave?: () => void;
@@ -62,7 +61,6 @@ export function CleanDiffView({
   collapsedFoldStarts,
   onToggleFoldStart,
   diagnosticsByLine,
-  modifierHeld = false,
   canIdeNavigate = false,
   onLineHover,
   onLineHoverLeave,
@@ -193,7 +191,7 @@ export function CleanDiffView({
                 onMouseMove={onLineHover ? (e) => onLineHover(e, lineNo, text) : undefined}
                 onMouseLeave={onLineHoverLeave}
                 onClick={onLineTokenClick ? (e) => onLineTokenClick(e, lineNo, text) : undefined}
-                className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-700 ${modifierHeld && canIdeNavigate ? "cursor-pointer" : ""}`}
+                className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-700 ${canIdeNavigate ? "hw-ide-nav-target" : ""}`}
               >
                 {renderCodeContent(text, highlightedAbove?.[i], undefined, undefined, diagnosticsByLine?.get(lineNo))}
               </div>
@@ -274,7 +272,7 @@ export function CleanDiffView({
                   onLineTokenClick && lineNo != null ? (e) => onLineTokenClick(e, lineNo, item.row.text) : undefined
                 }
                 className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-900 ${
-                  modifierHeld && canIdeNavigate && lineNo != null ? "cursor-pointer" : ""
+                  canIdeNavigate && lineNo != null ? "hw-ide-nav-target" : ""
                 }`}
               >
                 {renderCodeContent(
@@ -330,7 +328,7 @@ export function CleanDiffView({
                 onMouseMove={onLineHover ? (e) => onLineHover(e, lineNo, text) : undefined}
                 onMouseLeave={onLineHoverLeave}
                 onClick={onLineTokenClick ? (e) => onLineTokenClick(e, lineNo, text) : undefined}
-                className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-700 ${modifierHeld && canIdeNavigate ? "cursor-pointer" : ""}`}
+                className={`min-w-0 flex-1 whitespace-pre px-3 text-slate-700 ${canIdeNavigate ? "hw-ide-nav-target" : ""}`}
               >
                 {renderCodeContent(text, highlightedBelow?.[i], undefined, undefined, diagnosticsByLine?.get(lineNo))}
               </div>

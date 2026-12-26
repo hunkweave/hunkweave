@@ -48,7 +48,12 @@ impl Analyzer for AstHybridAnalyzer {
         .await;
 
         let ast_start = Instant::now();
-        let ast_graph = extract_ast_graph(&input.ledger, &input.repos);
+        let ledger_clone = input.ledger.clone();
+        let repos_clone = input.repos.clone();
+        let ast_graph =
+            tokio::task::spawn_blocking(move || extract_ast_graph(&ledger_clone, &repos_clone))
+                .await
+                .map_err(|err| AiError::Analysis(format!("AST extraction worker failed: {err}")))?;
         let ast_ms = ast_start.elapsed().as_millis() as u64;
 
         let handwritten_digests = collect_handwritten_digests(input);

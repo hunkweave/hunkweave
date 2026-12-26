@@ -446,11 +446,11 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
       "false"
     );
     fireEvent.click(screen.getByRole("button", { name: "Toggle system map" }));
-    expect(screen.getByTestId("system-map-panel")).toBeInTheDocument();
+    expect(await screen.findByTestId("system-map-panel")).toBeInTheDocument();
 
     // e opens ExplainDrawer without immediately sending an AI request; user chooses mode first
     fireEvent.keyDown(window, { key: "e" });
-    const drawer = screen.getByTestId("explain-drawer");
+    const drawer = await screen.findByTestId("explain-drawer");
     expect(drawer).toBeInTheDocument();
     expect(api.explainSelection).not.toHaveBeenCalled();
 
@@ -621,7 +621,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
 
     // Provider selector restricts to auto, claude, codex, agy, none, plus active unlisted provider ('mock')
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const drawer = screen.getByTestId("settings-drawer");
+    const drawer = await screen.findByTestId("settings-drawer");
     const providerSelect = within(drawer).getByLabelText("Provider") as HTMLSelectElement;
     const optionValues = Array.from(providerSelect.options).map((o) => o.value);
     expect(optionValues).toContain("auto");
@@ -1085,7 +1085,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(document.querySelector('[data-hunk-id="h1"]')).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const drawer = screen.getByTestId("settings-drawer");
+    const drawer = await screen.findByTestId("settings-drawer");
     fireEvent.click(within(drawer).getByRole("button", { name: "Hide reviewed" }));
     fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
     expect(document.querySelector('[data-hunk-id="h1"]')).toBeNull();
@@ -1532,7 +1532,7 @@ describe("App per-review session", () => {
     await screen.findByTestId("coverage-counter");
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const drawer = screen.getByTestId("settings-drawer");
+    const drawer = await screen.findByTestId("settings-drawer");
     fireEvent.change(within(drawer).getByLabelText("Exclude files or globs"), {
       target: { value: "*.snap, docs/**" },
     });
@@ -1573,7 +1573,7 @@ describe("App per-review session", () => {
     await screen.findByTestId("coverage-counter");
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const drawer = screen.getByTestId("settings-drawer");
+    const drawer = await screen.findByTestId("settings-drawer");
     const modelSelect = await within(drawer).findByRole("combobox", { name: "Pick discovered model" });
     fireEvent.change(modelSelect, { target: { value: "cockpit-model" } });
     fireEvent.click(within(drawer).getByRole("button", { name: "Exclude generated code (@generated)" }));
@@ -1920,7 +1920,7 @@ describe("App per-review session", () => {
     expect(minimaps[0]).toHaveAttribute("data-minimap-style", "ruler");
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const drawer = screen.getByTestId("settings-drawer");
+    const drawer = await screen.findByTestId("settings-drawer");
     expect(within(drawer).getByLabelText("Show file minimap")).toBeChecked();
 
     // Switch minimap style to Code minimap -> applies immediately across rendered files.
@@ -1978,7 +1978,7 @@ describe("App per-review session", () => {
 
     // Enable global Markdown preview in Settings Drawer.
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const drawer = screen.getByTestId("settings-drawer");
+    const drawer = await screen.findByTestId("settings-drawer");
     fireEvent.click(within(drawer).getByLabelText("Preview rendered Markdown"));
     fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
 
@@ -2110,7 +2110,7 @@ describe("App per-review session", () => {
 
     // Toggle Ignore Whitespace inside SettingsDrawer -> calls refreshReview({ ignore_whitespace: true })
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    const drawer = screen.getByTestId("settings-drawer");
+    const drawer = await screen.findByTestId("settings-drawer");
     fireEvent.click(within(drawer).getByLabelText("Hide whitespace changes"));
     await waitFor(() =>
       expect(api.refreshReview).toHaveBeenCalledWith({ ignore_whitespace: true })

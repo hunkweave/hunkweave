@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type {
   Chapter,
   FileContextResponse,
@@ -152,6 +152,8 @@ function newSideStart(hunk: HunkEntry): number {
   return hunk.new_count === 0 ? hunk.new_start + 1 : hunk.new_start;
 }
 
+const EMPTY_NOTES: ReviewNote[] = [];
+
 function FileBodyWithMinimap({
   scrollerRef,
   file,
@@ -200,17 +202,26 @@ function FileBodyWithMinimap({
           : { topPct, heightPct, trackH }
       );
     };
+    let rafId: number | null = null;
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        update();
+      });
+    };
     update();
-    scroller?.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update, { passive: true });
+    scroller?.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
     const ro =
       typeof ResizeObserver !== "undefined" && bodyRef.current
-        ? new ResizeObserver(update)
+        ? new ResizeObserver(scheduleUpdate)
         : null;
     if (ro && bodyRef.current) ro.observe(bodyRef.current);
     return () => {
-      scroller?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      scroller?.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
       ro?.disconnect();
     };
   }, [minimapEnabled, scrollerRef, hunks]);
@@ -357,14 +368,48 @@ export function ChapterView(props: ChapterViewProps) {
     }
   }, [files, onLoadFileIntel, reposById]);
 
-  const toggleFoldStartForFile = (fKey: string, startLine: number) => {
+  const toggleFoldStartForFile = useCallback((fKey: string, startLine: number) => {
     setCollapsedFoldsByFile((prev) => {
       const curr = new Set(prev[fKey] ?? []);
       if (curr.has(startLine)) curr.delete(startLine);
       else curr.add(startLine);
       return { ...prev, [fKey]: curr };
     });
-  };
+  }, []);
+
+  const foldToggleByFileRef = useRef(new Map<string, (line: number) => void>());
+  const getToggleFoldHandler = useCallback(
+    (fKey: string) => {
+      let fn = foldToggleByFileRef.current.get(fKey);
+      if (!fn) {
+        fn = (line: number) => toggleFoldStartForFile(fKey, line);
+        foldToggleByFileRef.current.set(fKey, fn);
+      }
+      return fn;
+    },
+    [toggleFoldStartForFile]
+  );
+
+  const notesByFileKey = useMemo(() => {
+    const map = new Map<string, ReviewNote[]>();
+    for (const note of notes) {
+      if (!note.repo_id || !note.file_path) continue;
+      const k = fileKey(note.repo_id, note.file_path);
+      const list = map.get(k);
+      if (list) list.push(note);
+      else map.set(k, [note]);
+    }
+    return map;
+  }, [notes]);
+
+  const handleActivateHunkNoScroll = useCallback(
+    (id: string) => onSelectHunk(id, false),
+    [onSelectHunk]
+  );
+  const handleActivateHunkWithScroll = useCallback(
+    (id: string) => onSelectHunk(id, true),
+    [onSelectHunk]
+  );
 
   const toggleFoldAllForFile = (fKey: string, ranges: FoldRange[]) => {
     setCollapsedFoldsByFile((prev) => {
@@ -751,9 +796,9 @@ export function ChapterView(props: ChapterViewProps) {
                       onToggleRibbonFullFile={onToggleRibbonFullFile}
                       minimapEnabled={minimapEnabled}
                       minimapStyle={minimapStyle}
-                      notes={notes}
+                      notes={notesByFileKey.get(key) ?? EMPTY_NOTES}
                       noteComposerOpen={noteComposerOpen}
-                      onActivateHunk={(id) => onSelectHunk(id, false)}
+                      onActivateHunk={handleActivateHunkNoScroll}
                       onToggleNoteComposer={props.onToggleNoteComposer}
                       onCreateNote={props.onCreateNote}
                       onToggleNoteResolved={props.onToggleNoteResolved}
@@ -778,7 +823,7 @@ export function ChapterView(props: ChapterViewProps) {
                       onExplainFunction={props.onExplainFunction}
                       foldRanges={fileFolds}
                       collapsedFoldStarts={fileCollapsedFolds}
-                      onToggleFoldStart={(line) => toggleFoldStartForFile(key, line)}
+                      onToggleFoldStart={getToggleFoldHandler(key)}
                       fillHeight={focusMode}
                     />
                   ) : (
@@ -795,7 +840,7 @@ export function ChapterView(props: ChapterViewProps) {
                         !visibleHunks.some((h) => h.is_bulk_placeholder || isMetaHunk(h))
                       }
                       minimapStyle={minimapStyle}
-                      onSelectHunk={(id) => onSelectHunk(id, true)}
+                      onSelectHunk={handleActivateHunkWithScroll}
                     >
                       {visibleHunks.map((hunk, visibleIdx) => {
                         const idxInFile = hunks.indexOf(hunk);
@@ -822,11 +867,11 @@ export function ChapterView(props: ChapterViewProps) {
                             active={hunk.id === activeHunkId}
                             isFirstInFile={visibleIdx === 0}
                             viewMode={viewMode}
-                            notes={notes}
+                            notes={notesByFileKey.get(key) ?? EMPTY_NOTES}
                             noteComposerOpen={noteComposerOpen && hunk.id === activeHunkId}
                             prevHunkEnd={prevHunkEnd}
                             nextHunkStart={nextHunkStart}
-                            onActivate={(id) => onSelectHunk(id, false)}
+                            onActivate={handleActivateHunkNoScroll}
                             onToggleNoteComposer={props.onToggleNoteComposer}
                             onToggleReviewed={props.onToggleHunkReviewed}
                             onCreateNote={props.onCreateNote}
@@ -850,7 +895,7 @@ export function ChapterView(props: ChapterViewProps) {
                             repoRoot={repo?.is_readonly_cache ? null : repo?.root ?? null}
                             foldRanges={fileFolds}
                             collapsedFoldStarts={fileCollapsedFolds}
-                            onToggleFoldStart={(line) => toggleFoldStartForFile(key, line)}
+                            onToggleFoldStart={getToggleFoldHandler(key)}
                             diagnostics={fileDiagnostics}
                             canIdeNavigate={props.canIdeNavigate}
                             onRequestHover={props.onRequestHover}

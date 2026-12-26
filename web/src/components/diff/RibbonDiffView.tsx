@@ -55,7 +55,6 @@ export interface RibbonDiffViewProps {
   minimapStyle?: MinimapStyle;
   minimapModel?: FileMinimapModel;
   diagnosticsByLine?: Map<number, IdeDiagnostic[]>;
-  modifierHeld?: boolean;
   canIdeNavigate?: boolean;
   onLineHover?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
   onLineHoverLeave?: () => void;
@@ -242,7 +241,6 @@ export function RibbonDiffView({
   minimapStyle = "ruler",
   minimapModel: minimapModelProp,
   diagnosticsByLine,
-  modifierHeld = false,
   canIdeNavigate = false,
   onLineHover,
   onLineHoverLeave,
@@ -491,14 +489,22 @@ export function RibbonDiffView({
   useEffect(() => {
     const target = (fillHeight ? stageRef.current : null) ?? viewportRef.current ?? scrollerRef.current;
     if (!target) return;
+    let rafId: number | null = null;
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measureLayout();
+      });
+    };
     const ro =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => measureLayout()) : null;
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleMeasure) : null;
     ro?.observe(target);
-    const onResize = () => measureLayout();
-    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("resize", scheduleMeasure, { passive: true });
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro?.disconnect();
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", scheduleMeasure);
     };
   }, [fillHeight, measureLayout]);
 
@@ -631,7 +637,7 @@ export function RibbonDiffView({
                         onMouseLeave={onLineHoverLeave}
                         onClick={onLineTokenClick ? (e) => onLineTokenClick(e, newLine, text) : undefined}
                         className={`min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere] ${
-                          modifierHeld && canIdeNavigate ? "cursor-pointer" : ""
+                          canIdeNavigate ? "hw-ide-nav-target" : ""
                         }`}
                       >
                         {renderCodeContent(text, highlightedAbove?.[i], undefined, undefined, diagnosticsByLine?.get(newLine))}
@@ -841,7 +847,7 @@ export function RibbonDiffView({
                         onMouseLeave={onLineHoverLeave}
                         onClick={onLineTokenClick ? (e) => onLineTokenClick(e, newLine, text) : undefined}
                         className={`min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere] ${
-                          modifierHeld && canIdeNavigate ? "cursor-pointer" : ""
+                          canIdeNavigate ? "hw-ide-nav-target" : ""
                         }`}
                       >
                         {renderCodeContent(text, highlightedAbove?.[i], undefined, undefined, diagnosticsByLine?.get(newLine))}
@@ -961,7 +967,7 @@ export function RibbonDiffView({
                               : undefined
                           }
                           className={`min-w-0 flex-1 whitespace-pre-wrap px-2 text-slate-900 [overflow-wrap:anywhere] ${
-                            modifierHeld && canIdeNavigate && row.newLine != null ? "cursor-pointer" : ""
+                            canIdeNavigate && row.newLine != null ? "hw-ide-nav-target" : ""
                           }`}
                         >
                           {renderCodeContent(
@@ -1046,7 +1052,7 @@ export function RibbonDiffView({
                         onMouseLeave={onLineHoverLeave}
                         onClick={onLineTokenClick ? (e) => onLineTokenClick(e, belowLine, text) : undefined}
                         className={`min-w-0 flex-1 whitespace-pre-wrap px-2 [overflow-wrap:anywhere] ${
-                          modifierHeld && canIdeNavigate ? "cursor-pointer" : ""
+                          canIdeNavigate ? "hw-ide-nav-target" : ""
                         }`}
                       >
                         {diagnosticsByLine?.get(belowLine)?.length

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
 
-use globset::Glob;
+use globset::{Glob, GlobSet, GlobSetBuilder};
 
 use crate::types::{BulkSummary, CoreError, FileRole, NoiseClass};
 
@@ -266,6 +267,38 @@ pub fn summarize_bulk_diff(rel_path: &str, diff_lines: &[String], is_binary: boo
     }
 }
 
+fn compile_sensitive_glob_sets(extra_globs: &[String]) -> Arc<(GlobSet, GlobSet)> {
+    static CACHE: LazyLock<Mutex<HashMap<Vec<String>, Arc<(GlobSet, GlobSet)>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = cache.get(extra_globs) {
+        return existing.clone();
+    }
+    let mut path_builder = GlobSetBuilder::new();
+    let mut name_builder = GlobSetBuilder::new();
+    for pattern in extra_globs {
+        let trimmed = pattern.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(glob) = Glob::new(trimmed) {
+            if !trimmed.contains('/') {
+                name_builder.add(glob.clone());
+            }
+            path_builder.add(glob);
+        }
+    }
+    let compiled = Arc::new((
+        path_builder.build().unwrap_or_else(|_| GlobSet::empty()),
+        name_builder.build().unwrap_or_else(|_| GlobSet::empty()),
+    ));
+    if cache.len() >= 32 {
+        cache.clear();
+    }
+    cache.insert(extra_globs.to_vec(), compiled.clone());
+    compiled
+}
+
 /// Returns `true` if `rel_path` matches built-in secret patterns or caller-supplied sensitive globs.
 pub fn is_sensitive_path(rel_path: &str, extra_globs: &[String]) -> bool {
     let norm = normalize_path(rel_path);
@@ -280,20 +313,11 @@ pub fn is_sensitive_path(rel_path: &str, extra_globs: &[String]) -> bool {
         return true;
     }
 
-    for pattern in extra_globs {
-        let trimmed = pattern.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(glob) = Glob::new(trimmed) {
-            let matcher = glob.compile_matcher();
-            if matcher.is_match(&norm) || (!trimmed.contains('/') && matcher.is_match(file_name)) {
-                return true;
-            }
-        }
+    if extra_globs.is_empty() {
+        return false;
     }
-
-    false
+    let sets = compile_sensitive_glob_sets(extra_globs);
+    sets.0.is_match(&norm) || sets.1.is_match(file_name)
 }
 
 /// Rejects caller-supplied sensitive globs that `is_sensitive_path` would silently skip.

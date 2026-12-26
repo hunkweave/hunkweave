@@ -50,68 +50,82 @@ const HEALTH_ROOT_FILES: &[(&str, &str)] = &[
     (".hunkweaveignore", "ignore"),
 ];
 
-fn git_last_commit_info(repo_root: &Path, rel_path: &str) -> (Option<i64>, usize) {
+fn collect_git_history_stats(
+    repo_root: &Path,
+) -> (HashMap<String, (Option<i64>, usize)>, HashMap<String, usize>, bool) {
+    let mut last_touch: HashMap<String, (Option<i64>, usize)> = HashMap::new();
+    let mut churn: HashMap<String, usize> = HashMap::new();
     let Ok(out) = Command::new("git")
         .arg("-C")
         .arg(repo_root)
-        .args(["log", "-1", "--format=%H %ct", "--", rel_path])
+        .args(["log", "-n", "200", "--name-only", "--format=COMMIT %ct"])
         .output()
     else {
-        return (None, 0);
+        return (last_touch, churn, false);
     };
     if !out.status.success() {
-        return (None, 0);
+        return (last_touch, churn, false);
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut parts = text.trim().split_whitespace();
-    let Some(sha) = parts.next() else {
-        return (None, 0);
-    };
-    let ts = parts.next().and_then(|s| s.parse::<i64>().ok());
-    let count = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["rev-list", "--count", &format!("{sha}..HEAD")])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
-        .unwrap_or(0);
-    (ts, count)
-}
 
-fn recent_module_churn(repo_root: &Path) -> HashMap<String, usize> {
-    let mut churn = HashMap::new();
-    let Ok(out) = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["log", "-n", "50", "--name-only", "--pretty=format:"])
-        .output()
-    else {
-        return churn;
-    };
-    if !out.status.success() {
-        return churn;
-    }
+    let mut commit_idx: Option<usize> = None;
+    let mut current_ts: Option<i64> = None;
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let norm = trimmed.replace('\\', "/");
-        let segs: Vec<&str> = norm.split('/').collect();
-        let key = if segs.len() >= 2
-            && matches!(segs[0], "crates" | "packages" | "apps" | "services")
-        {
-            format!("{}/{}", segs[0], segs[1])
-        } else if segs.len() >= 2 {
-            segs[0].to_string()
-        } else {
-            "(root)".to_string()
+        if let Some(rest) = trimmed.strip_prefix("COMMIT ") {
+            let next = commit_idx.map(|i| i + 1).unwrap_or(0);
+            commit_idx = Some(next);
+            current_ts = rest.trim().parse::<i64>().ok();
+            continue;
+        }
+        let Some(idx) = commit_idx else {
+            continue;
         };
-        *churn.entry(key).or_insert(0) += 1;
+        let norm = trimmed.replace('\\', "/");
+        last_touch
+            .entry(norm.clone())
+            .or_insert((current_ts, idx));
+        if idx < 50 {
+            let segs: Vec<&str> = norm.split('/').collect();
+            let key = if segs.len() >= 2
+                && matches!(segs[0], "crates" | "packages" | "apps" | "services")
+            {
+                format!("{}/{}", segs[0], segs[1])
+            } else if segs.len() >= 2 {
+                segs[0].to_string()
+            } else {
+                "(root)".to_string()
+            };
+            *churn.entry(key).or_insert(0) += 1;
+        }
     }
-    churn
+    (last_touch, churn, commit_idx.is_some())
+}
+
+fn tracked_context_files(repo_root: &Path, rel_paths: &[String]) -> std::collections::HashSet<String> {
+    let mut tracked = std::collections::HashSet::new();
+    if rel_paths.is_empty() {
+        return tracked;
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(repo_root)
+        .args(["ls-files", "-z", "--"])
+        .args(rel_paths);
+    if let Ok(out) = cmd.output()
+        && out.status.success()
+    {
+        for rec in out.stdout.split(|&b| b == 0) {
+            if !rec.is_empty()
+                && let Ok(s) = std::str::from_utf8(rec)
+            {
+                tracked.insert(s.replace('\\', "/"));
+            }
+        }
+    }
+    tracked
 }
 
 fn collect_docs_md(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
@@ -158,7 +172,8 @@ pub fn scan_repo_context(repo_root: &Path) -> RepoContextHealth {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "repository".to_string());
 
-    let mut files = Vec::new();
+    let (last_touch, churn, has_commits) = collect_git_history_stats(repo_root);
+    let mut candidates: Vec<(String, &'static str, u64)> = Vec::new();
     for (rel, kind) in HEALTH_ROOT_FILES {
         let path = repo_root.join(rel);
         let Ok(meta) = fs::metadata(&path) else {
@@ -167,20 +182,7 @@ pub fn scan_repo_context(repo_root: &Path) -> RepoContextHealth {
         if !meta.is_file() {
             continue;
         }
-        let (last_updated_unix, commits_since_update) = git_last_commit_info(repo_root, rel);
-        let status = if commits_since_update >= 10 {
-            "stale"
-        } else {
-            "fresh"
-        };
-        files.push(ContextFileStatus {
-            rel_path: (*rel).to_string(),
-            kind: (*kind).to_string(),
-            bytes: meta.len(),
-            last_updated_unix,
-            commits_since_update,
-            status: status.to_string(),
-        });
+        candidates.push(((*rel).to_string(), *kind, meta.len()));
     }
 
     let docs_dir = repo_root.join("docs");
@@ -193,24 +195,45 @@ pub fn scan_repo_context(repo_root: &Path) -> RepoContextHealth {
             let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };
-            let (last_updated_unix, commits_since_update) = git_last_commit_info(repo_root, &rel);
-            let status = if commits_since_update >= 10 {
-                "stale"
-            } else {
-                "fresh"
-            };
-            files.push(ContextFileStatus {
-                rel_path: rel,
-                kind: "docs".to_string(),
-                bytes: meta.len(),
-                last_updated_unix,
-                commits_since_update,
-                status: status.to_string(),
-            });
+            candidates.push((rel, "docs", meta.len()));
         }
     }
 
-    let churn = recent_module_churn(repo_root);
+    let missing_paths: Vec<String> = if has_commits {
+        candidates
+            .iter()
+            .filter(|(rel, _, _)| !last_touch.contains_key(rel.as_str()))
+            .map(|(rel, _, _)| rel.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let tracked_missing = tracked_context_files(repo_root, &missing_paths);
+
+    let mut files = Vec::with_capacity(candidates.len());
+    for (rel, kind, bytes) in candidates {
+        let (last_updated_unix, commits_since_update) =
+            if let Some(&(ts, count)) = last_touch.get(rel.as_str()) {
+                (ts, count)
+            } else if has_commits && tracked_missing.contains(rel.as_str()) {
+                (None, 200)
+            } else {
+                (None, 0)
+            };
+        let status = if commits_since_update >= 10 {
+            "stale"
+        } else {
+            "fresh"
+        };
+        files.push(ContextFileStatus {
+            rel_path: rel,
+            kind: kind.to_string(),
+            bytes,
+            last_updated_unix,
+            commits_since_update,
+            status: status.to_string(),
+        });
+    }
     let mut module_candidates: Vec<(String, std::path::PathBuf)> = Vec::new();
     for top in ["src", "web", "lib"] {
         let p = repo_root.join(top);

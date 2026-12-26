@@ -11,7 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hunkweave_core::git::{RepoInput, read_full_blob, resolve_scope_endpoints};
+use hunkweave_core::git::{
+    RepoInput, read_blobs_bounded, read_repo_file_bounded, resolve_scope_endpoints,
+};
 use hunkweave_core::types::{FileEntry, FileStatus, HunkEntry, HunkLedger, NoiseClass};
 use serde::{Deserialize, Serialize};
 use tree_sitter::Node;
@@ -91,6 +93,8 @@ struct BlobRefs {
     new_ref: Option<String>,
 }
 
+const AST_BLOB_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
 /// Extracts enclosing symbols, symbol change annotations, intra-repo static edges,
 /// and connected-component clusters for all non-sensitive `HandWritten` files in `ledger`.
 pub fn extract_ast_graph(ledger: &HunkLedger, repos: &[RepoInput]) -> AstGraph {
@@ -103,28 +107,35 @@ pub fn extract_ast_graph(ledger: &HunkLedger, repos: &[RepoInput]) -> AstGraph {
     let mut unsupported_seen: HashSet<String> = HashSet::new();
     let mut supported_files_by_repo: HashMap<String, BTreeSet<String>> = HashMap::new();
 
+    // First pass: collect supported files and batch git blob specs per (repo_id, ref_spec).
+    struct WorkItem<'a> {
+        file: &'a FileEntry,
+        lang: SupportedLanguage,
+        repo_id: String,
+        repo_root: PathBuf,
+        refs: BlobRefs,
+    }
+    let mut work: Vec<WorkItem<'_>> = Vec::new();
+    let mut batch_requests: HashMap<(String, String), (PathBuf, Vec<&str>)> = HashMap::new();
+
     for file in &ledger.files {
         if file.noise != NoiseClass::HandWritten || file.is_sensitive || file.is_binary {
             continue;
         }
-
         let Some(lang) = detect_language(&file.rel_path) else {
             if unsupported_seen.insert(file.rel_path.clone()) {
                 graph.unsupported_files.push(file.rel_path.clone());
             }
             continue;
         };
-
         let repo_id = file.repo_id.0.clone();
         supported_files_by_repo
             .entry(repo_id.clone())
             .or_default()
             .insert(normalize_rel_path(&file.rel_path));
-
         let Some(repo_root) = resolve_repo_root(&repo_id, &repo_inputs, ledger) else {
             continue;
         };
-
         let refs = blob_refs_cache
             .entry(repo_id.clone())
             .or_insert_with(|| {
@@ -132,8 +143,81 @@ pub fn extract_ast_graph(ledger: &HunkLedger, repos: &[RepoInput]) -> AstGraph {
             })
             .clone();
 
-        let old_blob = read_old_blob(&repo_root, file, refs.old_ref.as_deref());
-        let new_blob = read_new_blob(&repo_root, file, refs.new_ref.as_deref());
+        if !matches!(file.status, FileStatus::Added | FileStatus::Untracked)
+            && let Some(old_ref) = refs.old_ref.as_deref()
+        {
+            let old_path = file.old_path.as_deref().unwrap_or(&file.rel_path);
+            batch_requests
+                .entry((repo_id.clone(), old_ref.to_string()))
+                .or_insert_with(|| (repo_root.clone(), Vec::new()))
+                .1
+                .push(old_path);
+        }
+        if file.status != FileStatus::Deleted
+            && let Some(new_ref) = refs.new_ref.as_deref()
+        {
+            batch_requests
+                .entry((repo_id.clone(), new_ref.to_string()))
+                .or_insert_with(|| (repo_root.clone(), Vec::new()))
+                .1
+                .push(file.rel_path.as_str());
+        }
+        work.push(WorkItem {
+            file,
+            lang,
+            repo_id,
+            repo_root,
+            refs,
+        });
+    }
+
+    let mut blob_cache: HashMap<(String, String), HashMap<String, String>> = HashMap::new();
+    for ((repo_id, rev), (repo_root, paths)) in batch_requests {
+        let fetched = read_blobs_bounded(&repo_root, &rev, &paths, AST_BLOB_MAX_BYTES);
+        blob_cache.insert((repo_id, rev), fetched);
+    }
+
+    for item in work {
+        let file = item.file;
+        let lang = item.lang;
+        let repo_id = item.repo_id;
+        let repo_root = item.repo_root;
+        let refs = item.refs;
+
+        let old_blob = if matches!(file.status, FileStatus::Added | FileStatus::Untracked) {
+            None
+        } else {
+            let old_path = file.old_path.as_deref().unwrap_or(&file.rel_path);
+            match refs.old_ref.as_deref() {
+                Some(rev) => blob_cache
+                    .get(&(repo_id.clone(), rev.to_string()))
+                    .and_then(|m| m.get(old_path))
+                    .map(String::as_str),
+                None => None,
+            }
+            .map(str::to_string)
+            .or_else(|| {
+                if refs.old_ref.is_none() {
+                    read_repo_file_bounded(&repo_root, old_path, AST_BLOB_MAX_BYTES).ok()
+                } else {
+                    None
+                }
+            })
+        };
+        let new_blob = if file.status == FileStatus::Deleted {
+            None
+        } else {
+            match refs.new_ref.as_deref() {
+                Some(rev) => blob_cache
+                    .get(&(repo_id.clone(), rev.to_string()))
+                    .and_then(|m| m.get(file.rel_path.as_str()))
+                    .cloned(),
+                None => {
+                    read_repo_file_bounded(&repo_root, &file.rel_path, AST_BLOB_MAX_BYTES)
+                        .ok()
+                }
+            }
+        };
 
         let old_parsed = old_blob
             .as_deref()
@@ -261,21 +345,6 @@ fn resolve_blob_refs(root: &Path, input: Option<&RepoInput>) -> BlobRefs {
             new_ref: endpoints.head_ref,
         })
         .unwrap_or(fallback)
-}
-
-fn read_old_blob(root: &Path, file: &FileEntry, old_ref: Option<&str>) -> Option<String> {
-    if matches!(file.status, FileStatus::Added | FileStatus::Untracked) {
-        return None;
-    }
-    let old_path = file.old_path.as_deref().unwrap_or(&file.rel_path);
-    read_full_blob(root, old_ref, old_path).ok()
-}
-
-fn read_new_blob(root: &Path, file: &FileEntry, new_ref: Option<&str>) -> Option<String> {
-    if file.status == FileStatus::Deleted {
-        return None;
-    }
-    read_full_blob(root, new_ref, &file.rel_path).ok()
 }
 
 fn map_hunk_to_symbols(

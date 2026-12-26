@@ -91,7 +91,8 @@ pub async fn get_file_context(
     let end_line = query
         .end_line
         .unwrap_or_else(|| start_line.saturating_add(300))
-        .max(start_line);
+        .max(start_line)
+        .min(start_line.saturating_add(200_000));
 
     if full_diff {
         let diff_lines = read_file_full_diff(repo, file_entry).await?;
@@ -278,8 +279,8 @@ async fn run_git_cmd(
     root: &std::path::Path,
     args: &[&str],
 ) -> Result<std::process::Output, ApiError> {
-    Command::new("git")
-        .arg("-c")
+    let mut cmd = Command::new("git");
+    cmd.arg("-c")
         .arg("core.quotePath=false")
         .arg("-c")
         .arg("diff.noprefix=false")
@@ -292,9 +293,11 @@ async fn run_git_cmd(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
-        .await
-        .map_err(|err| ApiError::internal(format!("failed to run git: {err}")))
+        .kill_on_drop(true);
+    match tokio::time::timeout(std::time::Duration::from_secs(30), cmd.output()).await {
+        Ok(res) => res.map_err(|err| ApiError::internal(format!("failed to run git: {err}"))),
+        Err(_) => Err(ApiError::internal("git command timed out")),
+    }
 }
 
 async fn read_file_full_diff(

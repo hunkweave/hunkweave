@@ -100,9 +100,11 @@ impl StateStore {
             }
         }
 
-        Ok(Self {
+        let store = Self {
             conn: Mutex::new(conn),
-        })
+        };
+        let _ = store.prune_caches();
+        Ok(store)
     }
 
     /// Opens the default SQLite store at `$XDG_DATA_HOME/hunkweave/state.db` (or `~/.local/share/hunkweave/state.db`).
@@ -388,6 +390,7 @@ impl StateStore {
         if needle.is_empty() || limit == 0 {
             return self.list_recent_reviews(limit);
         }
+        let like_pattern = format!("%{}%", escape_like_pattern(&needle));
         let conn = self.lock_conn()?;
         let mut stmt = conn
             .prepare(
@@ -395,11 +398,14 @@ impl StateStore {
                         progress_total, open_notes
                  FROM review_sessions
                  WHERE selection_json IS NOT NULL
+                   AND (LOWER(COALESCE(title, '')) LIKE ?1 ESCAPE '\\'
+                        OR LOWER(id) LIKE ?1 ESCAPE '\\'
+                        OR LOWER(selection_json) LIKE ?1 ESCAPE '\\')
                  ORDER BY last_opened_at DESC, id ASC",
             )
             .map_err(storage_err)?;
         let rows = stmt
-            .query_map([], row_to_recent_review)
+            .query_map(params![like_pattern], row_to_recent_review)
             .map_err(storage_err)?;
         let mut matches = Vec::new();
         for row in rows {
@@ -876,11 +882,53 @@ impl StateStore {
         Ok(())
     }
 
+    /// Prunes expired (>30d) and excess rows from `analysis_cache` (max 500) and `explain_cache` (max 1000).
+    pub fn prune_caches(&self) -> Result<(), CoreError> {
+        let cutoff = now_unix_secs().saturating_sub(30 * 86_400);
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "DELETE FROM analysis_cache WHERE created_at IS NOT NULL AND created_at < ?1",
+            params![cutoff],
+        )
+        .map_err(storage_err)?;
+        conn.execute(
+            "DELETE FROM analysis_cache WHERE cache_key NOT IN (
+                 SELECT cache_key FROM analysis_cache ORDER BY created_at DESC LIMIT 500
+             )",
+            [],
+        )
+        .map_err(storage_err)?;
+        conn.execute(
+            "DELETE FROM explain_cache WHERE created_at IS NOT NULL AND created_at < ?1",
+            params![cutoff],
+        )
+        .map_err(storage_err)?;
+        conn.execute(
+            "DELETE FROM explain_cache WHERE cache_key NOT IN (
+                 SELECT cache_key FROM explain_cache ORDER BY created_at DESC LIMIT 1000
+             )",
+            [],
+        )
+        .map_err(storage_err)?;
+        Ok(())
+    }
+
     fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, CoreError> {
         self.conn
             .lock()
             .map_err(|_| CoreError::Storage("database mutex poisoned".to_string()))
     }
+}
+
+fn escape_like_pattern(needle: &str) -> String {
+    let mut out = String::with_capacity(needle.len());
+    for ch in needle.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn dedupe_keys(keys: &[String]) -> Vec<String> {

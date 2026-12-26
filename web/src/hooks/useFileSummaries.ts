@@ -29,6 +29,8 @@ export function useFileSummaries({
 
   const fileSummarySeqRef = useRef(0);
   const fileSummaryAbortRef = useRef<AbortController | null>(null);
+  const fileSummariesRef = useRef(fileSummaries);
+  fileSummariesRef.current = fileSummaries;
 
   useEffect(() => {
     return () => {
@@ -42,7 +44,7 @@ export function useFileSummaries({
       setActiveSummaryFile({ repoId, relPath });
 
       const key = fileKey(repoId, relPath);
-      const existing = fileSummaries[key];
+      const existing = fileSummariesRef.current[key];
       if (existing?.loading) return;
       if (!refresh && existing?.summary) return;
       if (!api.summarizeFileStream && !api.summarizeFile) return;
@@ -127,7 +129,7 @@ export function useFileSummaries({
         }));
       }
     },
-    [api, depth, explainModel, explainProvider, fileSummaries, onBeforeOpenSummary]
+    [api, depth, explainModel, explainProvider, onBeforeOpenSummary]
   );
 
   const closeSummaryDrawer = useCallback(() => {

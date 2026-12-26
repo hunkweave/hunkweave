@@ -628,15 +628,20 @@ pub async fn get_file_folding(
     }
 
     let repo_root = resolve_review_repo_root(&review, Some(&req.repo_id))?;
-    let source = hunkweave_core::git::read_repo_file_bounded(
-        &repo_root,
-        &rel_norm,
-        2 * 1024 * 1024,
-    )
-    .or_else(|_| hunkweave_core::git::read_full_blob(&repo_root, Some("HEAD"), &rel_norm))
-    .unwrap_or_default();
+    let rel_for_worker = rel_norm.clone();
+    let (ranges, source_kind) = tokio::task::spawn_blocking(move || {
+        let source = hunkweave_core::git::read_repo_file_bounded(
+            &repo_root,
+            &rel_for_worker,
+            2 * 1024 * 1024,
+        )
+        .or_else(|_| hunkweave_core::git::read_full_blob(&repo_root, Some("HEAD"), &rel_for_worker))
+        .unwrap_or_default();
+        hunkweave_ast::extract_fold_ranges(&rel_for_worker, &source)
+    })
+    .await
+    .map_err(|err| ApiError::internal(format!("folding worker failed: {err}")))?;
 
-    let (ranges, source_kind) = hunkweave_ast::extract_fold_ranges(&rel_norm, &source);
     Ok(Json(FoldingResponse {
         ranges,
         source: source_kind.to_string(),
