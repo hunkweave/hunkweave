@@ -39,7 +39,10 @@ function collectHunks(session: SessionResponse): Map<string, LocatedHunk> {
 
 function collectNotes(session: SessionResponse): Map<string, ReviewNote> {
   return new Map(
-    [...session.notes, ...session.changed_notes].map((note) => [note.id, note])
+    [...session.notes, ...session.changed_notes].map((note) => [
+      note.origin_note_id ?? note.id,
+      note,
+    ])
   );
 }
 
@@ -334,14 +337,14 @@ export function VersionComparisonModal({
                         <button
                           type="button"
                           disabled={verifyingNoteId !== null}
-                          onClick={() => void setNoteResolved(note.id, !isResolved)}
+                          onClick={() => void setNoteResolved(after.id, !isResolved)}
                           className={`shrink-0 rounded px-2.5 py-1 text-xs font-semibold disabled:opacity-50 ${
                             isResolved
                               ? "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                               : "bg-emerald-700 text-white hover:bg-emerald-800"
                           }`}
                         >
-                          {verifyingNoteId === note.id
+                          {verifyingNoteId === after.id
                             ? isResolved ? "Reopening…" : "Marking…"
                             : isResolved ? "Reopen" : "Mark verified"}
                         </button>

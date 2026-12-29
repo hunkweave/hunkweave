@@ -23,6 +23,7 @@ import type { FoldRange, IdeDefinitionResponse, IdeDefinitionTarget, IdeDiagnost
 import type { FunctionExplainRequest } from "../../lib/functionExplain";
 import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReviewContext";
 import { resolveCodeTokenAtPoint } from "../../lib/codeHitTest";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
 import { IconCrosshair, IconX } from "../ui/Icons";
 import { CodeIntelPopover } from "./CodeIntelPopover";
@@ -904,7 +905,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
                 onToggleNoteComposer(true);
               }}
               onCopy={() => {
-                void navigator.clipboard?.writeText(selection.text).catch(() => undefined);
+                void copyTextToClipboard(selection.text);
                 setSelection(null);
               }}
             />

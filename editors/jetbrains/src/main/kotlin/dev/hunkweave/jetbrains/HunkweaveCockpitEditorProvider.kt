@@ -3,6 +3,7 @@ package dev.hunkweave.jetbrains
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.fileEditor.FileEditorPolicy
 import com.intellij.openapi.fileEditor.FileEditorProvider
 import com.intellij.openapi.fileEditor.FileEditorState
@@ -32,16 +33,14 @@ private object HunkweaveCockpitFileType : FakeFileType() {
 
 class HunkweaveCockpitVirtualFile(
     @Volatile var routePath: String = "/",
-    val tabKey: String = cockpitTabKey(routePath)
+    val tabKey: String = cockpitTabKey(routePath),
+    @Volatile var displayTitle: String? = null
 ) : LightVirtualFile(
-    if (tabKey == "start") {
-        "Hunkweave Start"
-    } else {
-        "Hunkweave ${tabKey.removePrefix("review:").take(8)}"
-    },
+    formatTabTitle(tabKey, displayTitle),
     HunkweaveCockpitFileType,
     ""
 ) {
+    override fun getPresentableName(): String = formatTabTitle(tabKey, displayTitle)
     override fun equals(other: Any?): Boolean =
         other is HunkweaveCockpitVirtualFile && tabKey == other.tabKey
     override fun hashCode(): Int = tabKey.hashCode()
@@ -51,15 +50,40 @@ class HunkweaveCockpitFileEditor(
     private val project: Project,
     private val vFile: HunkweaveCockpitVirtualFile
 ) : UserDataHolderBase(), FileEditor {
-    private val panel = HunkweaveCockpitPanel(project, vFile.routePath)
+    internal val panel = HunkweaveCockpitPanel(
+        project,
+        vFile.routePath,
+        onRouteChanged = { route, _, title ->
+            vFile.routePath = route
+            if (!title.isNullOrBlank()) {
+                vFile.displayTitle = title.trim()
+                ApplicationManager.getApplication().invokeLater {
+                    if (!project.isDisposed && vFile.isValid) {
+                        runCatching { FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(vFile) }
+                    }
+                }
+            }
+        }
+    )
+
+    fun activeReviewId(): String? = panel.activeReviewId()
+    fun currentRoute(): String = panel.currentRoute()
 
     init {
         // Child disposables are disposed (and their MessageBus connections released) with this editor.
         Disposer.register(this, panel)
     }
 
-    fun navigate(path: String) {
+    fun navigate(path: String, title: String? = null) {
         vFile.routePath = path
+        if (!title.isNullOrBlank()) {
+            vFile.displayTitle = title.trim()
+            ApplicationManager.getApplication().invokeLater {
+                if (!project.isDisposed && vFile.isValid) {
+                    runCatching { FileEditorManagerEx.getInstanceEx(project).updateFilePresentation(vFile) }
+                }
+            }
+        }
         panel.navigate(path)
     }
 
@@ -177,7 +201,12 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
             val fem = FileEditorManager.getInstance(project)
             return fem.openFiles
                 .filterIsInstance<HunkweaveCockpitVirtualFile>()
-                .firstOrNull { it.tabKey.startsWith("review:") }
+                .firstOrNull { file ->
+                    file.tabKey.startsWith("review:") ||
+                        fem.getAllEditors(file)
+                            .filterIsInstance<HunkweaveCockpitFileEditor>()
+                            .any { it.activeReviewId() != null }
+                }
         }
 
         fun dispatchNativeEditorAction(
@@ -200,7 +229,8 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
             routePath: String = "/",
             focusNoteId: String? = null,
             focusHunkId: String? = null,
-            focusContentHash: String? = null
+            focusContentHash: String? = null,
+            title: String? = null
         ) {
             val tabKey = cockpitTabKey(routePath)
             withRunningServer(project) {
@@ -213,13 +243,13 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
                     fem.getAllEditors(existingFile)
                         .filterIsInstance<HunkweaveCockpitFileEditor>()
                         .forEach {
-                            it.navigate(routePath)
+                            it.navigate(routePath, title)
                             if (focusNoteId != null) {
                                 it.focusNote(focusNoteId, focusHunkId, focusContentHash)
                             }
                         }
                 } else {
-                    val file = HunkweaveCockpitVirtualFile(routePath)
+                    val file = HunkweaveCockpitVirtualFile(routePath, displayTitle = title)
                     fem.openFile(file)
                         .filterIsInstance<HunkweaveCockpitFileEditor>()
                         .forEach {
@@ -228,9 +258,20 @@ class HunkweaveCockpitEditorProvider : FileEditorProvider, DumbAware {
                             }
                         }
                 }
+                HunkweaveTabStateService.syncFromOpenEditors(project)
             }
         }
     }
+}
+
+internal fun formatTabTitle(tabKey: String, displayTitle: String?): String {
+    if (tabKey == "start") return "Hunkweave Start"
+    val trimmed = displayTitle?.trim().orEmpty()
+    if (trimmed.isNotEmpty()) {
+        val clipped = if (trimmed.length > 36) trimmed.take(35) + "…" else trimmed
+        return "Hunkweave: $clipped"
+    }
+    return "Hunkweave ${tabKey.removePrefix("review:").take(8)}"
 }
 
 private fun cockpitTabKey(routePath: String): String =

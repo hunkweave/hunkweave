@@ -406,6 +406,7 @@ pub async fn start_context_fork(
         config,
     );
     let opened = state.open_review(review).await?;
+    let _ = state.store.clone_notes_to_session(&base.id, &id)?;
     if strategy == StrategyKind::None {
         opened.settle_plan_offline().await;
     } else {
@@ -483,6 +484,7 @@ pub async fn start_verification_version(
         config,
     );
     let opened = state.open_review(review).await?;
+    let _ = state.store.clone_notes_to_session(&base.id, &id)?;
     if strategy == StrategyKind::None {
         opened.settle_plan_offline().await;
     } else {

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { isIdeHost } from "../../lib/ideBridge";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import type { StartContext } from "../../types/start";
 import { Dialog } from "../ui/Dialog";
 import {
@@ -65,13 +66,10 @@ export function SetupDoctorDialog({
   const availableCount = providerNames.filter((name) => statusMap.get(name)).length;
 
   const copyCommand = async (id: string, command: string) => {
-    try {
-      await navigator.clipboard?.writeText(command);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
-    } catch {
-      // Clipboard may be unavailable in restricted environments.
-    }
+    const ok = await copyTextToClipboard(command);
+    if (!ok) return;
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
   };
 
   return (

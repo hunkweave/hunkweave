@@ -4,6 +4,7 @@ import { detectLanguageFromPath } from "../../lib/diff";
 import { parseCliAuthError } from "../../lib/authError";
 import { parseFunctionExplainResponse } from "../../lib/functionExplain";
 import { invokeIdeCodeAction, isIdeHost } from "../../lib/ideBridge";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import { Markdown } from "../../lib/markdown";
 import {
   ensureShikiLanguage,
@@ -211,17 +212,12 @@ export function ExplainDrawer({
   const { resolved: theme } = useTheme();
 
   const copyAuthCmd = async (cmd: string) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(cmd);
-      }
-      setCopiedAuthCmd(cmd);
-      window.setTimeout(() => {
-        setCopiedAuthCmd((prev) => (prev === cmd ? null : prev));
-      }, 2000);
-    } catch {
-      // Clipboard may be unavailable in restricted webviews.
-    }
+    const ok = await copyTextToClipboard(cmd);
+    if (!ok) return;
+    setCopiedAuthCmd(cmd);
+    window.setTimeout(() => {
+      setCopiedAuthCmd((prev) => (prev === cmd ? null : prev));
+    }, 2000);
   };
 
   const renderErrorContent = (message: string) => {

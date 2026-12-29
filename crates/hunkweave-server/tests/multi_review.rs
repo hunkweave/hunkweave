@@ -921,12 +921,8 @@ async fn note_update_is_scoped_without_writing() {
     };
     let foreign = fx
         .store
-        .create_note("elsewhere", "other-stream", &draft("foreign"))
+        .create_note("elsewhere", &fx.ledger.repos[0].stream_key, &draft("foreign"))
         .expect("foreign note");
-    let own = fx
-        .store
-        .create_note("here", &fx.ledger.repos[0].stream_key, &draft("own"))
-        .expect("own note");
     let state = empty_state(&fx);
     let review = open(
         &state,
@@ -934,6 +930,10 @@ async fn note_update_is_scoped_without_writing() {
         None,
     )
     .await;
+    let own = fx
+        .store
+        .create_note(&review.id, &fx.ledger.repos[0].stream_key, &draft("own"))
+        .expect("own note");
     let (api, _) = Api::serve(&state).await;
 
     let res = api

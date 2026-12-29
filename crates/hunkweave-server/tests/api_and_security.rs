@@ -68,11 +68,11 @@ async fn test_auth_and_csrf_guards() {
         std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
     );
 
-    // Seed a "changed" note whose content_hash is not in the current ledger to test changed_notes.
+    // Seed a "changed" note on this review whose content_hash is not in the current ledger to test changed_notes.
     let stream_key = fx.ledger.repos[0].stream_key.clone();
     fx.store
         .create_note(
-            "sess-old",
+            sid,
             &stream_key,
             &hunkweave_core::types::ReviewNoteDraft {
                 chapter_id: None,
@@ -1186,7 +1186,7 @@ async fn test_file_context_overflow_empty_note_ids_and_three_dot_full_diff() {
     let stream_key = ledger.repos[0].stream_key.clone();
     store
         .create_note(
-            "sess-1",
+            "sess-3dot",
             &stream_key,
             &hunkweave_core::types::ReviewNoteDraft {
                 chapter_id: None,
@@ -1665,13 +1665,13 @@ async fn test_note_update_and_delete_are_scoped_to_session_streams() {
         .store
         .create_note(
             "sess-elsewhere",
-            "some-other-repo-stream",
+            &fx.ledger.repos[0].stream_key,
             &draft("foreign"),
         )
         .expect("foreign note");
     let own = fx
         .store
-        .create_note("sess-old", &fx.ledger.repos[0].stream_key, &draft("own"))
+        .create_note(sid, &fx.ledger.repos[0].stream_key, &draft("own"))
         .expect("own note");
 
     let state = fixture_state(&fx, None, StrategyKind::None);

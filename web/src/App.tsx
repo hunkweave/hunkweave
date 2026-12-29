@@ -7,6 +7,7 @@ import {
   watchNotOpen,
   type HunkweaveApi,
 } from "./lib/api";
+import { copyTextToClipboard } from "./lib/clipboard";
 import {
   FALLBACK_CHAPTER_ID,
   buildFocusFileList,
@@ -114,6 +115,7 @@ import {
   onNativeWalkthroughStep,
   notifyIdeReviewNotes,
   notifyIdeReviewProgress,
+  notifyIdeRouteChanged,
   openAbsPathInIdeEditor,
   openInIdeEditor,
   openNativeDiffFile,
@@ -1443,10 +1445,16 @@ export function App({
   }, []);
 
   const sessionReviewId = session?.review_id ?? null;
+  const sessionTitle = session?.title ?? null;
   useEffect(() => {
     if (!isIdeHost() || !sessionReviewId) return;
     notifyIdeReviewProgress(reviewedHunkCount, totalHunkCount, sessionReviewId);
   }, [reviewedHunkCount, totalHunkCount, sessionReviewId]);
+
+  useEffect(() => {
+    if (!isIdeHost() || !sessionReviewId || !sessionTitle) return;
+    notifyIdeRouteChanged(`/r/${encodeURIComponent(sessionReviewId)}`, sessionReviewId, sessionTitle);
+  }, [sessionReviewId, sessionTitle]);
 
   useEffect(() => {
     if (!initialHunkId || initialHunkId === lastInitialHunkIdRef.current) return;
@@ -1645,7 +1653,7 @@ export function App({
             reviewedHashes,
             notes,
           });
-          void navigator.clipboard?.writeText(md).catch(() => {});
+          void copyTextToClipboard(md);
           setNotesModalOpen(true);
         },
       },
@@ -3253,7 +3261,7 @@ export function App({
                     onDeleteNote={deleteNote}
                     onCopyNotePrompt={async (noteId) => {
                       const { prompt } = await api.exportAgentPrompt([noteId]);
-                      await navigator.clipboard?.writeText(prompt);
+                      await copyTextToClipboard(prompt);
                     }}
                     onExplainSelection={(ctx) => {
                       setManualDockTab(null);

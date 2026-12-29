@@ -265,6 +265,7 @@ export interface ReviewNote {
   id: string;
   session_id: string;
   repo_stream_key: string;
+  origin_note_id?: string | null;
   chapter_id: string | null;
   hunk_id: string | null;
   content_hash: string | null;

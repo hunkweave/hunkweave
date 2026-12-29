@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReviewNote } from "../../types/api";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ForkContextPreview } from "../../types/start";
 import { Dialog } from "../ui/Dialog";
 import { IconCheck } from "../ui/Icons";
@@ -156,14 +157,10 @@ export function AgentPromptModal({
   };
 
   const copyToClipboard = async (text: string) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }
-    } catch {
-      // Clipboard may be unavailable in headless/restricted environments; preview remains visible.
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     }
   };
 

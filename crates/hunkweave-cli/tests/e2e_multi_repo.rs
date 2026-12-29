@@ -690,6 +690,17 @@ async fn e2e_multi_repo_analyzers_server_and_continuity() {
     );
 
     let store2 = Arc::new(StateStore::open(&db_path).expect("reopen state db"));
+    let uncloned = store2
+        .load_notes_for_session("sess-e2e-2", &ledger2)
+        .expect("load isolated notes");
+    assert!(
+        uncloned.attached.is_empty() && uncloned.changed_notes.is_empty(),
+        "independent review sessions must not leak notes from sess-e2e-1"
+    );
+    let cloned = store2
+        .clone_notes_to_session("sess-e2e-1", "sess-e2e-2")
+        .expect("clone notes for verification continuity");
+    assert_eq!(cloned, 1);
     let state2 = Arc::new(AppState::new(
         "sess-e2e-2",
         ledger2,

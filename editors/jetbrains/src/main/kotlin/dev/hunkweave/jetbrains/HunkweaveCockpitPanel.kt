@@ -4,14 +4,23 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.ide.BrowserUtil
+import com.intellij.ide.CopyProvider
+import com.intellij.ide.CutProvider
+import com.intellij.ide.PasteProvider
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.PlatformDataKeys
+import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.changes.ChangeListManager
@@ -37,6 +46,8 @@ import org.cef.misc.StringRef
 import org.cef.network.CefRequest
 import org.cef.network.CefResponse
 import java.awt.BorderLayout
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
 import java.net.URI
 import java.nio.file.Path
 import java.security.SecureRandom
@@ -64,7 +75,8 @@ private data class NativeFileRequest(
 
 class HunkweaveCockpitPanel(
     private val project: Project,
-    initialPath: String = "/"
+    initialPath: String = "/",
+    private val onRouteChanged: ((route: String, reviewId: String?, title: String?) -> Unit)? = null
 ) : Disposable {
     private val log = Logger.getInstance(HunkweaveCockpitPanel::class.java)
     private val gson = Gson()
@@ -73,6 +85,7 @@ class HunkweaveCockpitPanel(
     private val intelligence = HunkweaveIdeIntelligenceService(project)
     private val streamCancels = ConcurrentHashMap<String, AtomicBoolean>()
     private val reviewIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var currentActiveReviewId: String? = HunkweaveReviewNoteMarkers.reviewIdFromRoute(initialPath)
     private val contextLock = Any()
     private val browserLock = Any()
     private val pendingContextItems = mutableListOf<Map<String, String>>()
@@ -93,9 +106,42 @@ class HunkweaveCockpitPanel(
     private var currentInitialPath: String = initialPath
 
     private val executeJs: ((String) -> Unit)?
-    private val rootContainer = JPanel(BorderLayout())
+    private val copyProvider = object : CopyProvider {
+        override fun performCopy(dataContext: DataContext) {
+            jcefBrowser?.cefBrowser?.focusedFrame?.copy()
+        }
+        override fun isCopyEnabled(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
+        override fun isCopyVisible(dataContext: DataContext): Boolean = true
+        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+    }
+    private val cutProvider = object : CutProvider {
+        override fun performCut(dataContext: DataContext) {
+            jcefBrowser?.cefBrowser?.focusedFrame?.cut()
+        }
+        override fun isCutEnabled(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
+        override fun isCutVisible(dataContext: DataContext): Boolean = true
+        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+    }
+    private val pasteProvider = object : PasteProvider {
+        override fun performPaste(dataContext: DataContext) {
+            jcefBrowser?.cefBrowser?.focusedFrame?.paste()
+        }
+        override fun isPastePossible(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
+        override fun isPasteEnabled(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
+        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+    }
+    private val rootContainer: JPanel = object : JPanel(BorderLayout()), UiDataProvider {
+        override fun uiDataSnapshot(sink: DataSink) {
+            sink[PlatformDataKeys.COPY_PROVIDER] = copyProvider
+            sink[PlatformDataKeys.CUT_PROVIDER] = cutProvider
+            sink[PlatformDataKeys.PASTE_PROVIDER] = pasteProvider
+        }
+    }
     val component: JComponent
         get() = rootContainer
+
+    fun activeReviewId(): String? = currentActiveReviewId
+    fun currentRoute(): String = currentInitialPath
 
     init {
         HunkweaveReviewNoteMarkers.reviewIdFromRoute(initialPath)?.let {
@@ -207,6 +253,7 @@ class HunkweaveCockpitPanel(
     fun navigate(path: String) {
         currentInitialPath = path
         val reviewId = HunkweaveReviewNoteMarkers.reviewIdFromRoute(path)
+        currentActiveReviewId = reviewId
         if (reviewId == null) {
             noteMarkers.activateReview(null)
             setDiffSurface("web")
@@ -508,6 +555,83 @@ class HunkweaveCockpitPanel(
                 val total = runCatching { msg.get("total")?.asInt }.getOrNull() ?: 0
                 val reviewId = msg.get("reviewId")?.asString ?: ""
                 server.notifyReviewProgress(reviewed, total, reviewId)
+            }
+
+            "open-route" -> {
+                val path = msg.get("path")?.takeIf { it.isJsonPrimitive }?.asString ?: return
+                val title = msg.get("title")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
+                if (path.startsWith("/")) {
+                    HunkweaveCockpitEditorProvider.openOrNavigate(project, path, title = title)
+                }
+            }
+
+            "route-changed" -> {
+                val path = msg.get("path")?.takeIf { it.isJsonPrimitive }?.asString ?: return
+                if (!path.startsWith("/")) return
+                val reviewId = msg.get("reviewId")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
+                val title = msg.get("title")?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
+                currentInitialPath = path
+                currentActiveReviewId = reviewId
+                if (reviewId != null) reviewIds.add(reviewId)
+                onRouteChanged?.invoke(path, reviewId, title)
+                ApplicationManager.getApplication().invokeLater {
+                    if (project.isDisposed) return@invokeLater
+                    val selected = FileEditorManager.getInstance(project).selectedEditors
+                        .filterIsInstance<HunkweaveCockpitFileEditor>()
+                        .any { it.panel === this }
+                    if (selected) {
+                        noteMarkers.activateReview(reviewId)
+                    }
+                    HunkweaveTabStateService.syncFromOpenEditors(project)
+                }
+            }
+
+            "clipboard-write" -> {
+                val id = msg.get("id")?.takeIf { it.isJsonPrimitive }?.asString ?: return
+                val text = msg.get("text")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
+                val result = runCatching {
+                    CopyPasteManager.getInstance().setContents(StringSelection(text))
+                }
+                postToWeb(
+                    gson.toJson(
+                        if (result.isSuccess) {
+                            mapOf("type" to "clipboard-response", "id" to id, "ok" to true)
+                        } else {
+                            mapOf(
+                                "type" to "clipboard-response",
+                                "id" to id,
+                                "ok" to false,
+                                "error" to (result.exceptionOrNull()?.message ?: "Clipboard write failed")
+                            )
+                        }
+                    )
+                )
+            }
+
+            "clipboard-read" -> {
+                val id = msg.get("id")?.takeIf { it.isJsonPrimitive }?.asString ?: return
+                val result = runCatching {
+                    CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor).orEmpty()
+                }
+                postToWeb(
+                    gson.toJson(
+                        if (result.isSuccess) {
+                            mapOf(
+                                "type" to "clipboard-response",
+                                "id" to id,
+                                "ok" to true,
+                                "text" to result.getOrDefault("")
+                            )
+                        } else {
+                            mapOf(
+                                "type" to "clipboard-response",
+                                "id" to id,
+                                "ok" to false,
+                                "error" to (result.exceptionOrNull()?.message ?: "Clipboard read failed")
+                            )
+                        }
+                    )
+                )
             }
 
             "review-notes" -> {

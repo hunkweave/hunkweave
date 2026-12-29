@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { REVIEW_NOT_OPEN } from "../../lib/api";
 import { parseCliAuthError } from "../../lib/authError";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ReviewPlan } from "../../types/api";
 import {
   AnalysisProgressTree,
@@ -65,17 +66,12 @@ export function AppStatusBanners({
   const actionAuthError = parseCliAuthError(actionError);
 
   const copyCommand = async (cmd: string) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(cmd);
-      }
-      setCopiedCommand(cmd);
-      window.setTimeout(() => {
-        setCopiedCommand((prev) => (prev === cmd ? null : prev));
-      }, 2000);
-    } catch {
-      // Clipboard may be unavailable in restricted webviews.
-    }
+    const ok = await copyTextToClipboard(cmd);
+    if (!ok) return;
+    setCopiedCommand(cmd);
+    window.setTimeout(() => {
+      setCopiedCommand((prev) => (prev === cmd ? null : prev));
+    }, 2000);
   };
 
   const showBannerStrip =

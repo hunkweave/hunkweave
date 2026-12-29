@@ -29,6 +29,10 @@
             serviceImplementation="dev.hunkweave.jetbrains.HunkweaveServerService"/>
         <projectService
             serviceImplementation="dev.hunkweave.jetbrains.HunkweaveReviewNoteMarkers"/>
+        <projectService
+            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveTabStateService"/>
+        <postStartupActivity
+            implementation="dev.hunkweave.jetbrains.HunkweaveTabRestoreActivity"/>
 
         <toolWindow
             id="Hunkweave"

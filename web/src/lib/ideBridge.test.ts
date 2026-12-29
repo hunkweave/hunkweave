@@ -3,17 +3,21 @@ import { HttpError } from "./api";
 import { createStartApi } from "./startApi";
 import {
   ideIntelRequest,
+  ideReadClipboard,
   ideRequestJson,
+  ideWriteClipboard,
   invokeIdeCodeAction,
   isIdeHost,
   notifyIdeReviewNotes,
   notifyIdeReviewProgress,
+  notifyIdeRouteChanged,
   onIdeContextItem,
   onIdeContextFork,
   onNativeCaretChanged,
   onNativeEditorAction,
   onNativeWalkthroughStep,
   openAbsPathInIdeEditor,
+  openIdeRoute,
   openInIdeDiff,
   openInIdeEditor,
   openNativeDiffFile,
@@ -460,5 +464,53 @@ describe("ideBridge", () => {
     u1();
     u2();
     u3();
+  });
+
+  it("bridges clipboard write/read, open-route, and route-changed messages", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const setState = vi.fn();
+    window.acquireVsCodeApi = () => ({
+      postMessage: (msg) => sent.push(msg as Record<string, unknown>),
+      setState,
+    });
+
+    expect(isIdeHost()).toBe(true);
+    sent.shift(); // webview-ready
+
+    const writePromise = ideWriteClipboard("copied text");
+    const writeMsg = sent.shift()!;
+    expect(writeMsg).toMatchObject({ type: "clipboard-write", text: "copied text" });
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "clipboard-response", id: writeMsg.id, ok: true },
+      })
+    );
+    await expect(writePromise).resolves.toBe(true);
+
+    const readPromise = ideReadClipboard();
+    const readMsg = sent.shift()!;
+    expect(readMsg).toMatchObject({ type: "clipboard-read" });
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "clipboard-response", id: readMsg.id, ok: true, text: "pasted text" },
+      })
+    );
+    await expect(readPromise).resolves.toBe("pasted text");
+
+    expect(openIdeRoute("/r/rev-9", "Auth Refactor")).toBe(true);
+    expect(sent.shift()).toEqual({
+      type: "open-route",
+      path: "/r/rev-9",
+      title: "Auth Refactor",
+    });
+
+    notifyIdeRouteChanged("/r/rev-9", "rev-9", "Auth Refactor");
+    expect(setState).toHaveBeenCalledWith({ path: "/r/rev-9" });
+    expect(sent.shift()).toEqual({
+      type: "route-changed",
+      path: "/r/rev-9",
+      reviewId: "rev-9",
+      title: "Auth Refactor",
+    });
   });
 });

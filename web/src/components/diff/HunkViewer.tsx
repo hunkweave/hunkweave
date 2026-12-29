@@ -18,6 +18,7 @@ import type {
 } from "../../types/ideIntel";
 import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReviewContext";
 import { resolveCodeTokenAtPoint } from "../../lib/codeHitTest";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import {
   computeBlockFoldRanges,
   computeHiddenLines,
@@ -1692,7 +1693,7 @@ export const HunkViewer = memo(function HunkViewer({
               }
               onNote={() => openComposer({ start: selection.startLine, end: selection.endLine })}
               onCopy={() => {
-                void navigator.clipboard?.writeText(selection.text).catch(() => undefined);
+                void copyTextToClipboard(selection.text);
                 setSelection(null);
               }}
             />

@@ -196,7 +196,8 @@ impl StateStore {
         let conn = self.lock_conn()?;
         conn.query_row(
             "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
-                    repo_id, file_path, line_start, line_end, body, severity, resolved, created_at
+                    repo_id, file_path, line_start, line_end, body, severity, resolved, created_at,
+                    origin_note_id
              FROM review_notes WHERE id = ?1",
             params![note_id],
             row_to_review_note,
@@ -618,6 +619,7 @@ impl StateStore {
             id,
             session_id: session_id.to_string(),
             repo_stream_key: repo_stream_key.to_string(),
+            origin_note_id: None,
             chapter_id: draft.chapter_id.clone(),
             hunk_id: draft.hunk_id.clone(),
             content_hash: draft.content_hash.clone(),
@@ -645,7 +647,8 @@ impl StateStore {
         let existing = tx
             .query_row(
                 "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
-                        repo_id, file_path, line_start, line_end, body, severity, resolved, created_at
+                        repo_id, file_path, line_start, line_end, body, severity, resolved, created_at,
+                        origin_note_id
                  FROM review_notes WHERE id = ?1",
                 params![note_id],
                 row_to_review_note,
@@ -686,6 +689,128 @@ impl StateStore {
         Ok(())
     }
 
+    /// Loads all unresolved notes belonging to `session_id` and partitions them into
+    /// `attached` vs `changed_notes` against `ledger`.
+    pub fn load_notes_for_session(
+        &self,
+        session_id: &str,
+        ledger: &HunkLedger,
+    ) -> Result<LoadedNotes, CoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
+                        repo_id, file_path, line_start, line_end, body, severity, resolved, created_at,
+                        origin_note_id
+                 FROM review_notes
+                 WHERE resolved = 0 AND session_id = ?1
+                 ORDER BY created_at ASC, id ASC",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![session_id], row_to_review_note)
+            .map_err(storage_err)?;
+        let mut notes = Vec::new();
+        for row in rows {
+            notes.push(row.map_err(storage_err)?);
+        }
+        Ok(partition_notes_for_ledger(notes, ledger))
+    }
+
+    /// Marks all unresolved notes belonging to `session_id` as resolved, returning the count updated.
+    pub fn resolve_all_notes_for_session(&self, session_id: &str) -> Result<usize, CoreError> {
+        let conn = self.lock_conn()?;
+        let affected = conn
+            .execute(
+                "UPDATE review_notes SET resolved = 1 WHERE resolved = 0 AND session_id = ?1",
+                params![session_id],
+            )
+            .map_err(storage_err)?;
+        Ok(affected)
+    }
+
+    /// Copies all notes from `from_session_id` into `to_session_id` preserving `origin_note_id`
+    /// lineage so forked verification/context reviews start with parent notes while leaving the
+    /// parent snapshot immutable. Idempotent when `to_session_id` already contains notes.
+    pub fn clone_notes_to_session(
+        &self,
+        from_session_id: &str,
+        to_session_id: &str,
+    ) -> Result<usize, CoreError> {
+        if from_session_id == to_session_id {
+            return Ok(0);
+        }
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let existing_count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM review_notes WHERE session_id = ?1",
+                params![to_session_id],
+                |row| row.get(0),
+            )
+            .map_err(storage_err)?;
+        if existing_count > 0 {
+            return Ok(0);
+        }
+
+        let source_notes: Vec<ReviewNote> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
+                            repo_id, file_path, line_start, line_end, body, severity, resolved, created_at,
+                            origin_note_id
+                     FROM review_notes
+                     WHERE session_id = ?1
+                     ORDER BY created_at ASC, id ASC",
+                )
+                .map_err(storage_err)?;
+            let rows = stmt
+                .query_map(params![from_session_id], row_to_review_note)
+                .map_err(storage_err)?;
+            let mut list = Vec::new();
+            for row in rows {
+                list.push(row.map_err(storage_err)?);
+            }
+            list
+        };
+
+        let mut cloned = 0usize;
+        for note in source_notes {
+            let new_id = next_note_id();
+            let origin_id = note.origin_note_id.as_deref().unwrap_or(&note.id);
+            let line_start = note.line_start.and_then(|v| i64::try_from(v).ok());
+            let line_end = note.line_end.and_then(|v| i64::try_from(v).ok());
+            tx.execute(
+                "INSERT INTO review_notes (
+                     id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
+                     repo_id, file_path, line_start, line_end, body, severity, resolved, created_at,
+                     origin_note_id
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                params![
+                    new_id,
+                    to_session_id,
+                    note.repo_stream_key,
+                    note.content_hash,
+                    note.chapter_id,
+                    note.hunk_id,
+                    note.repo_id,
+                    note.file_path,
+                    line_start,
+                    line_end,
+                    note.body,
+                    note.severity,
+                    i64::from(note.resolved),
+                    note.created_at,
+                    origin_id,
+                ],
+            )
+            .map_err(storage_err)?;
+            cloned += 1;
+        }
+        tx.commit().map_err(storage_err)?;
+        Ok(cloned)
+    }
+
     /// Loads all unresolved notes matching any active `repo_stream_key` and partitions them into:
     /// - `attached`: notes without a `content_hash` or whose `content_hash` still exists in `ledger`
     /// - `changed_notes`: notes whose `content_hash` disappeared because lines changed since the last run
@@ -706,7 +831,8 @@ impl StateStore {
             let placeholders = sql_placeholders(chunk.len());
             let sql = format!(
                 "SELECT id, session_id, repo_stream_key, content_hash, chapter_id, hunk_id,
-                        repo_id, file_path, line_start, line_end, body, severity, resolved, created_at
+                        repo_id, file_path, line_start, line_end, body, severity, resolved, created_at,
+                        origin_note_id
                  FROM review_notes
                  WHERE resolved = 0 AND repo_stream_key IN ({placeholders})
                  ORDER BY created_at ASC, id ASC"
@@ -732,22 +858,7 @@ impl StateStore {
             });
         }
 
-        let ledger_hashes: HashSet<&str> = ledger
-            .files
-            .iter()
-            .flat_map(|file| file.hunks.iter())
-            .map(|hunk| hunk.content_hash.as_str())
-            .collect();
-
-        let mut loaded = LoadedNotes::default();
-        for note in notes {
-            match note.content_hash.as_deref() {
-                Some(hash) if !ledger_hashes.contains(hash) => loaded.changed_notes.push(note),
-                _ => loaded.attached.push(note),
-            }
-        }
-
-        Ok(loaded)
+        Ok(partition_notes_for_ledger(notes, ledger))
     }
 
     /// Marks all unresolved notes for the given `stream_keys` as resolved, returning the count updated.
@@ -1018,9 +1129,16 @@ fn init_connection(conn: &Connection) -> Result<(), CoreError> {
     )
     .map_err(storage_err)?;
 
-    // Idempotently upgrade older review_notes schemas that lacked hunk_id or severity.
+    // Idempotently upgrade older review_notes schemas that lacked hunk_id, severity, or origin_note_id.
     ensure_column(conn, "review_notes", "hunk_id", "TEXT")?;
     ensure_column(conn, "review_notes", "severity", "TEXT")?;
+    ensure_column(conn, "review_notes", "origin_note_id", "TEXT")?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_review_notes_session_resolved
+         ON review_notes (session_id, resolved)",
+        [],
+    )
+    .map_err(storage_err)?;
     ensure_column(conn, "review_sessions", "selection_json", "TEXT")?;
     ensure_column(conn, "review_sessions", "title", "TEXT")?;
     ensure_column(conn, "review_sessions", "progress_reviewed", "INTEGER")?;
@@ -1072,6 +1190,7 @@ fn row_to_review_note(row: &Row<'_>) -> rusqlite::Result<ReviewNote> {
         id: row.get(0)?,
         session_id: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
         repo_stream_key: row.get(2)?,
+        origin_note_id: row.get(14)?,
         content_hash: row.get(3)?,
         chapter_id: row.get(4)?,
         hunk_id: row.get(5)?,
@@ -1084,6 +1203,24 @@ fn row_to_review_note(row: &Row<'_>) -> rusqlite::Result<ReviewNote> {
         resolved: resolved_int != 0,
         created_at: row.get::<_, Option<i64>>(13)?.unwrap_or(0),
     })
+}
+
+fn partition_notes_for_ledger(notes: Vec<ReviewNote>, ledger: &HunkLedger) -> LoadedNotes {
+    let ledger_hashes: HashSet<&str> = ledger
+        .files
+        .iter()
+        .flat_map(|file| file.hunks.iter())
+        .map(|hunk| hunk.content_hash.as_str())
+        .collect();
+
+    let mut loaded = LoadedNotes::default();
+    for note in notes {
+        match note.content_hash.as_deref() {
+            Some(hash) if !ledger_hashes.contains(hash) => loaded.changed_notes.push(note),
+            _ => loaded.attached.push(note),
+        }
+    }
+    loaded
 }
 
 fn sql_placeholders(count: usize) -> String {

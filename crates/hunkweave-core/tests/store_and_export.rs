@@ -314,6 +314,72 @@ fn test_notes_survive_agent_fix_via_changed_notes_and_isolate_branches() {
 }
 
 #[test]
+fn notes_are_isolated_per_session_and_clone_with_origin_lineage() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = StateStore::open(&dir.path().join("state.db")).expect("open store");
+    let shared_stream = "repoA#main";
+    let ledger = sample_ledger(shared_stream, vec![("hash_a", "src/a.rs", "@@ -1 +1 @@", vec!["+a"])]);
+    let draft = |body: &str, hash: Option<&str>| ReviewNoteDraft {
+        chapter_id: None,
+        hunk_id: None,
+        content_hash: hash.map(str::to_string),
+        repo_id: Some("repoA".to_string()),
+        file_path: Some("src/a.rs".to_string()),
+        line_start: Some(1),
+        line_end: Some(1),
+        body: body.to_string(),
+        severity: None,
+    };
+
+    let n_a = store
+        .create_note("review-a", shared_stream, &draft("note in A", Some("hash_a")))
+        .expect("note a");
+    let _n_a_stale = store
+        .create_note("review-a", shared_stream, &draft("stale in A", Some("hash_missing")))
+        .expect("stale note a");
+    let n_b = store
+        .create_note("review-b", shared_stream, &draft("note in B", None))
+        .expect("note b");
+
+    let loaded_a = store
+        .load_notes_for_session("review-a", &ledger)
+        .expect("load A");
+    assert_eq!(loaded_a.attached.len(), 1);
+    assert_eq!(loaded_a.attached[0].id, n_a.id);
+    assert_eq!(loaded_a.changed_notes.len(), 1);
+
+    let loaded_b = store
+        .load_notes_for_session("review-b", &ledger)
+        .expect("load B");
+    assert_eq!(loaded_b.attached.len(), 1);
+    assert_eq!(loaded_b.attached[0].id, n_b.id);
+    assert!(loaded_b.changed_notes.is_empty());
+
+    // Resolve-all only affects review-a.
+    assert_eq!(store.resolve_all_notes_for_session("review-a").expect("resolve A"), 2);
+    assert_eq!(store.load_notes_for_session("review-b", &ledger).expect("load B").attached.len(), 1);
+
+    // Clone notes from review-b into a forked child session (idempotent on second call).
+    assert_eq!(store.clone_notes_to_session("review-b", "review-b-fork").expect("clone"), 1);
+    assert_eq!(store.clone_notes_to_session("review-b", "review-b-fork").expect("re-clone"), 0);
+    let fork_notes = store
+        .load_notes_for_session("review-b-fork", &ledger)
+        .expect("load fork")
+        .attached;
+    assert_eq!(fork_notes.len(), 1);
+    assert_ne!(fork_notes[0].id, n_b.id);
+    assert_eq!(fork_notes[0].origin_note_id.as_deref(), Some(n_b.id.as_str()));
+
+    // Mutating the cloned note leaves the parent review untouched.
+    store
+        .update_note(&fork_notes[0].id, Some("updated in fork"), Some(true))
+        .expect("update fork note");
+    let parent_note = store.get_note(&n_b.id).expect("get parent").expect("parent exists");
+    assert_eq!(parent_note.body, "note in B");
+    assert!(!parent_note.resolved);
+}
+
+#[test]
 fn build_agent_fix_prompt_formats_context_and_specs_cleanly() {
     let ledger = sample_ledger(
         "repoA#feat/one",
@@ -334,6 +400,7 @@ fn build_agent_fix_prompt_formats_context_and_specs_cleanly() {
             id: "note-open".to_string(),
             session_id: "sess-1".to_string(),
             repo_stream_key: "repoA#feat/one".to_string(),
+            origin_note_id: None,
             chapter_id: Some("ch-1".to_string()),
             hunk_id: Some("repoA:file0:0".to_string()),
             content_hash: Some("hash_1".to_string()),
@@ -351,6 +418,7 @@ fn build_agent_fix_prompt_formats_context_and_specs_cleanly() {
             id: "note-resolved".to_string(),
             session_id: "sess-1".to_string(),
             repo_stream_key: "repoA#feat/one".to_string(),
+            origin_note_id: None,
             chapter_id: Some("ch-1".to_string()),
             hunk_id: None,
             content_hash: Some("hash_1".to_string()),
@@ -416,6 +484,7 @@ fn build_review_markdown_renders_plan_notes_and_coverage() {
         id: "note-1".to_string(),
         session_id: "sess-1".to_string(),
         repo_stream_key: "repoA#feat/one".to_string(),
+        origin_note_id: None,
         chapter_id: Some("ch-1".to_string()),
         hunk_id: Some("repoA:file0:0".to_string()),
         content_hash: Some("hash_1".to_string()),
@@ -500,6 +569,7 @@ fn note_on(hunk_id: Option<&str>, content_hash: Option<&str>, body: &str) -> Rev
         id: format!("note-{body}"),
         session_id: "sess-1".to_string(),
         repo_stream_key: "repoA#feat/one".to_string(),
+        origin_note_id: None,
         chapter_id: None,
         hunk_id: hunk_id.map(str::to_string),
         content_hash: content_hash.map(str::to_string),

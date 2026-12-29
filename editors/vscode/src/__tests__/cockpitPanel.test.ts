@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("vscode", () => ({}));
 
-import { cockpitTabKey, extractHttpUrls, parseInboundMessage, resolveRepoPath } from "../cockpitPanel";
+import { formatCockpitTabTitle, cockpitTabKey, extractHttpUrls, parseInboundMessage, resolveRepoPath } from "../cockpitPanel";
 import { resolveSidecarApiUrl } from "../server";
 
 describe("cockpitPanel pure helpers", () => {
@@ -14,6 +14,17 @@ describe("cockpitPanel pure helpers", () => {
     expect(cockpitTabKey("/start")).toBe("start");
     expect(cockpitTabKey("/r/rv-123")).toBe("review:rv-123");
     expect(cockpitTabKey("/r/rv%20123#hunk=h1")).toBe("review:rv 123");
+  });
+
+  it("formats consistent tab titles for start, titled reviews, long titles, and ID fallbacks", () => {
+    expect(formatCockpitTabTitle("start")).toBe("Hunkweave: Start");
+    expect(formatCockpitTabTitle("review:abcdef123456", "Auth refactor")).toBe(
+      "Hunkweave: Auth refactor"
+    );
+    expect(formatCockpitTabTitle("review:abcdef123456", null)).toBe("Hunkweave: abcdef12");
+    expect(
+      formatCockpitTabTitle("review:abcdef123456", "A very long review title that definitely exceeds thirty-six characters")
+    ).toBe("Hunkweave: A very long review title that defin…");
   });
 
   it("resolves repository paths, allows ..foo filenames, blocks symlinks, and enforces allowedRoots", () => {
@@ -73,6 +84,16 @@ describe("webview message validation", () => {
     expect(parseInboundMessage({ type: "ide-intel-request", id: "i", method: "hover", params: {} })).not.toBeNull();
     expect(parseInboundMessage({ type: "open-external-url", url: "https://x.dev" })).not.toBeNull();
     expect(parseInboundMessage({ type: "review-notes", reviewId: "r", markers: "x" })).toBeNull();
+    expect(parseInboundMessage({ type: "open-route", path: "/r/rv-1" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "open-route", path: "/r/rv-1", title: "My Review" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "open-route", path: 42 })).toBeNull();
+    expect(parseInboundMessage({ type: "route-changed", path: "/r/rv-1", reviewId: "rv-1", title: "Title" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "route-changed", path: "/", reviewId: null })).not.toBeNull();
+    expect(parseInboundMessage({ type: "route-changed", path: "/" })).toBeNull();
+    expect(parseInboundMessage({ type: "clipboard-write", id: "c1", text: "hi" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "clipboard-write", id: "c1", text: 123 })).toBeNull();
+    expect(parseInboundMessage({ type: "clipboard-read", id: "c2" })).not.toBeNull();
+    expect(parseInboundMessage({ type: "clipboard-read" })).toBeNull();
     expect(parseInboundMessage({ type: "unknown" })).toBeNull();
     expect(parseInboundMessage(null)).toBeNull();
     expect(parseInboundMessage("str")).toBeNull();

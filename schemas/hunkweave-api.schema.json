@@ -1494,7 +1494,7 @@
       "type": "object"
     },
     "ReviewNote": {
-      "description": "Persisted review note tied to a `repo_stream_key` and optional `content_hash`.",
+      "description": "Persisted review note tied to a `session_id` (and optional `origin_note_id` lineage when forked).",
       "properties": {
         "body": {
           "type": "string"
@@ -1543,6 +1543,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "origin_note_id": {
+          "type": [
+            "string",
             "null"
           ]
         },

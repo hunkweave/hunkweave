@@ -99,10 +99,9 @@ pub async fn get_session(ReopenCtx(review): ReopenCtx) -> Result<Json<SessionRes
     let data = review.data();
     let all_hashes = collect_all_content_hashes(&data.ledger);
     let reviewed_set = review.store.load_reviewed_hashes(&all_hashes)?;
-    let stream_keys = collect_stream_keys(&data.ledger);
     let loaded_notes = review
         .store
-        .load_notes_for_ledger(&stream_keys, &data.ledger)?;
+        .load_notes_for_session(&review.id, &data.ledger)?;
     save_progress(&review, &all_hashes, &reviewed_set, &loaded_notes);
     let mut reviewed_hashes: Vec<String> = reviewed_set.into_iter().collect();
     reviewed_hashes.sort();
@@ -166,7 +165,7 @@ pub(crate) fn record_progress(review: &Review) {
         .and_then(|reviewed| {
             let notes = review
                 .store
-                .load_notes_for_ledger(&collect_stream_keys(&data.ledger), &data.ledger)?;
+                .load_notes_for_session(&review.id, &data.ledger)?;
             Ok((reviewed, notes))
         });
     match loaded {
@@ -532,15 +531,5 @@ fn collect_all_content_hashes(ledger: &HunkLedger) -> Vec<String> {
         .files
         .iter()
         .flat_map(|f| f.hunks.iter().map(|h| h.content_hash.0.clone()))
-        .collect()
-}
-
-pub(super) fn collect_stream_keys(ledger: &HunkLedger) -> Vec<String> {
-    let mut seen = HashSet::new();
-    ledger
-        .repos
-        .iter()
-        .filter(|r| seen.insert(r.stream_key.as_str()))
-        .map(|r| r.stream_key.clone())
         .collect()
 }

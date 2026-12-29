@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import type {
   Chapter,
   FileContextResponse,
@@ -589,15 +590,12 @@ export function ChapterView(props: ChapterViewProps) {
   };
 
   const copyFilePath = async (key: string, relPath: string) => {
-    try {
-      await navigator.clipboard?.writeText(relPath);
-      setCopiedKey(key);
-      window.setTimeout(() => {
-        setCopiedKey((curr) => (curr === key ? null : curr));
-      }, 1500);
-    } catch {
-      // Clipboard API may be unavailable in test/restricted environments.
-    }
+    const ok = await copyTextToClipboard(relPath);
+    if (!ok) return;
+    setCopiedKey(key);
+    window.setTimeout(() => {
+      setCopiedKey((curr) => (curr === key ? null : curr));
+    }, 1500);
   };
 
   const fileListContent = (

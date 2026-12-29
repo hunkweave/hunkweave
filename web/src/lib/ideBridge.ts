@@ -57,6 +57,14 @@ type IdeIntelResponseMessage = {
   error?: string;
 };
 
+type ClipboardResponseMessage = {
+  type: "clipboard-response";
+  id: string;
+  ok: boolean;
+  text?: string;
+  error?: string;
+};
+
 type SsePostEventMessage = {
   type: "sse-post-event";
   id: string;
@@ -163,6 +171,7 @@ type HostNativeEditorActionMessage = {
 type HostMessage =
   | ApiResponseMessage
   | IdeIntelResponseMessage
+  | ClipboardResponseMessage
   | SsePostEventMessage
   | SsePostDoneMessage
   | SsePostErrorMessage
@@ -220,8 +229,14 @@ function pushBounded<T>(queue: T[], item: T): void {
   queue.push(item);
 }
 
+interface PendingClipboardCall {
+  resolve: (text: string | null) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 const pendingApiCalls = new Map<string, PendingApiCall>();
 const pendingIntelCalls = new Map<string, PendingIntelCall>();
+const pendingClipboardCalls = new Map<string, PendingClipboardCall>();
 const pendingPostSse = new Map<string, PendingPostSse<unknown>>();
 const pendingGetSse = new Map<string, PendingGetSse>();
 const navigateListeners = new Set<(path: string) => void>();
@@ -409,6 +424,19 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
     return;
   }
 
+  if (msg.type === "clipboard-response" && typeof msg.id === "string") {
+    const pending = pendingClipboardCalls.get(msg.id);
+    if (!pending) return;
+    pendingClipboardCalls.delete(msg.id);
+    clearTimeout(pending.timer);
+    if (msg.ok) {
+      pending.resolve(typeof msg.text === "string" ? msg.text : "");
+    } else {
+      pending.resolve(null);
+    }
+    return;
+  }
+
   if (msg.type === "sse-post-event" && typeof msg.id === "string") {
     const pending = pendingPostSse.get(msg.id);
     if (!pending) return;
@@ -540,6 +568,8 @@ export function resetIdeBridgeForTests(): void {
   pendingApiCalls.clear();
   for (const pending of pendingIntelCalls.values()) clearTimeout(pending.timer);
   pendingIntelCalls.clear();
+  for (const pending of pendingClipboardCalls.values()) clearTimeout(pending.timer);
+  pendingClipboardCalls.clear();
   pendingPostSse.clear();
   pendingGetSse.clear();
   navigateListeners.clear();
@@ -1019,4 +1049,66 @@ export function onNativeEditorAction(listener: (event: NativeEditorActionEvent) 
   getVsCodeApi();
   nativeEditorActionListeners.add(listener);
   return () => nativeEditorActionListeners.delete(listener);
+}
+
+/** Writes plain text to the host IDE's system clipboard; resolves false when unavailable or timed out. */
+export function ideWriteClipboard(text: string, timeoutMs = 3000): Promise<boolean> {
+  const api = getVsCodeApi();
+  if (!api) return Promise.resolve(false);
+  const id = nextId("clip");
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      if (pendingClipboardCalls.delete(id)) resolve(false);
+    }, timeoutMs);
+    pendingClipboardCalls.set(id, {
+      resolve: (res) => resolve(res !== null),
+      timer,
+    });
+    api.postMessage({ type: "clipboard-write", id, text });
+  });
+}
+
+/** Reads plain text from the host IDE's system clipboard; resolves null when unavailable or timed out. */
+export function ideReadClipboard(timeoutMs = 3000): Promise<string | null> {
+  const api = getVsCodeApi();
+  if (!api) return Promise.resolve(null);
+  const id = nextId("clip");
+  return new Promise<string | null>((resolve) => {
+    const timer = setTimeout(() => {
+      if (pendingClipboardCalls.delete(id)) resolve(null);
+    }, timeoutMs);
+    pendingClipboardCalls.set(id, {
+      resolve,
+      timer,
+    });
+    api.postMessage({ type: "clipboard-read", id });
+  });
+}
+
+/** Requests that the host IDE open or focus a cockpit tab for `path` (e.g. `/` or `/r/<id>`). */
+export function openIdeRoute(path: string, title?: string | null): boolean {
+  const api = getVsCodeApi();
+  if (!api) return false;
+  const payload: Record<string, unknown> = { type: "open-route", path };
+  if (typeof title === "string" && title.trim()) payload.title = title.trim();
+  api.postMessage(payload);
+  return true;
+}
+
+/** Reports the webview's current active route/review/title to the host IDE and persists state for restart recovery. */
+export function notifyIdeRouteChanged(
+  path: string,
+  reviewId: string | null,
+  title?: string | null
+): void {
+  const api = getVsCodeApi();
+  if (!api) return;
+  try {
+    api.setState?.({ path });
+  } catch {
+    // Ignore hosts that disallow setState.
+  }
+  const payload: Record<string, unknown> = { type: "route-changed", path, reviewId };
+  if (typeof title === "string" && title.trim()) payload.title = title.trim();
+  api.postMessage(payload);
 }

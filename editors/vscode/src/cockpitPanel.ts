@@ -26,6 +26,10 @@ type WebviewInboundMessage =
   | { type: "sse-abort"; id: string }
   | { type: "open-file"; repoRoot: string; relPath: string; line?: number; column?: number }
   | { type: "open-abs-file"; absPath: string; line?: number; column?: number }
+  | { type: "open-route"; path: string; title?: string }
+  | { type: "route-changed"; path: string; reviewId: string | null; title?: string | null }
+  | { type: "clipboard-write"; id: string; text: string }
+  | { type: "clipboard-read"; id: string }
   | {
       type: "ide-intel-request";
       id: string;
@@ -79,6 +83,9 @@ export class CockpitPanelManager implements vscode.Disposable {
   private readonly pendingContextForks = new Map<vscode.WebviewPanel, ContextForkRequest[]>();
   private readonly pendingNoteFocus = new Map<vscode.WebviewPanel, FocusReviewNote>();
   private readonly noteMarkersByReviewId = new Map<string, ReviewNoteMarker[]>();
+  private readonly panelRoutes = new Map<vscode.WebviewPanel, string>();
+  private readonly panelReviewIds = new Map<vscode.WebviewPanel, string | null>();
+  private activePanel: vscode.WebviewPanel | null = null;
   private activePanelKey: string | null = null;
   private readonly disposedPanels = new WeakSet<vscode.WebviewPanel>();
   private readonly openReviewsEmitter = new vscode.EventEmitter<void>();
@@ -92,7 +99,8 @@ export class CockpitPanelManager implements vscode.Disposable {
     private readonly server: HunkweaveServerManager,
     private readonly statusBar: HunkweaveStatusBar,
     private readonly output: vscode.OutputChannel,
-    private readonly onReviewListChanged: () => void
+    private readonly onReviewListChanged: () => void,
+    private readonly workspaceState?: vscode.Memento
   ) {
     this.noteDecoration = vscode.window.createTextEditorDecorationType({
       gutterIconPath: vscode.Uri.joinPath(extensionUri, "media", "note-marker.svg"),
@@ -108,21 +116,22 @@ export class CockpitPanelManager implements vscode.Disposable {
 
   private readonly openingPanels = new Map<string, Promise<void>>();
 
-  async open(initialPath = "/"): Promise<void> {
+  async open(initialPath = "/", title?: string): Promise<void> {
     const key = cockpitTabKey(initialPath);
     const inFlight = this.openingPanels.get(key);
     if (inFlight) {
       await inFlight;
       const existing = this.panels.get(key);
       if (existing) {
+        if (title) existing.title = formatCockpitTabTitle(key, title);
         existing.reveal(vscode.ViewColumn.Active);
-        this.activatePanel(key);
+        this.activatePanel(key, existing);
         await this.post(existing, { type: "navigate", path: initialPath });
       }
       return;
     }
 
-    const openTask = this.openInternal(key, initialPath);
+    const openTask = this.openInternal(key, initialPath, title);
     this.openingPanels.set(key, openTask);
     try {
       await openTask;
@@ -133,13 +142,62 @@ export class CockpitPanelManager implements vscode.Disposable {
     }
   }
 
-  private async openInternal(key: string, initialPath: string): Promise<void> {
+  /** Restores a webview panel deserialized across a VS Code reload/restart. */
+  async revivePanel(panel: vscode.WebviewPanel, state: unknown): Promise<void> {
+    const rawPath =
+      state && typeof state === "object" && typeof (state as { path?: unknown }).path === "string"
+        ? (state as { path: string }).path
+        : "/";
+    let targetPath = rawPath.startsWith("/") ? rawPath : "/";
+    const key = cockpitTabKey(targetPath);
+
+    try {
+      await this.server.ensureRunning();
+    } catch (err) {
+      this.output.appendLine(`[revivePanel] sidecar failed to start: ${String(err)}`);
+    }
+
+    if (key.startsWith("review:")) {
+      const reviewId = key.slice("review:".length);
+      if (reviewId !== "__demo__") {
+        try {
+          const res = await this.server.apiRequest("/api/recent");
+          if (res.ok) {
+            const recent = JSON.parse(res.bodyText) as Array<{ id?: string }>;
+            if (Array.isArray(recent) && !recent.some((r) => r.id === reviewId)) {
+              targetPath = "/";
+            }
+          }
+        } catch {
+          // Keep original path; the cockpit UI will display an explicit error/reopen prompt if unreachable.
+        }
+      }
+    }
+
+    const resolvedKey = cockpitTabKey(targetPath);
+    const existing = this.panels.get(resolvedKey);
+    if (existing && existing !== panel) {
+      existing.reveal(vscode.ViewColumn.Active);
+      panel.dispose();
+      return;
+    }
+
+    const webRootUri = vscode.Uri.joinPath(this.extensionUri, "media", "web");
+    panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [webRootUri],
+    };
+    this.attachPanel(panel, resolvedKey, targetPath);
+  }
+
+  private async openInternal(key: string, initialPath: string, title?: string): Promise<void> {
     await this.server.ensureRunning();
 
     const existingPanel = this.panels.get(key);
     if (existingPanel) {
+      if (title) existingPanel.title = formatCockpitTabTitle(key, title);
       existingPanel.reveal(vscode.ViewColumn.Active);
-      this.activatePanel(key);
+      this.activatePanel(key, existingPanel);
       await this.post(existingPanel, { type: "navigate", path: initialPath });
       return;
     }
@@ -154,9 +212,7 @@ export class CockpitPanelManager implements vscode.Disposable {
 
     const panel = vscode.window.createWebviewPanel(
       "hunkweave.cockpit",
-      key === "start"
-        ? "Hunkweave: Start"
-        : `Hunkweave: ${key.slice("review:".length).slice(0, 8)}`,
+      formatCockpitTabTitle(key, title),
       vscode.ViewColumn.Active,
       {
         enableScripts: true,
@@ -164,6 +220,24 @@ export class CockpitPanelManager implements vscode.Disposable {
         localResourceRoots: [webRootUri],
       }
     );
+    this.attachPanel(panel, key, initialPath, title);
+  }
+
+  private attachPanel(
+    panel: vscode.WebviewPanel,
+    key: string,
+    initialPath: string,
+    title?: string
+  ): void {
+    const webRootUri = vscode.Uri.joinPath(this.extensionUri, "media", "web");
+    const indexHtmlPath = path.join(webRootUri.fsPath, "index.html");
+    if (!fs.existsSync(indexHtmlPath)) {
+      this.output.appendLine(`[webview] missing bundled UI at ${indexHtmlPath}`);
+      panel.dispose();
+      return;
+    }
+
+    panel.title = formatCockpitTabTitle(key, title);
     panel.iconPath = vscode.Uri.joinPath(this.extensionUri, "media", "activity-icon.svg");
 
     const rawHtml = fs.readFileSync(indexHtmlPath, "utf8");
@@ -204,22 +278,28 @@ export class CockpitPanelManager implements vscode.Disposable {
       this.pendingContext.delete(panel);
       this.pendingContextForks.delete(panel);
       this.pendingNoteFocus.delete(panel);
+      this.panelRoutes.delete(panel);
+      this.panelReviewIds.delete(panel);
       if (this.panels.get(key) === panel) {
         this.panels.delete(key);
-        if (this.activePanelKey === key) this.activatePanel(null);
+        if (this.activePanel === panel || this.activePanelKey === key) this.activatePanel(null, null);
         if (key.startsWith("review:")) this.noteMarkersByReviewId.delete(key.slice("review:".length));
       }
-      if (![...this.panels.keys()].some((k) => k.startsWith("review:"))) {
+      if (!this.hasOpenReview()) {
         this.statusBar.clear();
       }
+      this.persistOpenTabs();
       this.openReviewsEmitter.fire();
     });
 
     this.panels.set(key, panel);
+    this.panelRoutes.set(panel, initialPath);
+    this.panelReviewIds.set(panel, key.startsWith("review:") ? key.slice("review:".length) : null);
+    this.persistOpenTabs();
     this.openReviewsEmitter.fire();
-    this.activatePanel(key);
+    this.activatePanel(key, panel);
     panel.onDidChangeViewState(({ webviewPanel }) => {
-      if (webviewPanel.active) this.activatePanel(key);
+      if (webviewPanel.active) this.activatePanel(key, webviewPanel);
     });
   }
 
@@ -426,6 +506,62 @@ export class CockpitPanelManager implements vscode.Disposable {
         break;
       }
 
+      case "open-route": {
+        if (msg.path.startsWith("/")) {
+          await this.open(msg.path, msg.title);
+        }
+        break;
+      }
+
+      case "route-changed": {
+        if (msg.path.startsWith("/")) {
+          const prevReviewId = this.panelReviewIds.get(panel) ?? null;
+          const nextReviewId = msg.reviewId ?? null;
+          this.panelRoutes.set(panel, msg.path);
+          this.panelReviewIds.set(panel, nextReviewId);
+          const nextKey = nextReviewId ? `review:${nextReviewId}` : "start";
+          if (msg.title?.trim() || prevReviewId !== nextReviewId) {
+            panel.title = formatCockpitTabTitle(nextKey, msg.title);
+          }
+          this.persistOpenTabs();
+          this.openReviewsEmitter.fire();
+          if (this.activePanel === panel) {
+            this.renderNoteMarkers();
+          }
+        }
+        break;
+      }
+
+      case "clipboard-write": {
+        try {
+          await vscode.env.clipboard.writeText(msg.text);
+          await this.post(panel, { type: "clipboard-response", id: msg.id, ok: true });
+        } catch (err) {
+          await this.post(panel, {
+            type: "clipboard-response",
+            id: msg.id,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        break;
+      }
+
+      case "clipboard-read": {
+        try {
+          const text = await vscode.env.clipboard.readText();
+          await this.post(panel, { type: "clipboard-response", id: msg.id, ok: true, text });
+        } catch (err) {
+          await this.post(panel, {
+            type: "clipboard-response",
+            id: msg.id,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        break;
+      }
+
       case "ide-intel-request": {
         void this.handleIntelRequest(panel, msg);
         break;
@@ -460,7 +596,7 @@ export class CockpitPanelManager implements vscode.Disposable {
       case "review-notes": {
         const markers = Array.isArray(msg.markers) ? msg.markers.filter(validReviewNoteMarker) : [];
         this.noteMarkersByReviewId.set(msg.reviewId, markers);
-        if (this.activePanelKey === `review:${msg.reviewId}`) {
+        if (this.getActiveReviewId() === msg.reviewId) {
           this.renderNoteMarkers();
         }
         break;
@@ -486,15 +622,29 @@ export class CockpitPanelManager implements vscode.Disposable {
     if (streams.get(id) === controller) streams.delete(id);
   }
 
-  private activatePanel(key: string | null): void {
+  private activatePanel(key: string | null, panel: vscode.WebviewPanel | null = null): void {
     this.activePanelKey = key;
+    this.activePanel = panel ?? (key ? this.panels.get(key) ?? null : null);
     this.renderNoteMarkers();
   }
 
-  private renderNoteMarkers(): void {
-    const activeReviewId = this.activePanelKey?.startsWith("review:")
+  private getActiveReviewId(): string | null {
+    if (this.activePanel && this.panelReviewIds.has(this.activePanel)) {
+      return this.panelReviewIds.get(this.activePanel) ?? null;
+    }
+    return this.activePanelKey?.startsWith("review:")
       ? this.activePanelKey.slice("review:".length)
       : null;
+  }
+
+  private persistOpenTabs(): void {
+    if (!this.workspaceState) return;
+    const routes = [...new Set([...this.panelRoutes.values()])];
+    void this.workspaceState.update("hunkweave.openTabs", routes);
+  }
+
+  private renderNoteMarkers(): void {
+    const activeReviewId = this.getActiveReviewId();
     const markers = activeReviewId ? this.noteMarkersByReviewId.get(activeReviewId) ?? [] : [];
     for (const editor of vscode.window.visibleTextEditors) {
       const decorations: vscode.DecorationOptions[] = [];
@@ -599,19 +749,25 @@ export class CockpitPanelManager implements vscode.Disposable {
     endLine: number;
     selectedText: string;
   }): Promise<boolean> {
-    const reviewKey =
-      this.activePanelKey?.startsWith("review:") === true
-        ? this.activePanelKey
-        : [...this.panels.keys()].find((k) => k.startsWith("review:"));
-    const panel = reviewKey ? this.panels.get(reviewKey) : undefined;
-    if (!panel || !reviewKey) return false;
+    const panel =
+      this.activePanel && this.panelReviewIds.get(this.activePanel)
+        ? this.activePanel
+        : [...this.panelReviewIds.entries()].find(([, rid]) => Boolean(rid))?.[0] ??
+          (() => {
+            const reviewKey = [...this.panels.keys()].find((k) => k.startsWith("review:"));
+            return reviewKey ? this.panels.get(reviewKey) : undefined;
+          })();
+    if (!panel) return false;
     panel.reveal(undefined, true);
     await this.post(panel, { type: "native-editor-action", ...action });
     return true;
   }
 
   hasOpenReview(): boolean {
-    return [...this.panels.keys()].some((k) => k.startsWith("review:"));
+    return (
+      [...this.panelReviewIds.values()].some((rid) => Boolean(rid)) ||
+      [...this.panels.keys()].some((k) => k.startsWith("review:"))
+    );
   }
 
   private allowLspPath(absPath: string): void {
@@ -992,6 +1148,9 @@ export class CockpitPanelManager implements vscode.Disposable {
     this.pendingNoteFocus.clear();
     this.openingPanels.clear();
     this.noteMarkersByReviewId.clear();
+    this.panelRoutes.clear();
+    this.panelReviewIds.clear();
+    this.activePanel = null;
     this.activePanelKey = null;
     for (const panel of this.streamControllers.keys()) this.abortPanelStreams(panel);
   }
@@ -1065,6 +1224,16 @@ export function resolveRepoPath(
   const realTarget = realPathForContainment(resolved);
   if (!isWithinDirectory(realRoot, realTarget)) return null;
   return resolved;
+}
+
+export function formatCockpitTabTitle(key: string, title?: string | null): string {
+  if (key === "start") return "Hunkweave: Start";
+  const trimmed = title?.trim() ?? "";
+  if (trimmed) {
+    const clipped = trimmed.length > 36 ? `${trimmed.slice(0, 35)}…` : trimmed;
+    return `Hunkweave: ${clipped}`;
+  }
+  return `Hunkweave: ${key.slice("review:".length).slice(0, 8)}`;
 }
 
 export function cockpitTabKey(routePath: string): string {
@@ -1172,6 +1341,14 @@ export function parseInboundMessage(raw: unknown): WebviewInboundMessage | null 
       return str("repoRoot") && str("relPath") && optNum("line") && optNum("column") ? ok() : null;
     case "open-abs-file":
       return str("absPath") && optNum("line") && optNum("column") ? ok() : null;
+    case "open-route":
+      return str("path") && optStr("title") ? ok() : null;
+    case "route-changed":
+      return str("path") && (m.reviewId === null || str("reviewId")) && optStr("title") ? ok() : null;
+    case "clipboard-write":
+      return str("id") && str("text") ? ok() : null;
+    case "clipboard-read":
+      return str("id") ? ok() : null;
     case "ide-intel-request":
       return str("id") &&
         typeof m.method === "string" &&

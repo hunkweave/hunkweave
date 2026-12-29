@@ -470,13 +470,15 @@ pub struct ReviewNoteDraft {
     pub severity: Option<String>,
 }
 
-/// Persisted review note tied to a `repo_stream_key` and optional `content_hash`.
+/// Persisted review note tied to a `session_id` (and optional `origin_note_id` lineage when forked).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ReviewNote {
     pub id: String,
     pub session_id: String,
     pub repo_stream_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_note_id: Option<String>,
     pub chapter_id: Option<String>,
     pub hunk_id: Option<String>,
     pub content_hash: Option<String>,

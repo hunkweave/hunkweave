@@ -502,24 +502,30 @@ pub fn parse_codex_config_models(raw_toml: &str) -> Vec<ModelInfo> {
     out
 }
 
-/// Extracts `model` and `availableModels` entries from Claude Code `settings.json`.
+/// Extracts `model` and `availableModels` entries from Claude Code JSON config files.
 pub fn parse_claude_settings_models(raw_json: &str) -> Vec<ModelInfo> {
+    parse_claude_config_models(raw_json, "Claude settings.json")
+}
+
+fn parse_claude_config_models(raw_json: &str, source_label: &str) -> Vec<ModelInfo> {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(raw_json) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
     let mut out = Vec::new();
 
-    if let Some(model) = val.get("model").and_then(|v| v.as_str()).map(str::trim) {
-        push_unique_model(
-            &mut out,
-            &mut seen,
-            ModelInfo {
-                id: model.to_string(),
-                label: format!("{model} (configured default)"),
-                detail: Some("Configured in Claude settings.json".to_string()),
-            },
-        );
+    for key in ["model", "defaultModel"] {
+        if let Some(model) = val.get(key).and_then(|v| v.as_str()).map(str::trim) {
+            push_unique_model(
+                &mut out,
+                &mut seen,
+                ModelInfo {
+                    id: model.to_string(),
+                    label: format!("{model} (configured default)"),
+                    detail: Some(format!("Configured in {source_label}")),
+                },
+            );
+        }
     }
     if let Some(avail) = val.get("availableModels").and_then(|v| v.as_array()) {
         for item in avail {
@@ -530,11 +536,186 @@ pub fn parse_claude_settings_models(raw_json: &str) -> Vec<ModelInfo> {
                     ModelInfo {
                         id: m.to_string(),
                         label: m.to_string(),
-                        detail: Some("Configured in Claude settings.json".to_string()),
+                        detail: Some(format!("Configured in {source_label}")),
                     },
                 );
             }
         }
+    }
+
+    out
+}
+
+/// Parses models returned by Claude Code's stream-json control protocol (`initialize` / `supported_models`).
+pub fn parse_claude_control_models_json(val: &serde_json::Value) -> Vec<ModelInfo> {
+    let arr = val
+        .get("response")
+        .and_then(|r| {
+            r.get("response")
+                .and_then(|inner| {
+                    inner
+                        .get("models")
+                        .or_else(|| inner.get("supported_models"))
+                        .or_else(|| inner.get("availableModels"))
+                })
+                .or_else(|| r.get("models"))
+                .or_else(|| r.get("supported_models"))
+                .or_else(|| r.get("availableModels"))
+        })
+        .or_else(|| val.get("models"))
+        .or_else(|| val.get("supported_models"))
+        .and_then(|v| v.as_array());
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+
+    if let Some(entries) = arr {
+        for entry in entries {
+            if let Some(id_str) = entry.as_str().map(str::trim) {
+                push_unique_model(
+                    &mut out,
+                    &mut seen,
+                    ModelInfo {
+                        id: id_str.to_string(),
+                        label: id_str.to_string(),
+                        detail: None,
+                    },
+                );
+                continue;
+            }
+            let Some(obj) = entry.as_object() else {
+                continue;
+            };
+            let Some(id) = obj
+                .get("value")
+                .or_else(|| obj.get("id"))
+                .or_else(|| obj.get("model"))
+                .or_else(|| obj.get("name"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+            else {
+                continue;
+            };
+            let label = obj
+                .get("displayName")
+                .or_else(|| obj.get("display_name"))
+                .or_else(|| obj.get("label"))
+                .or_else(|| obj.get("name"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id)
+                .to_string();
+            let detail = obj
+                .get("description")
+                .or_else(|| obj.get("detail"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            push_unique_model(
+                &mut out,
+                &mut seen,
+                ModelInfo {
+                    id: id.to_string(),
+                    label,
+                    detail,
+                },
+            );
+        }
+        return out;
+    }
+
+    if val.get("type").and_then(|v| v.as_str()) == Some("system")
+        && let Some(model) = val.get("model").and_then(|v| v.as_str()).map(str::trim)
+    {
+        push_unique_model(
+            &mut out,
+            &mut seen,
+            ModelInfo {
+                id: model.to_string(),
+                label: model.to_string(),
+                detail: Some("Reported by Claude session init".to_string()),
+            },
+        );
+    }
+
+    out
+}
+
+/// Parses selectable models returned by Copilot CLI's ACP `session/new` response.
+pub fn parse_copilot_acp_models_json(val: &serde_json::Value) -> Vec<ModelInfo> {
+    let arr = val
+        .get("result")
+        .and_then(|r| {
+            r.get("models")
+                .and_then(|m| {
+                    m.get("availableModels")
+                        .or_else(|| m.get("models"))
+                        .or_else(|| m.as_array().map(|_| m))
+                })
+                .or_else(|| r.get("availableModels"))
+        })
+        .or_else(|| val.get("availableModels"))
+        .or_else(|| val.get("models"))
+        .and_then(|v| v.as_array());
+    let Some(entries) = arr else {
+        return Vec::new();
+    };
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for entry in entries {
+        if let Some(id_str) = entry.as_str().map(str::trim) {
+            push_unique_model(
+                &mut out,
+                &mut seen,
+                ModelInfo {
+                    id: id_str.to_string(),
+                    label: id_str.to_string(),
+                    detail: None,
+                },
+            );
+            continue;
+        }
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        let Some(id) = obj
+            .get("modelId")
+            .or_else(|| obj.get("id"))
+            .or_else(|| obj.get("model"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+        else {
+            continue;
+        };
+        let label = obj
+            .get("name")
+            .or_else(|| obj.get("displayName"))
+            .or_else(|| obj.get("display_name"))
+            .or_else(|| obj.get("label"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id)
+            .to_string();
+        let detail = obj
+            .get("description")
+            .or_else(|| obj.get("detail"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        push_unique_model(
+            &mut out,
+            &mut seen,
+            ModelInfo {
+                id: id.to_string(),
+                label,
+                detail,
+            },
+        );
     }
 
     out
@@ -599,10 +780,20 @@ fn read_claude_configured_models() -> Vec<ModelInfo> {
         }
     }
 
-    if let Some(dir) = home_subdir(Some("CLAUDE_CONFIG_DIR"), ".claude")
-        && let Ok(raw) = std::fs::read_to_string(dir.join("settings.json"))
+    if let Some(dir) = home_subdir(Some("CLAUDE_CONFIG_DIR"), ".claude") {
+        for filename in ["settings.json", "settings.local.json"] {
+            if let Ok(raw) = std::fs::read_to_string(dir.join(filename)) {
+                for item in parse_claude_config_models(&raw, &format!("Claude {filename}")) {
+                    push_unique_model(&mut out, &mut seen, item);
+                }
+            }
+        }
+    }
+
+    if let Some(home) = hunkweave_core::config::user_home_dir()
+        && let Ok(raw) = std::fs::read_to_string(home.join(".claude.json"))
     {
-        for item in parse_claude_settings_models(&raw) {
+        for item in parse_claude_config_models(&raw, "~/.claude.json") {
             push_unique_model(&mut out, &mut seen, item);
         }
     }
@@ -610,37 +801,89 @@ fn read_claude_configured_models() -> Vec<ModelInfo> {
     out
 }
 
-fn builtin_claude_aliases() -> Vec<ModelInfo> {
-    [
-        ("sonnet", "Claude Sonnet (latest)", "Claude Code alias"),
-        ("opus", "Claude Opus (latest)", "Claude Code alias"),
-        ("haiku", "Claude Haiku (latest)", "Claude Code alias"),
-        (
-            "sonnet[1m]",
-            "Claude Sonnet (1M context)",
-            "Claude Code extended-context alias",
-        ),
-        (
-            "opus[1m]",
-            "Claude Opus (1M context)",
-            "Claude Code extended-context alias",
-        ),
-        (
-            "opusplan",
-            "Opus (plan) + Sonnet (exec)",
-            "Claude Code hybrid alias",
-        ),
-    ]
-    .into_iter()
-    .map(|(id, label, detail)| ModelInfo {
-        id: id.to_string(),
-        label: label.to_string(),
-        detail: Some(detail.to_string()),
-    })
-    .collect()
+fn read_copilot_config_models() -> Vec<ModelInfo> {
+    let Some(dir) = home_subdir(Some("COPILOT_HOME"), ".copilot") else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(dir.join("settings.json")) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    if let Some(model) = val.get("model").and_then(|v| v.as_str()).map(str::trim) {
+        push_unique_model(
+            &mut out,
+            &mut seen,
+            ModelInfo {
+                id: model.to_string(),
+                label: format!("{model} (configured default)"),
+                detail: Some("Configured in Copilot settings.json".to_string()),
+            },
+        );
+    }
+    if let Some(avail) = val.get("availableModels").and_then(|v| v.as_array()) {
+        for item in avail {
+            if let Some(m) = item.as_str().map(str::trim) {
+                push_unique_model(
+                    &mut out,
+                    &mut seen,
+                    ModelInfo {
+                        id: m.to_string(),
+                        label: m.to_string(),
+                        detail: Some("Configured in Copilot settings.json".to_string()),
+                    },
+                );
+            }
+        }
+    }
+    out
 }
 
-/// Queries Codex's `app-server` JSON-RPC `model/list` endpoint over stdio.
+fn spawn_stderr_drain(
+    stderr: Option<tokio::process::ChildStderr>,
+) -> (
+    tokio::task::JoinHandle<Vec<String>>,
+    tokio::sync::oneshot::Receiver<String>,
+) {
+    let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<String>();
+    let handle = tokio::spawn(async move {
+        let mut lines_out = Vec::new();
+        let mut auth_tx = Some(auth_tx);
+        if let Some(stderr) = stderr {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let trimmed = line.trim();
+                if crate::cli_adapter::detect_auth_required_line(trimmed)
+                    && let Some(tx) = auth_tx.take()
+                {
+                    let _ = tx.send(trimmed.to_string());
+                }
+                if lines_out.len() < 64 {
+                    lines_out.push(line);
+                }
+            }
+        }
+        lines_out
+    });
+    (handle, auth_rx)
+}
+
+async fn finish_stderr_detail(handle: tokio::task::JoinHandle<Vec<String>>) -> String {
+    match tokio::time::timeout(Duration::from_millis(200), handle).await {
+        Ok(Ok(lines)) => lines.join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn json_error_mentions_auth(err: &serde_json::Value) -> bool {
+    let text = err.to_string();
+    crate::cli_adapter::detect_auth_required_line(&text)
+}
+
+/// Queries Codex's `app-server` JSON-RPC `model/list` endpoint with sequential handshake and pagination.
 async fn query_codex_app_server_models(bin: &Path) -> Result<Vec<ModelInfo>, String> {
     let sandbox_dir = tempfile::TempDir::new().map_err(|err| {
         format!(
@@ -653,7 +896,7 @@ async fn query_codex_app_server_models(bin: &Path) -> Result<Vec<ModelInfo>, Str
         .current_dir(sandbox_dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(unix)]
     cmd.process_group(0);
@@ -672,52 +915,513 @@ async fn query_codex_app_server_models(bin: &Path) -> Result<Vec<ModelInfo>, Str
     let Some(stdout) = child.stdout.take() else {
         return Err("codex app-server stdout unavailable".to_string());
     };
+    let (stderr_handle, mut auth_rx) = spawn_stderr_drain(child.stderr.take());
 
-    let init_req = format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{{\"clientInfo\":{{\"name\":\"hunkweave\",\"version\":\"{}\"}}}}}}\n",
-        env!("CARGO_PKG_VERSION")
-    );
-    let list_req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"model/list\",\"params\":{}}\n";
-    stdin
-        .write_all(init_req.as_bytes())
-        .await
-        .map_err(|e| format!("failed writing initialize to codex app-server: {e}"))?;
-    stdin
-        .write_all(list_req.as_bytes())
-        .await
-        .map_err(|e| format!("failed writing model/list to codex app-server: {e}"))?;
-    let _ = stdin.flush().await;
+    let init_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": {
+                "name": "hunkweave",
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        }
+    })
+    .to_string();
+    let initialized_notif = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized",
+    })
+    .to_string();
 
     let mut reader = BufReader::new(stdout).lines();
     let result = tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, async {
-        while let Ok(Some(line)) = reader.next_line().await {
-            let trimmed = line.trim();
-            if !trimmed.starts_with('{') {
-                continue;
+        stdin
+            .write_all(format!("{init_req}\n").as_bytes())
+            .await
+            .map_err(|e| format!("failed writing initialize to codex app-server: {e}"))?;
+        let _ = stdin.flush().await;
+
+        // Wait for initialize response (id: 1) before sending notifications/initialized and model/list.
+        loop {
+            tokio::select! {
+                Ok(_line) = &mut auth_rx => {
+                    return Err(auth_required_message(CliKind::Codex));
+                }
+                next = reader.next_line() => {
+                    let Some(line) = next.map_err(|e| e.to_string())? else {
+                        return Err("codex app-server closed before initialize response".to_string());
+                    };
+                    let trimmed = line.trim();
+                    if crate::cli_adapter::detect_auth_required_line(trimmed) {
+                        return Err(auth_required_message(CliKind::Codex));
+                    }
+                    if !trimmed.starts_with('{') {
+                        continue;
+                    }
+                    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                        continue;
+                    };
+                    if val.get("id").and_then(|v| v.as_i64()) != Some(1) {
+                        continue;
+                    }
+                    if let Some(err) = val.get("error") {
+                        if json_error_mentions_auth(err) {
+                            return Err(auth_required_message(CliKind::Codex));
+                        }
+                        return Err(format!("codex app-server initialize error: {err}"));
+                    }
+                    break;
+                }
             }
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
-                continue;
-            };
-            if val.get("id").and_then(|v| v.as_i64()) != Some(2) {
-                continue;
-            }
-            if let Some(err) = val.get("error") {
-                return Err(format!("codex app-server model/list error: {err}"));
-            }
-            return Ok(parse_codex_models_json(&val));
         }
-        Err("codex app-server closed before returning model/list".to_string())
+
+        stdin
+            .write_all(format!("{initialized_notif}\n").as_bytes())
+            .await
+            .map_err(|e| format!("failed writing notifications/initialized to codex app-server: {e}"))?;
+        let _ = stdin.flush().await;
+
+        let mut merged = Vec::new();
+        let mut seen = HashSet::new();
+        let mut cursor: Option<String> = None;
+
+        for page in 0..5_i64 {
+            let req_id = 2 + page;
+            let mut params = serde_json::Map::new();
+            params.insert("limit".to_string(), serde_json::json!(100));
+            if let Some(ref cur) = cursor {
+                params.insert("cursor".to_string(), serde_json::Value::String(cur.clone()));
+            }
+            let list_req = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "model/list",
+                "params": params,
+            })
+            .to_string();
+            stdin
+                .write_all(format!("{list_req}\n").as_bytes())
+                .await
+                .map_err(|e| format!("failed writing model/list to codex app-server: {e}"))?;
+            let _ = stdin.flush().await;
+
+            let next_cursor = loop {
+                tokio::select! {
+                    Ok(_line) = &mut auth_rx => {
+                        return Err(auth_required_message(CliKind::Codex));
+                    }
+                    next = reader.next_line() => {
+                        let Some(line) = next.map_err(|e| e.to_string())? else {
+                            return Err("codex app-server closed before returning model/list".to_string());
+                        };
+                        let trimmed = line.trim();
+                        if crate::cli_adapter::detect_auth_required_line(trimmed) {
+                            return Err(auth_required_message(CliKind::Codex));
+                        }
+                        if !trimmed.starts_with('{') {
+                            continue;
+                        }
+                        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                            continue;
+                        };
+                        if val.get("id").and_then(|v| v.as_i64()) != Some(req_id) {
+                            continue;
+                        }
+                        if let Some(err) = val.get("error") {
+                            if json_error_mentions_auth(err) {
+                                return Err(auth_required_message(CliKind::Codex));
+                            }
+                            return Err(format!("codex app-server model/list error: {err}"));
+                        }
+                        for item in parse_codex_models_json(&val) {
+                            push_unique_model(&mut merged, &mut seen, item);
+                        }
+                        break val
+                            .get("result")
+                            .and_then(|r| r.get("nextCursor"))
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                    }
+                }
+            };
+
+            match next_cursor {
+                Some(cur) if Some(&cur) != cursor.as_ref() => cursor = Some(cur),
+                _ => break,
+            }
+        }
+
+        Ok(merged)
     })
     .await;
 
     drop(stdin);
     group.kill();
     let _ = child.kill().await;
+    let stderr_text = finish_stderr_detail(stderr_handle).await;
 
     match result {
-        Ok(inner) => inner,
+        Ok(Ok(models)) => Ok(models),
+        Ok(Err(err)) => {
+            if !err.contains("requires authentication") && !stderr_text.trim().is_empty() {
+                if stderr_text
+                    .lines()
+                    .any(crate::cli_adapter::detect_auth_required_line)
+                {
+                    return Err(auth_required_message(CliKind::Codex));
+                }
+                Err(format!("{err} ({})", trim_error_detail(&stderr_text, "")))
+            } else {
+                Err(err)
+            }
+        }
         Err(_) => Err(format!(
             "timed out after {}s waiting for `codex app-server` model/list",
+            MODEL_DISCOVERY_TIMEOUT.as_secs()
+        )),
+    }
+}
+
+/// Queries Claude Code's stream-json control protocol for live supported models.
+async fn query_claude_live_models(bin: &Path) -> Result<Vec<ModelInfo>, String> {
+    let sandbox_dir = tempfile::TempDir::new().map_err(|err| {
+        format!(
+            "failed to create sandbox dir for `{}`: {err}",
+            bin.display()
+        )
+    })?;
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ])
+    .current_dir(sandbox_dir.path())
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    for key in SESSION_MARKER_ENV {
+        cmd.env_remove(key);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("failed to launch `{}` stream-json probe: {err}", bin.display()))?;
+    let mut group = ProcessGroupGuard::new(child.id());
+
+    let Some(mut stdin) = child.stdin.take() else {
+        return Err("claude stream-json stdin unavailable".to_string());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return Err("claude stream-json stdout unavailable".to_string());
+    };
+    let (stderr_handle, mut auth_rx) = spawn_stderr_drain(child.stderr.take());
+
+    let init_req = serde_json::json!({
+        "type": "control_request",
+        "request_id": "hw-init",
+        "request": { "subtype": "initialize" }
+    })
+    .to_string();
+    let models_req = serde_json::json!({
+        "type": "control_request",
+        "request_id": "hw-models",
+        "request": { "subtype": "supported_models" }
+    })
+    .to_string();
+
+    let mut reader = BufReader::new(stdout).lines();
+    let result = tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, async {
+        stdin
+            .write_all(format!("{init_req}\n").as_bytes())
+            .await
+            .map_err(|e| format!("failed writing initialize control request to claude: {e}"))?;
+        let _ = stdin.flush().await;
+
+        let mut merged = Vec::new();
+        let mut seen = HashSet::new();
+        let mut requested_models = false;
+        let mut last_err: Option<String> = None;
+
+        loop {
+            tokio::select! {
+                Ok(_line) = &mut auth_rx => {
+                    return Err(auth_required_message(CliKind::Claude));
+                }
+                next = reader.next_line() => {
+                    let Some(line) = next.map_err(|e| e.to_string())? else {
+                        break;
+                    };
+                    let trimmed = line.trim();
+                    if crate::cli_adapter::detect_auth_required_line(trimmed) {
+                        return Err(auth_required_message(CliKind::Claude));
+                    }
+                    if !trimmed.starts_with('{') {
+                        continue;
+                    }
+                    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                        continue;
+                    };
+                    let parsed = parse_claude_control_models_json(&val);
+                    for item in parsed {
+                        push_unique_model(&mut merged, &mut seen, item);
+                    }
+                    if val.get("type").and_then(|v| v.as_str()) == Some("control_response") {
+                        let req_id = val
+                            .get("response")
+                            .and_then(|r| r.get("request_id"))
+                            .or_else(|| val.get("request_id"))
+                            .and_then(|v| v.as_str());
+                        let subtype = val
+                            .get("response")
+                            .and_then(|r| r.get("subtype"))
+                            .and_then(|v| v.as_str());
+                        if subtype == Some("error") {
+                            let err_val = val
+                                .get("response")
+                                .and_then(|r| r.get("error"))
+                                .unwrap_or(&val);
+                            if json_error_mentions_auth(err_val) {
+                                return Err(auth_required_message(CliKind::Claude));
+                            }
+                            last_err = Some(trim_error_detail(&err_val.to_string(), ""));
+                        }
+                        if req_id == Some("hw-init") {
+                            if !merged.is_empty() && val.get("response").and_then(|r| r.get("response").or(Some(r))).is_some() {
+                                break;
+                            }
+                            if !requested_models {
+                                requested_models = true;
+                                stdin
+                                    .write_all(format!("{models_req}\n").as_bytes())
+                                    .await
+                                    .map_err(|e| format!("failed writing supported_models request to claude: {e}"))?;
+                                let _ = stdin.flush().await;
+                                continue;
+                            }
+                        }
+                        if req_id == Some("hw-models") {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if !merged.is_empty() {
+            Ok(merged)
+        } else {
+            Err(last_err.unwrap_or_else(|| {
+                "claude control protocol did not return a live model list".to_string()
+            }))
+        }
+    })
+    .await;
+
+    drop(stdin);
+    group.kill();
+    let _ = child.kill().await;
+    let stderr_text = finish_stderr_detail(stderr_handle).await;
+
+    match result {
+        Ok(Ok(models)) => Ok(models),
+        Ok(Err(err)) => {
+            if !err.contains("requires authentication") && !stderr_text.trim().is_empty() {
+                if stderr_text
+                    .lines()
+                    .any(crate::cli_adapter::detect_auth_required_line)
+                {
+                    return Err(auth_required_message(CliKind::Claude));
+                }
+                Err(format!("{err} ({})", trim_error_detail(&stderr_text, "")))
+            } else {
+                Err(err)
+            }
+        }
+        Err(_) => Err(format!(
+            "timed out after {}s waiting for `claude` live model discovery",
+            MODEL_DISCOVERY_TIMEOUT.as_secs()
+        )),
+    }
+}
+
+/// Queries Copilot CLI's ACP server (`copilot --acp`) via `initialize` + `session/new`.
+async fn query_copilot_acp_models(bin: &Path) -> Result<Vec<ModelInfo>, String> {
+    let sandbox_dir = tempfile::TempDir::new().map_err(|err| {
+        format!(
+            "failed to create sandbox dir for `{}`: {err}",
+            bin.display()
+        )
+    })?;
+    let mut cmd = Command::new(bin);
+    cmd.arg("--acp")
+        .current_dir(sandbox_dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    for key in SESSION_MARKER_ENV {
+        cmd.env_remove(key);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("failed to launch `{}` --acp: {err}", bin.display()))?;
+    let mut group = ProcessGroupGuard::new(child.id());
+
+    let Some(mut stdin) = child.stdin.take() else {
+        return Err("copilot --acp stdin unavailable".to_string());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return Err("copilot --acp stdout unavailable".to_string());
+    };
+    let (stderr_handle, mut auth_rx) = spawn_stderr_drain(child.stderr.take());
+
+    let init_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": {},
+            "clientInfo": {
+                "name": "hunkweave",
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        }
+    })
+    .to_string();
+    let session_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "session/new",
+        "params": {
+            "cwd": sandbox_dir.path().to_string_lossy(),
+            "mcpServers": [],
+        }
+    })
+    .to_string();
+
+    let mut reader = BufReader::new(stdout).lines();
+    let result = tokio::time::timeout(MODEL_DISCOVERY_TIMEOUT, async {
+        stdin
+            .write_all(format!("{init_req}\n").as_bytes())
+            .await
+            .map_err(|e| format!("failed writing initialize to copilot --acp: {e}"))?;
+        let _ = stdin.flush().await;
+
+        loop {
+            tokio::select! {
+                Ok(_line) = &mut auth_rx => {
+                    return Err(auth_required_message(CliKind::Copilot));
+                }
+                next = reader.next_line() => {
+                    let Some(line) = next.map_err(|e| e.to_string())? else {
+                        return Err("copilot --acp closed before initialize response".to_string());
+                    };
+                    let trimmed = line.trim();
+                    if crate::cli_adapter::detect_auth_required_line(trimmed) {
+                        return Err(auth_required_message(CliKind::Copilot));
+                    }
+                    if !trimmed.starts_with('{') {
+                        continue;
+                    }
+                    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                        continue;
+                    };
+                    if val.get("id").and_then(|v| v.as_i64()) != Some(1) {
+                        continue;
+                    }
+                    if let Some(err) = val.get("error") {
+                        if json_error_mentions_auth(err) {
+                            return Err(auth_required_message(CliKind::Copilot));
+                        }
+                        return Err(format!("copilot --acp initialize error: {err}"));
+                    }
+                    break;
+                }
+            }
+        }
+
+        stdin
+            .write_all(format!("{session_req}\n").as_bytes())
+            .await
+            .map_err(|e| format!("failed writing session/new to copilot --acp: {e}"))?;
+        let _ = stdin.flush().await;
+
+        loop {
+            tokio::select! {
+                Ok(_line) = &mut auth_rx => {
+                    return Err(auth_required_message(CliKind::Copilot));
+                }
+                next = reader.next_line() => {
+                    let Some(line) = next.map_err(|e| e.to_string())? else {
+                        return Err("copilot --acp closed before returning session/new".to_string());
+                    };
+                    let trimmed = line.trim();
+                    if crate::cli_adapter::detect_auth_required_line(trimmed) {
+                        return Err(auth_required_message(CliKind::Copilot));
+                    }
+                    if !trimmed.starts_with('{') {
+                        continue;
+                    }
+                    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                        continue;
+                    };
+                    if val.get("id").and_then(|v| v.as_i64()) != Some(2) {
+                        continue;
+                    }
+                    if let Some(err) = val.get("error") {
+                        if json_error_mentions_auth(err) {
+                            return Err(auth_required_message(CliKind::Copilot));
+                        }
+                        return Err(format!("copilot --acp session/new error: {err}"));
+                    }
+                    let models = parse_copilot_acp_models_json(&val);
+                    if models.is_empty() {
+                        return Err("copilot --acp session/new returned no selectable models".to_string());
+                    }
+                    return Ok(models);
+                }
+            }
+        }
+    })
+    .await;
+
+    drop(stdin);
+    group.kill();
+    let _ = child.kill().await;
+    let stderr_text = finish_stderr_detail(stderr_handle).await;
+
+    match result {
+        Ok(Ok(models)) => Ok(models),
+        Ok(Err(err)) => {
+            if !err.contains("requires authentication") && !stderr_text.trim().is_empty() {
+                if stderr_text
+                    .lines()
+                    .any(crate::cli_adapter::detect_auth_required_line)
+                {
+                    return Err(auth_required_message(CliKind::Copilot));
+                }
+                Err(format!("{err} ({})", trim_error_detail(&stderr_text, "")))
+            } else {
+                Err(err)
+            }
+        }
+        Err(_) => Err(format!(
+            "timed out after {}s waiting for `copilot --acp` model list",
             MODEL_DISCOVERY_TIMEOUT.as_secs()
         )),
     }
@@ -799,25 +1503,38 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
             let mut seen = HashSet::new();
             let config_models = read_codex_config_models();
 
-            if let Ok(live) = query_codex_app_server_models(&bin_path).await
-                && !live.is_empty()
-            {
-                for item in live.into_iter().chain(config_models) {
-                    push_unique_model(&mut merged, &mut seen, item);
+            let live_err = match query_codex_app_server_models(&bin_path).await {
+                Ok(live) if !live.is_empty() => {
+                    for item in live.into_iter().chain(config_models) {
+                        push_unique_model(&mut merged, &mut seen, item);
+                    }
+                    return ProviderModels {
+                        provider: provider_name,
+                        available: true,
+                        supports_live_list: true,
+                        hint: format!(
+                            "Loaded {} model(s) live from `codex app-server`. Leave blank for CLI default or type any model ID.",
+                            merged.len()
+                        ),
+                        models: merged,
+                        source: Some("codex app-server (model/list)".to_string()),
+                        error: None,
+                    };
                 }
-                return ProviderModels {
-                    provider: provider_name,
-                    available: true,
-                    supports_live_list: true,
-                    hint: format!(
-                        "Loaded {} model(s) live from `codex app-server`. Leave blank for CLI default or type any model ID.",
-                        merged.len()
-                    ),
-                    models: merged,
-                    source: Some("codex app-server (model/list)".to_string()),
-                    error: None,
-                };
-            }
+                Ok(_) => Some("codex app-server returned no selectable models".to_string()),
+                Err(err) if err.contains("requires authentication") => {
+                    return ProviderModels {
+                        provider: provider_name,
+                        available: true,
+                        supports_live_list: true,
+                        models: Vec::new(),
+                        hint: "Codex requires sign-in to list models. Leave blank for CLI default or enter a model ID manually after signing in.".to_string(),
+                        source: Some("codex app-server (model/list)".to_string()),
+                        error: Some(err),
+                    };
+                }
+                Err(err) => Some(err),
+            };
 
             let cached = read_codex_models_cache();
             if !cached.is_empty() {
@@ -834,29 +1551,43 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                     ),
                     models: merged,
                     source: Some("~/.codex/models_cache.json".to_string()),
-                    error: None,
+                    error: live_err,
                 };
             }
 
-            if let Ok((0, stdout, _)) = run_cli_query(provider, &bin_path, &["models"]).await {
-                let cli_models = parse_agy_models_output(&stdout);
-                if !cli_models.is_empty() {
-                    for item in cli_models.into_iter().chain(config_models) {
-                        push_unique_model(&mut merged, &mut seen, item);
+            match run_cli_query(provider, &bin_path, &["models"]).await {
+                Ok((0, stdout, _)) => {
+                    let cli_models = parse_agy_models_output(&stdout);
+                    if !cli_models.is_empty() {
+                        for item in cli_models.into_iter().chain(config_models) {
+                            push_unique_model(&mut merged, &mut seen, item);
+                        }
+                        return ProviderModels {
+                            provider: provider_name,
+                            available: true,
+                            supports_live_list: true,
+                            hint: format!(
+                                "Loaded {} model(s) live from `codex models`. Leave blank for CLI default or type any model ID.",
+                                merged.len()
+                            ),
+                            models: merged,
+                            source: Some("codex models".to_string()),
+                            error: None,
+                        };
                     }
+                }
+                Err(err) if err.contains("requires authentication") => {
                     return ProviderModels {
                         provider: provider_name,
                         available: true,
                         supports_live_list: true,
-                        hint: format!(
-                            "Loaded {} model(s) live from `codex models`. Leave blank for CLI default or type any model ID.",
-                            merged.len()
-                        ),
-                        models: merged,
+                        models: Vec::new(),
+                        hint: "Codex requires sign-in to list models.".to_string(),
                         source: Some("codex models".to_string()),
-                        error: None,
+                        error: Some(err),
                     };
                 }
+                _ => {}
             }
 
             let help_probe = run_cli_query(provider, &bin_path, &["exec", "--help"]).await;
@@ -890,18 +1621,49 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 supports_live_list: false,
                 models: merged,
                 hint,
-                source: Some("codex exec --help".to_string()),
-                error: None,
+                source: Some("codex config + --help".to_string()),
+                error: live_err,
             }
         }
         CliKind::Claude => {
             let mut merged = Vec::new();
             let mut seen = HashSet::new();
+            let config_models = read_claude_configured_models();
 
-            for item in read_claude_configured_models() {
-                push_unique_model(&mut merged, &mut seen, item);
-            }
-            for item in builtin_claude_aliases() {
+            let live_err = match query_claude_live_models(&bin_path).await {
+                Ok(live) if !live.is_empty() => {
+                    for item in live.into_iter().chain(config_models) {
+                        push_unique_model(&mut merged, &mut seen, item);
+                    }
+                    return ProviderModels {
+                        provider: provider_name,
+                        available: true,
+                        supports_live_list: true,
+                        hint: format!(
+                            "Loaded {} model(s) live from `claude` control protocol. Leave blank for CLI default or type any model ID.",
+                            merged.len()
+                        ),
+                        models: merged,
+                        source: Some("claude stream-json (control protocol)".to_string()),
+                        error: None,
+                    };
+                }
+                Ok(_) => Some("claude control protocol returned no selectable models".to_string()),
+                Err(err) if err.contains("requires authentication") => {
+                    return ProviderModels {
+                        provider: provider_name,
+                        available: true,
+                        supports_live_list: true,
+                        models: Vec::new(),
+                        hint: "Claude requires sign-in to list models. Leave blank for CLI default or enter a model ID manually after signing in.".to_string(),
+                        source: Some("claude stream-json (control protocol)".to_string()),
+                        error: Some(err),
+                    };
+                }
+                Err(err) => Some(err),
+            };
+
+            for item in config_models {
                 push_unique_model(&mut merged, &mut seen, item);
             }
 
@@ -918,10 +1680,18 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
             }
 
             let hint = match help_line {
-                Some(line) => format!(
-                    "`claude` exposes model aliases (`sonnet`, `opus`, `haiku`, `sonnet[1m]`, `opus[1m]`) rather than a live API list; pick an alias or type any full model ID. CLI help: {line}"
+                Some(line) if !merged.is_empty() => format!(
+                    "Loaded {} model(s) from local Claude config and CLI help. Leave blank for CLI default or type any model ID. CLI help: {line}",
+                    merged.len()
                 ),
-                None => "`claude` uses model aliases (`sonnet`, `opus`, `haiku`, `sonnet[1m]`, `opus[1m]`) or full model IDs. Leave blank for CLI default.".to_string(),
+                Some(line) => format!(
+                    "Could not query live Claude models; leave blank for CLI default or enter a model ID manually. CLI help: {line}"
+                ),
+                None if !merged.is_empty() => format!(
+                    "Loaded {} model(s) from local Claude config. Leave blank for CLI default or type any model ID.",
+                    merged.len()
+                ),
+                None => "Could not query live Claude models; leave blank for CLI default or enter a model ID manually.".to_string(),
             };
             ProviderModels {
                 provider: provider_name,
@@ -929,33 +1699,85 @@ pub async fn discover_provider_models(provider: CliKind, config: &Config) -> Pro
                 supports_live_list: false,
                 models: merged,
                 hint,
-                source: Some("claude settings + aliases".to_string()),
-                error: None,
+                source: Some("claude config + --help".to_string()),
+                error: live_err,
             }
         }
         CliKind::Copilot => {
+            let mut merged = Vec::new();
+            let mut seen = HashSet::new();
+            let config_models = read_copilot_config_models();
+
+            let live_err = match query_copilot_acp_models(&bin_path).await {
+                Ok(live) if !live.is_empty() => {
+                    for item in live.into_iter().chain(config_models) {
+                        push_unique_model(&mut merged, &mut seen, item);
+                    }
+                    return ProviderModels {
+                        provider: provider_name,
+                        available: true,
+                        supports_live_list: true,
+                        hint: format!(
+                            "Loaded {} model(s) live from `copilot --acp`. Leave blank for CLI default or type any model ID.",
+                            merged.len()
+                        ),
+                        models: merged,
+                        source: Some("copilot --acp (session/new)".to_string()),
+                        error: None,
+                    };
+                }
+                Ok(_) => Some("copilot --acp returned no selectable models".to_string()),
+                Err(err) if err.contains("requires authentication") => {
+                    return ProviderModels {
+                        provider: provider_name,
+                        available: true,
+                        supports_live_list: true,
+                        models: Vec::new(),
+                        hint: "Copilot requires sign-in to list models. Leave blank for CLI default or enter a model ID manually after signing in.".to_string(),
+                        source: Some("copilot --acp".to_string()),
+                        error: Some(err),
+                    };
+                }
+                Err(err) => Some(err),
+            };
+
+            for item in config_models {
+                push_unique_model(&mut merged, &mut seen, item);
+            }
+
             let help_probe = run_cli_query(provider, &bin_path, &["--help"]).await;
-            let (models, help_line) = match help_probe {
+            let (help_models, help_line) = match help_probe {
                 Ok((_, stdout, stderr)) => {
                     let combined = format!("{stdout}\n{stderr}");
                     parse_cli_help_models(&combined)
                 }
                 Err(_) => (Vec::new(), None),
             };
+            for item in help_models {
+                push_unique_model(&mut merged, &mut seen, item);
+            }
             let hint = match help_line {
-                Some(line) => format!(
-                    "`copilot` does not expose a live model list; leave blank for the CLI default or type a model ID. CLI help: {line}"
+                Some(line) if !merged.is_empty() => format!(
+                    "Loaded {} model(s) from local Copilot config and CLI help. Leave blank for CLI default or type any model ID. CLI help: {line}",
+                    merged.len()
                 ),
-                None => "`copilot` does not expose a live model list; leave blank for the CLI default or type a model ID.".to_string(),
+                Some(line) => format!(
+                    "Could not query live Copilot models; leave blank for CLI default or enter a model ID manually. CLI help: {line}"
+                ),
+                None if !merged.is_empty() => format!(
+                    "Loaded {} model(s) from local Copilot config. Leave blank for CLI default or type any model ID.",
+                    merged.len()
+                ),
+                None => "Could not query live Copilot models; leave blank for CLI default or enter a model ID manually.".to_string(),
             };
             ProviderModels {
                 provider: provider_name,
                 available: true,
                 supports_live_list: false,
-                models,
+                models: merged,
                 hint,
-                source: Some("copilot --help".to_string()),
-                error: None,
+                source: Some("copilot config + --help".to_string()),
+                error: live_err,
             }
         }
     }
@@ -1035,16 +1857,27 @@ Options:
         let claude_bin = dir.path().join("fake-claude");
         std::fs::write(
             &claude_bin,
-            "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then\n  cat <<'EOF'\n  --model <model>  Alias such as 'sonnet' or 'haiku'\nEOF\nfi\n",
+            "#!/bin/sh\nif [ \"$1\" = \"--help\" ]; then\n  cat <<'EOF'\n  --model <model>  Alias such as 'alpha-alias' or 'beta-alias'\nEOF\n  exit 0\nfi\nif [ \"$1\" = \"--print\" ]; then\n  while IFS= read -r line; do\n    case \"$line\" in\n      *'hw-init'*) printf '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"hw-init\",\"response\":{\"models\":[{\"value\":\"claude-live-1\",\"displayName\":\"Claude Live 1\",\"description\":\"Live model\"}]}}}\\n'; exit 0 ;;\n    esac\n  done\nfi\n",
         )
         .unwrap();
         let mut perms = std::fs::metadata(&claude_bin).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&claude_bin, perms).unwrap();
 
+        let copilot_bin = dir.path().join("fake-copilot");
+        std::fs::write(
+            &copilot_bin,
+            "#!/bin/sh\nif [ \"$1\" = \"--acp\" ]; then\n  while IFS= read -r line; do\n    case \"$line\" in\n      *'\"id\":1'*) printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}\\n' ;;\n      *'\"id\":2'*) printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"models\":{\"availableModels\":[{\"modelId\":\"copilot-live-1\",\"name\":\"Copilot Live 1\"}]}}}\\n'; exit 0 ;;\n    esac\n  done\nfi\n",
+        )
+        .unwrap();
+        let mut copilot_perms = std::fs::metadata(&copilot_bin).unwrap().permissions();
+        copilot_perms.set_mode(0o755);
+        std::fs::set_permissions(&copilot_bin, copilot_perms).unwrap();
+
         let cfg = Config {
             agy_bin: agy_bin.to_string_lossy().to_string(),
             claude_bin: claude_bin.to_string_lossy().to_string(),
+            copilot_bin: copilot_bin.to_string_lossy().to_string(),
             codex_bin: "/nonexistent-codex-bin-for-test".to_string(),
             ..Config::default()
         };
@@ -1057,26 +1890,27 @@ Options:
 
         let claude = discover_provider_models(CliKind::Claude, &cfg).await;
         assert!(claude.available);
-        assert!(!claude.supports_live_list);
-        let claude_ids: Vec<&str> = claude.models.iter().map(|m| m.id.as_str()).collect();
-        for expected in [
-            "sonnet",
-            "opus",
-            "haiku",
-            "sonnet[1m]",
-            "opus[1m]",
-            "opusplan",
-        ] {
-            assert!(
-                claude_ids.contains(&expected),
-                "missing expected claude alias {expected} in {claude_ids:?}"
-            );
-        }
+        assert!(claude.supports_live_list);
+        assert_eq!(
+            claude.source.as_deref(),
+            Some("claude stream-json (control protocol)")
+        );
+        assert!(claude.models.iter().any(|m| m.id == "claude-live-1"));
+        assert!(!claude.models.iter().any(|m| m.id == "opusplan"));
+
+        let copilot = discover_provider_models(CliKind::Copilot, &cfg).await;
+        assert!(copilot.available);
+        assert!(copilot.supports_live_list);
+        assert_eq!(
+            copilot.source.as_deref(),
+            Some("copilot --acp (session/new)")
+        );
+        assert!(copilot.models.iter().any(|m| m.id == "copilot-live-1"));
 
         let codex_bin = dir.path().join("fake-codex");
         std::fs::write(
             &codex_bin,
-            "#!/bin/sh\nif [ \"$1\" = \"app-server\" ]; then\n  while IFS= read -r line; do\n    case \"$line\" in\n      *'\"id\":1'*) printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n' ;;\n      *'\"id\":2'*) printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"data\":[{\"id\":\"gpt-5.3-codex\",\"displayName\":\"GPT-5.3 Codex\",\"visibility\":\"list\"},{\"id\":\"hidden-exp\",\"visibility\":\"hide\"}]}}\\n'; exit 0 ;;\n    esac\n  done\nfi\n",
+            "#!/bin/sh\nif [ \"$1\" = \"app-server\" ]; then\n  saw_init=0\n  saw_notif=0\n  while IFS= read -r line; do\n    case \"$line\" in\n      *'\"id\":1'*) saw_init=1; printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n' ;;\n      *'notifications/initialized'*) saw_notif=1 ;;\n      *'\"id\":2'*) if [ \"$saw_init\" != \"1\" ] || [ \"$saw_notif\" != \"1\" ]; then echo 'bad handshake order' >&2; exit 2; fi; printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"data\":[{\"id\":\"gpt-page-1\",\"displayName\":\"GPT Page 1\",\"visibility\":\"list\"},{\"id\":\"hidden-exp\",\"visibility\":\"hide\"}],\"nextCursor\":\"p2\"}}\\n' ;;\n      *'\"id\":3'*) printf '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"data\":[{\"id\":\"gpt-page-2\",\"displayName\":\"GPT Page 2\",\"visibility\":\"list\"}]}}\\n'; exit 0 ;;\n    esac\n  done\nfi\n",
         )
         .unwrap();
         let mut codex_perms = std::fs::metadata(&codex_bin).unwrap().permissions();
@@ -1094,12 +1928,99 @@ Options:
             codex.source.as_deref(),
             Some("codex app-server (model/list)")
         );
-        assert!(codex.models.iter().any(|m| m.id == "gpt-5.3-codex"));
+        assert!(codex.models.iter().any(|m| m.id == "gpt-page-1"));
+        assert!(codex.models.iter().any(|m| m.id == "gpt-page-2"));
         assert!(!codex.models.iter().any(|m| m.id == "hidden-exp"));
 
         let missing = discover_provider_models(CliKind::Codex, &cfg).await;
         assert!(!missing.available);
         assert!(missing.error.is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn discover_provider_models_reports_errors_without_static_claude_aliases() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let claude_empty = dir.path().join("claude-empty");
+        std::fs::write(
+            &claude_empty,
+            "#!/bin/sh\necho 'protocol unsupported' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&claude_empty).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&claude_empty, perms).unwrap();
+
+        let copilot_auth = dir.path().join("copilot-auth");
+        std::fs::write(
+            &copilot_auth,
+            "#!/bin/sh\nif [ \"$1\" = \"--acp\" ]; then\n  while IFS= read -r line; do\n    case \"$line\" in\n      *'\"id\":1'*) printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}\\n' ;;\n      *'\"id\":2'*) printf '{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}\\n'; exit 0 ;;\n    esac\n  done\nfi\n",
+        )
+        .unwrap();
+        let mut cp_perms = std::fs::metadata(&copilot_auth).unwrap().permissions();
+        cp_perms.set_mode(0o755);
+        std::fs::set_permissions(&copilot_auth, cp_perms).unwrap();
+
+        let cfg = Config {
+            claude_bin: claude_empty.to_string_lossy().to_string(),
+            copilot_bin: copilot_auth.to_string_lossy().to_string(),
+            ..Config::default()
+        };
+
+        let claude = discover_provider_models(CliKind::Claude, &cfg).await;
+        assert!(!claude.supports_live_list);
+        assert!(claude.error.as_deref().unwrap_or("").contains("protocol unsupported"));
+        assert!(!claude.models.iter().any(|m| m.detail.as_deref() == Some("Claude Code alias")));
+
+        let copilot = discover_provider_models(CliKind::Copilot, &cfg).await;
+        assert!(copilot.supports_live_list);
+        assert!(copilot.models.is_empty());
+        assert!(
+            copilot
+                .error
+                .as_deref()
+                .unwrap_or("")
+                .contains("requires authentication")
+        );
+    }
+
+    #[test]
+    fn parses_claude_control_and_copilot_acp_models() {
+        let claude_resp = serde_json::json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": "hw-models",
+                "response": {
+                    "models": [
+                        { "value": "claude-dynamic-a", "displayName": "Claude Dynamic A", "description": "Fast" },
+                        { "id": "claude-dynamic-b", "label": "Claude Dynamic B" }
+                    ]
+                }
+            }
+        });
+        let claude_models = parse_claude_control_models_json(&claude_resp);
+        assert_eq!(claude_models.len(), 2);
+        assert_eq!(claude_models[0].id, "claude-dynamic-a");
+        assert_eq!(claude_models[1].id, "claude-dynamic-b");
+
+        let copilot_resp = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "models": {
+                    "availableModels": [
+                        { "modelId": "copilot-dyn-1", "name": "Copilot Dyn 1", "description": "Primary" }
+                    ]
+                }
+            }
+        });
+        let copilot_models = parse_copilot_acp_models_json(&copilot_resp);
+        assert_eq!(copilot_models.len(), 1);
+        assert_eq!(copilot_models[0].id, "copilot-dyn-1");
+        assert_eq!(copilot_models[0].label, "Copilot Dyn 1");
     }
 
     #[test]
@@ -1161,8 +2082,8 @@ model = 'o4-mini'
     #[test]
     fn is_valid_model_id_rejects_flags_whitespace_and_control_chars() {
         assert!(is_valid_model_id("sonnet"));
-        assert!(is_valid_model_id("sonnet[1m]"));
-        assert!(is_valid_model_id("opus[1m]"));
+        assert!(is_valid_model_id("alias[1m]"));
+        assert!(is_valid_model_id("variant[2m]"));
         assert!(is_valid_model_id("gpt-5.3-codex"));
         assert!(is_valid_model_id("anthropic/claude-3.7:latest"));
 

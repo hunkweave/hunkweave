@@ -65,11 +65,22 @@ class HunkweaveReviewNoteMarkers(private val project: Project) : Disposable {
         project.messageBus.connect(this).subscribe(
             FileEditorManagerListener.FILE_EDITOR_MANAGER,
             object : FileEditorManagerListener {
+                override fun fileOpened(source: com.intellij.openapi.fileEditor.FileEditorManager, file: com.intellij.openapi.vfs.VirtualFile) {
+                    if (file is HunkweaveCockpitVirtualFile) HunkweaveTabStateService.syncFromOpenEditors(project)
+                }
+
+                override fun fileClosed(source: com.intellij.openapi.fileEditor.FileEditorManager, file: com.intellij.openapi.vfs.VirtualFile) {
+                    if (file is HunkweaveCockpitVirtualFile) HunkweaveTabStateService.syncFromOpenEditors(project)
+                }
+
                 override fun selectionChanged(event: FileEditorManagerEvent) {
                     val cockpit = event.newFile as? HunkweaveCockpitVirtualFile ?: return
-                    activateReview(cockpit.tabKey.removePrefix("review:").takeIf {
+                    val editorReviewId = (event.newEditor as? HunkweaveCockpitFileEditor)?.activeReviewId()
+                    val fallbackId = cockpit.tabKey.removePrefix("review:").takeIf {
                         cockpit.tabKey.startsWith("review:")
-                    })
+                    }
+                    activateReview(editorReviewId ?: fallbackId)
+                    HunkweaveTabStateService.syncFromOpenEditors(project)
                 }
             }
         )

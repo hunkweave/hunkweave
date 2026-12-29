@@ -24,7 +24,7 @@ use serde_json::json;
 use crate::review::Review;
 use crate::{AppState, EXPLAIN_WIDGET_CSP};
 
-use super::review::{collect_stream_keys, record_progress};
+use super::review::record_progress;
 use super::{ApiError, ReviewCtx};
 
 #[derive(Debug, Deserialize)]
@@ -186,12 +186,11 @@ pub async fn create_note(
     Ok((StatusCode::CREATED, Json(note)))
 }
 
-/// `POST /api/r/{review_id}/notes/resolve-all` — resolves all open notes for the review's repository stream keys.
+/// `POST /api/r/{review_id}/notes/resolve-all` — resolves all open notes belonging to this review.
 pub async fn resolve_all_notes(
     ReviewCtx(review): ReviewCtx,
 ) -> Result<Json<ResolveAllNotesResponse>, ApiError> {
-    let stream_keys = collect_stream_keys(&review.data().ledger);
-    let resolved_count = review.store.resolve_all_notes(&stream_keys)?;
+    let resolved_count = review.store.resolve_all_notes_for_session(&review.id)?;
     record_progress(&review);
     Ok(Json(ResolveAllNotesResponse { resolved_count }))
 }
@@ -234,17 +233,11 @@ pub async fn delete_note(
     }))
 }
 
-/// 404s unless the note belongs to one of this review's repository streams.
+/// 404s unless the note belongs to this review session.
 fn ensure_note_in_review(review: &Review, note_id: &str) -> Result<(), ApiError> {
     let missing = || ApiError::not_found(format!("review note not found: {note_id}"));
     let note = review.store.get_note(note_id)?.ok_or_else(missing)?;
-    let data = review.data();
-    if data
-        .ledger
-        .repos
-        .iter()
-        .any(|r| r.stream_key == note.repo_stream_key)
-    {
+    if note.session_id == review.id {
         Ok(())
     } else {
         Err(missing())
@@ -258,10 +251,9 @@ pub async fn export_agent_prompt(
     body: Option<Json<ExportPromptRequest>>,
 ) -> Result<Json<ExportPromptResponse>, ApiError> {
     let data = review.data();
-    let stream_keys = collect_stream_keys(&data.ledger);
     let loaded = review
         .store
-        .load_notes_for_ledger(&stream_keys, &data.ledger)?;
+        .load_notes_for_session(&review.id, &data.ledger)?;
 
     let mut all_notes = loaded.attached;
     all_notes.extend(loaded.changed_notes);
@@ -297,10 +289,9 @@ pub async fn export_markdown(
         .clone()
         .ok_or_else(|| ApiError::conflict("no review plan available yet"))?;
 
-    let stream_keys = collect_stream_keys(&data.ledger);
     let loaded = review
         .store
-        .load_notes_for_ledger(&stream_keys, &data.ledger)?;
+        .load_notes_for_session(&review.id, &data.ledger)?;
 
     let mut all_notes = loaded.attached;
     all_notes.extend(loaded.changed_notes);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Markdown } from "../../lib/markdown";
+import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ContextSyncResponse, RepoContextHealth } from "../../types/api";
 import { Dialog } from "../ui/Dialog";
 import {
@@ -77,13 +78,10 @@ export function ContextHealthDialog({
 
   const handleCopy = async () => {
     if (!syncResult) return;
-    try {
-      await navigator.clipboard?.writeText(syncResult.suggested_markdown);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Ignore clipboard failures in restricted environments.
-    }
+    const ok = await copyTextToClipboard(syncResult.suggested_markdown);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
   };
 
   const targetOptions = Array.from(

@@ -49,7 +49,8 @@ export function activate(context: vscode.ExtensionContext): void {
     server,
     statusBar,
     output,
-    () => reviewsProvider.refresh()
+    () => reviewsProvider.refresh(),
+    context.workspaceState
   );
 
   const syncReviewOpenContext = (): void => {
@@ -67,6 +68,9 @@ export function activate(context: vscode.ExtensionContext): void {
     server,
     statusBar,
     cockpit,
+    vscode.window.registerWebviewPanelSerializer("hunkweave.cockpit", {
+      deserializeWebviewPanel: (panel, state) => cockpit.revivePanel(panel, state),
+    }),
     vscode.window.registerTreeDataProvider("hunkweave.actions", actionsProvider),
     vscode.window.registerTreeDataProvider("hunkweave.reviews", reviewsProvider),
     vscode.window.registerTreeDataProvider("hunkweave.server", serverProvider),

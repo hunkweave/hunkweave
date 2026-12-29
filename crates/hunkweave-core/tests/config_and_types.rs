@@ -292,6 +292,7 @@ fn hunk_ledger_fingerprint_and_handwritten_ids_work_deterministically() {
         id: "note-1".to_string(),
         session_id: "sess-1".to_string(),
         repo_stream_key: "stream-1".to_string(),
+        origin_note_id: None,
         chapter_id: draft.chapter_id.clone(),
         hunk_id: draft.hunk_id.clone(),
         content_hash: draft.content_hash.clone(),

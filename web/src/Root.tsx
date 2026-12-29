@@ -1,7 +1,14 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { createHunkweaveApi, reviewIdFromPath } from "./lib/api";
 import { DEMO_REVIEW_ID, createDemoHunkweaveApi } from "./lib/demoReview";
-import { getInitialIdePath, isIdeHost, subscribeIdeNavigate } from "./lib/ideBridge";
+import {
+  getInitialIdePath,
+  isIdeHost,
+  notifyIdeRouteChanged,
+  openIdeRoute,
+  subscribeIdeNavigate,
+} from "./lib/ideBridge";
+import { installIdeClipboardShortcuts } from "./lib/clipboard";
 import { initThemeSync } from "./lib/theme";
 import { GlobalTooltip } from "./components/ui/GlobalTooltip";
 
@@ -71,6 +78,11 @@ export function Root({ pathname = window.location.pathname }: { pathname?: strin
 
   useEffect(() => {
     if (!ideHost) return;
+    return installIdeClipboardShortcuts();
+  }, [ideHost]);
+
+  useEffect(() => {
+    if (!ideHost) return;
     return subscribeIdeNavigate((nextPath) => {
       setIdePath(nextPath);
     });
@@ -81,6 +93,10 @@ export function Root({ pathname = window.location.pathname }: { pathname?: strin
   const reviewId = reviewIdFromPath(reviewPath);
   const initialHunkId = hunkIdFromPath(activePathname);
   const isDemo = reviewId === DEMO_REVIEW_ID;
+  useEffect(() => {
+    if (!ideHost) return;
+    notifyIdeRouteChanged(activePathname, reviewId);
+  }, [ideHost, activePathname, reviewId]);
   const api = useMemo(
     () =>
       !reviewId ? null : isDemo ? createDemoHunkweaveApi() : createHunkweaveApi(reviewId),
@@ -102,14 +118,20 @@ export function Root({ pathname = window.location.pathname }: { pathname?: strin
             api={api}
             initialHunkId={initialHunkId}
             onNavigateHome={
-              ideHost ? () => setIdePath("/") : isDemo ? () => navigateStandalone("/") : undefined
+              ideHost
+                ? () => {
+                    if (!openIdeRoute("/")) setIdePath("/");
+                  }
+                : isDemo
+                ? () => navigateStandalone("/")
+                : undefined
             }
             onNavigateReview={
               ideHost
-                ? (id, hunkId) =>
-                    setIdePath(
-                      `/r/${encodeURIComponent(id)}${hunkId ? `#hunk=${encodeURIComponent(hunkId)}` : ""}`
-                    )
+                ? (id, hunkId) => {
+                    const nextUrl = `/r/${encodeURIComponent(id)}${hunkId ? `#hunk=${encodeURIComponent(hunkId)}` : ""}`;
+                    if (!openIdeRoute(nextUrl)) setIdePath(nextUrl);
+                  }
                 : undefined
             }
           />
@@ -117,7 +139,9 @@ export function Root({ pathname = window.location.pathname }: { pathname?: strin
           <StartScreen
             navigate={
               ideHost
-                ? (url) => setIdePath(url)
+                ? (url) => {
+                    if (!openIdeRoute(url)) setIdePath(url);
+                  }
                 : (url) => {
                     if (url === `/r/${DEMO_REVIEW_ID}`) {
                       navigateStandalone(url);
