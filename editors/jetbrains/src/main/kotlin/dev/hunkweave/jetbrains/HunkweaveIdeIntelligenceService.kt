@@ -18,6 +18,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiNamedElement
@@ -25,6 +26,7 @@ import com.intellij.psi.PsiPolyVariantReference
 import com.intellij.psi.PsiReference
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.Processor
 import java.nio.file.Path
 
@@ -328,20 +330,24 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
                 var declElement: PsiElement = nav
                 if (docObj != null && docObj.lineCount > 0) {
                     var current: PsiElement? = nav
-                    for (depth in 0..2) {
+                    for (depth in 0..8) {
                         val curr = current ?: break
+                        if (curr is PsiFile) break
                         val tr = curr.textRange ?: break
                         val sLine = docObj.getLineNumber(tr.startOffset.coerceIn(0, docObj.textLength)) + 1
                         val eLine = docObj.getLineNumber((tr.endOffset - 1).coerceIn(0, docObj.textLength)) + 1
-                        if (eLine > sLine && sLine in (targetLine - 1)..targetLine) {
-                            declElement = curr
-                            if (depth >= 1) break
+                        val span = eLine - sLine + 1
+                        val className = curr.javaClass.simpleName
+                        if (span <= 1200 && sLine <= targetLine && eLine >= targetLine) {
+                            if (isDeclarationPsiClass(className)) {
+                                declElement = curr
+                                break
+                            }
+                            if (eLine > sLine && sLine in (targetLine - 1)..targetLine && depth <= 1) {
+                                declElement = curr
+                            }
                         }
-                        val parent = curr.parent ?: break
-                        val ptr = parent.textRange ?: break
-                        val pStart = docObj.getLineNumber(ptr.startOffset.coerceIn(0, docObj.textLength)) + 1
-                        if (pStart < targetLine - 1) break
-                        current = parent
+                        current = curr.parent ?: break
                     }
                 }
                 val declRange = declElement.textRange
@@ -356,8 +362,13 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
                     targetLine + 10
                 }
                 val previewStart = minOf(elemStartLine, targetLine).coerceAtLeast(1)
-                val rawEnd = maxOf(elemEndLine, targetLine + 10).coerceAtMost(targetDoc.size)
-                val maxEnd = (previewStart + 119).coerceAtMost(targetDoc.size)
+                val expandedEnd = expandDeclarationEndLine(
+                    targetDoc,
+                    previewStart,
+                    maxOf(elemEndLine, targetLine)
+                )
+                val rawEnd = maxOf(expandedEnd, targetLine + 10).coerceAtMost(targetDoc.size)
+                val maxEnd = (previewStart + 249).coerceAtMost(targetDoc.size)
                 val previewEnd = rawEnd.coerceAtMost(maxEnd)
                 val previewTruncated = rawEnd > maxEnd
                 val previewLines = if (previewStart <= previewEnd) {
@@ -385,47 +396,93 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
     fun diagnostics(repoRoot: String, relPath: String): Map<String, Any?> {
         val (_, vFile) = resolveValidatedFile(repoRoot, relPath)
             ?: return mapOf("diagnostics" to emptyList<Map<String, Any?>>())
+        val indexing = DumbService.isDumb(project)
         return ReadAction.compute<Map<String, Any?>, Throwable> {
             if (project.isDisposed || !vFile.isValid) {
-                return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>())
+                return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>(), "indexing" to indexing)
             }
             val document = FileDocumentManager.getInstance().getDocument(vFile)
-                ?: return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>())
-            val markup = DocumentMarkupModel.forDocument(document, project, false)
-                ?: return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>())
+                ?: return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>(), "indexing" to indexing)
 
-            val seen = mutableSetOf<Triple<Int, Int, String>>()
-            val items = mutableListOf<Map<String, Any?>>()
-            for (highlighter in markup.allHighlighters) {
-                if (items.size >= 200) break
-                val info = HighlightInfo.fromRangeHighlighter(highlighter) ?: continue
-                val desc = info.description?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-                val severity = when {
-                    info.severity.compareTo(HighlightSeverity.ERROR) >= 0 -> "error"
-                    info.severity.compareTo(HighlightSeverity.WEAK_WARNING) >= 0 -> "warning"
-                    else -> continue
-                }
-                val startOffset = highlighter.startOffset.coerceIn(0, document.textLength)
-                val endOffset = highlighter.endOffset.coerceIn(startOffset, document.textLength)
-                val lineIdx = document.getLineNumber(startOffset)
-                val lineStartOffset = document.getLineStartOffset(lineIdx)
-                val lineEndOffset = document.getLineEndOffset(lineIdx)
-                val startCol = (startOffset - lineStartOffset) + 1
-                val endCol = (endOffset.coerceAtMost(lineEndOffset) - lineStartOffset) + 1
-                val lineNum = lineIdx + 1
-                if (!seen.add(Triple(lineNum, startCol, desc))) continue
-                items.add(
-                    mapOf(
-                        "line" to lineNum,
-                        "startCol" to startCol,
-                        "endCol" to endCol.coerceAtLeast(startCol),
-                        "severity" to severity,
-                        "message" to desc,
-                        "source" to info.inspectionToolId
+            val markupItems = mutableListOf<DiagnosticItem>()
+            val markup = DocumentMarkupModel.forDocument(document, project, false)
+            if (markup != null) {
+                for (highlighter in markup.allHighlighters) {
+                    if (markupItems.size >= 200) break
+                    val info = HighlightInfo.fromRangeHighlighter(highlighter) ?: continue
+                    val desc = info.description?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                    val severity = when {
+                        info.severity.compareTo(HighlightSeverity.ERROR) >= 0 -> "error"
+                        info.severity.compareTo(HighlightSeverity.WEAK_WARNING) >= 0 -> "warning"
+                        else -> continue
+                    }
+                    val startOffset = highlighter.startOffset.coerceIn(0, document.textLength)
+                    val endOffset = highlighter.endOffset.coerceIn(startOffset, document.textLength)
+                    val lineIdx = document.getLineNumber(startOffset)
+                    val lineStartOffset = document.getLineStartOffset(lineIdx)
+                    val lineEndOffset = document.getLineEndOffset(lineIdx)
+                    val startCol = (startOffset - lineStartOffset) + 1
+                    val endCol = (endOffset.coerceAtMost(lineEndOffset) - lineStartOffset) + 1
+                    markupItems.add(
+                        DiagnosticItem(
+                            line = lineIdx + 1,
+                            startCol = startCol,
+                            endCol = endCol.coerceAtLeast(startCol),
+                            severity = severity,
+                            message = desc,
+                            source = info.inspectionToolId
+                        )
                     )
+                }
+            }
+
+            // Collect instant PSI syntax errors even when the file is not open in an editor tab.
+            val syntaxItems = mutableListOf<DiagnosticItem>()
+            val psiFile = PsiManager.getInstance(project).findFile(vFile)
+            if (psiFile != null && document.lineCount > 0) {
+                val errors = runCatchingIde {
+                    PsiTreeUtil.collectElementsOfType(psiFile, PsiErrorElement::class.java)
+                }.getOrDefault(emptyList())
+                for (err in errors) {
+                    if (syntaxItems.size >= 200) break
+                    val range = err.textRange ?: continue
+                    val startOffset = range.startOffset.coerceIn(0, document.textLength)
+                    val lineIdx = document.getLineNumber(startOffset)
+                    val lineStartOffset = document.getLineStartOffset(lineIdx)
+                    val lineEndOffset = document.getLineEndOffset(lineIdx)
+                    val rawEnd = range.endOffset.coerceIn(startOffset, document.textLength)
+                    val adjustedEnd = if (rawEnd > startOffset) {
+                        rawEnd.coerceAtMost(lineEndOffset)
+                    } else {
+                        (startOffset + 1).coerceAtMost(lineEndOffset)
+                    }
+                    val startCol = (startOffset - lineStartOffset) + 1
+                    val endCol = ((adjustedEnd - lineStartOffset) + 1).coerceAtLeast(startCol)
+                    val message = err.errorDescription.trim().ifEmpty { "Syntax error" }
+                    syntaxItems.add(
+                        DiagnosticItem(
+                            line = lineIdx + 1,
+                            startCol = startCol,
+                            endCol = endCol,
+                            severity = "error",
+                            message = message,
+                            source = "syntax"
+                        )
+                    )
+                }
+            }
+
+            val merged = mergeDiagnostics(markupItems, syntaxItems).map { item ->
+                mapOf(
+                    "line" to item.line,
+                    "startCol" to item.startCol,
+                    "endCol" to item.endCol,
+                    "severity" to item.severity,
+                    "message" to item.message,
+                    "source" to item.source
                 )
             }
-            mapOf("diagnostics" to items)
+            mapOf("diagnostics" to merged, "indexing" to indexing)
         }
     }
 
@@ -625,6 +682,15 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
     private fun Map<String, Any?>.str(key: String): String? = this[key] as? String
     private fun Map<String, Any?>.int(key: String): Int? = (this[key] as? Number)?.toInt()
 
+    internal data class DiagnosticItem(
+        val line: Int,
+        val startCol: Int,
+        val endCol: Int,
+        val severity: String,
+        val message: String,
+        val source: String?
+    )
+
     internal data class FoldCandidate(
         val startLine: Int,
         val endLine: Int,
@@ -633,6 +699,159 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
     )
 
     companion object {
+        private val DECL_KEYWORD_RE = Regex(
+            "\\b(struct|enum|trait|impl|fn|class|interface|object|type|mod|const|static|def|fun|func|record|union|macro_rules)\\b"
+        )
+        private val NON_DECL_PSI_TOKENS = listOf(
+            "attr", "attribute", "metaitem", "comment", "modifier", "annotation",
+            "identifier", "reference", "param", "field", "file", "directory", "block"
+        )
+        private val DECL_PSI_TOKENS = listOf(
+            "struct", "enum", "trait", "impl", "function", "method", "class",
+            "interface", "object", "typealias", "const", "static", "macrodef",
+            "declaration", "definition", "moditem", "typespec"
+        )
+
+        internal fun isDeclarationPsiClass(simpleName: String): Boolean {
+            val lower = simpleName.lowercase()
+            if (NON_DECL_PSI_TOKENS.any { it in lower }) return false
+            return DECL_PSI_TOKENS.any { it in lower }
+        }
+
+        internal fun expandDeclarationEndLine(
+            lines: List<String>,
+            startLine: Int,
+            currentEndLine: Int,
+            maxScanLines: Int = 400
+        ): Int {
+            if (lines.isEmpty()) return startLine.coerceAtLeast(1)
+            val safeStart = startLine.coerceIn(1, lines.size)
+            val bestEnd = currentEndLine.coerceIn(safeStart, lines.size)
+            val lastIdx = minOf(lines.size - 1, safeStart - 1 + maxScanLines)
+
+            var inBlockComment = false
+            var inString = false
+            var escaped = false
+            var braceDepth = 0
+            var parenDepth = 0
+            var bracketDepth = 0
+            var sawBodyOpen = false
+            var sawDeclHeader = false
+
+            for (idx in (safeStart - 1)..lastIdx) {
+                val raw = lines[idx]
+                val lineNum = idx + 1
+                if (!inBlockComment && !inString && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) {
+                    val trimmed = raw.trim()
+                    val isAttrOrComment = trimmed.isEmpty() ||
+                        trimmed.startsWith("#[") ||
+                        trimmed.startsWith("#![") ||
+                        trimmed.startsWith("@") ||
+                        trimmed.startsWith("//") ||
+                        trimmed.startsWith("/*") ||
+                        trimmed.startsWith("*")
+                    if (!isAttrOrComment && DECL_KEYWORD_RE.containsMatchIn(trimmed)) {
+                        sawDeclHeader = true
+                    }
+                }
+                var i = 0
+                while (i < raw.length) {
+                    val ch = raw[i]
+                    val next = if (i + 1 < raw.length) raw[i + 1] else '\u0000'
+                    if (inBlockComment) {
+                        if (ch == '*' && next == '/') {
+                            inBlockComment = false
+                            i += 2
+                            continue
+                        }
+                        i += 1
+                        continue
+                    }
+                    if (inString) {
+                        if (escaped) {
+                            escaped = false
+                        } else if (ch == '\\') {
+                            escaped = true
+                        } else if (ch == '"') {
+                            inString = false
+                        }
+                        i += 1
+                        continue
+                    }
+                    if (ch == '/' && next == '/') break
+                    if (ch == '/' && next == '*') {
+                        inBlockComment = true
+                        i += 2
+                        continue
+                    }
+                    if (ch == '"') {
+                        inString = true
+                        escaped = false
+                        i += 1
+                        continue
+                    }
+                    when (ch) {
+                        '(' -> parenDepth += 1
+                        ')' -> if (parenDepth > 0) parenDepth -= 1
+                        '[' -> bracketDepth += 1
+                        ']' -> if (bracketDepth > 0) bracketDepth -= 1
+                        '{' -> {
+                            braceDepth += 1
+                            if (parenDepth == 0 && bracketDepth == 0) sawBodyOpen = true
+                        }
+                        '}' -> {
+                            if (braceDepth > 0) braceDepth -= 1
+                            if (sawBodyOpen && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) {
+                                return maxOf(bestEnd, lineNum)
+                            }
+                        }
+                        ';' -> {
+                            if (sawDeclHeader && !sawBodyOpen && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0) {
+                                return maxOf(bestEnd, lineNum)
+                            }
+                        }
+                    }
+                    i += 1
+                }
+            }
+
+            return if (sawBodyOpen) {
+                maxOf(bestEnd, lastIdx + 1)
+            } else {
+                bestEnd
+            }
+        }
+
+        internal fun mergeDiagnostics(
+            markupItems: List<DiagnosticItem>,
+            syntaxItems: List<DiagnosticItem>,
+            limit: Int = 200
+        ): List<DiagnosticItem> {
+            val out = mutableListOf<DiagnosticItem>()
+            val seen = mutableSetOf<Triple<Int, Int, String>>()
+            val markupErrorPos = mutableSetOf<Pair<Int, Int>>()
+            val markupErrorMsg = mutableSetOf<Pair<Int, String>>()
+
+            for (item in markupItems) {
+                val key = Triple(item.line, item.startCol, item.message)
+                if (!seen.add(key)) continue
+                out.add(item)
+                if (item.severity == "error") {
+                    markupErrorPos.add(item.line to item.startCol)
+                    markupErrorMsg.add(item.line to item.message.lowercase())
+                }
+            }
+            for (item in syntaxItems) {
+                if ((item.line to item.startCol) in markupErrorPos) continue
+                if ((item.line to item.message.lowercase()) in markupErrorMsg) continue
+                val key = Triple(item.line, item.startCol, item.message)
+                if (!seen.add(key)) continue
+                out.add(item)
+            }
+            return out
+                .sortedWith(compareBy<DiagnosticItem>({ it.line }, { it.startCol }))
+                .take(limit)
+        }
         private val DROP_CONTAINER_RE = Regex(
             "(?is)<(script|style|iframe|object|embed|svg|math|template|form)\\b[^>]*>.*?(</\\1\\s*>|$)"
         )

@@ -46,6 +46,17 @@ import type {
   IdeHoverResponse,
   IdeReferencesResponse,
 } from "../../types/ideIntel";
+
+function isLiveWorkingTreeRange(rangeLabel: string): boolean {
+  const cleaned = rangeLabel.replace(/\s*\(tracked only\)\s*$/i, "").trim();
+  return (
+    cleaned === "working-tree" ||
+    cleaned === "unstaged" ||
+    cleaned === "staged" ||
+    cleaned === "editor context" ||
+    cleaned.endsWith("+working-tree")
+  );
+}
 import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReviewContext";
 import type { FunctionExplainRequest } from "../../lib/functionExplain";
 
@@ -122,7 +133,12 @@ export interface ChapterViewProps {
   foldRangesByFile?: Record<string, { ranges: FoldRange[]; source: "ide" | "ast" | "heuristic" }>;
   diagnosticsByFile?: Record<string, IdeDiagnostic[]>;
   canIdeNavigate?: boolean;
-  onLoadFileIntel?: (repoId: string, repoRoot: string | null | undefined, relPath: string) => void;
+  onLoadFileIntel?: (
+    repoId: string,
+    repoRoot: string | null | undefined,
+    relPath: string,
+    opts?: { skipDiagnostics?: boolean }
+  ) => void;
   onRequestHover?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeHoverResponse | null>;
   onRequestHoverLink?: (repoRoot: string, relPath: string, line: number, col: number, link: string) => Promise<IdeHoverResponse | null>;
   onRequestDefinition?: (repoRoot: string, relPath: string, line: number, col: number) => Promise<IdeDefinitionResponse | null>;
@@ -365,7 +381,9 @@ export function ChapterView(props: ChapterViewProps) {
     for (const group of files) {
       if (group.file.is_binary || group.file.is_sensitive) continue;
       const repo = reposById.get(group.file.repo_id);
-      onLoadFileIntel(group.file.repo_id, repo?.root, group.file.rel_path);
+      onLoadFileIntel(group.file.repo_id, repo?.root, group.file.rel_path, {
+        skipDiagnostics: repo?.is_readonly_cache === true,
+      });
     }
   }, [files, onLoadFileIntel, reposById]);
 
@@ -703,6 +721,9 @@ export function ChapterView(props: ChapterViewProps) {
                   summaryState={summaryState}
                   editorUriTemplate={editorUriTemplate}
                   diagnosticsCount={diagnosticsCount}
+                  diagnosticsSnapshotCaveat={Boolean(
+                    repo && !repo.is_readonly_cache && !isLiveWorkingTreeRange(repo.range_label)
+                  )}
                   canFoldBlocks={Boolean(fileFolds && fileFolds.length > 0 && !isCollapsed && !file.is_binary)}
                   allBlocksFolded={allBlocksFolded}
                   showRibbonFullFileToggle={isFileRibbon}

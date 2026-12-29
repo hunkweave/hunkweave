@@ -2,10 +2,19 @@ import { useEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 import type { MinimapCodeLine, MinimapSegment, MinimapStyle } from "../../lib/diff";
 import { useTheme } from "../../lib/theme";
 
+export interface MinimapDiagnosticTick {
+  id: string;
+  line: number;
+  topPct: number;
+  severity: "error" | "warning" | "info";
+  message: string;
+}
+
 export interface FileMinimapProps {
   style: MinimapStyle;
   segments: MinimapSegment[];
   codeLines?: MinimapCodeLine[];
+  diagnosticTicks?: MinimapDiagnosticTick[];
   viewportTopPct: number;
   viewportHeightPct: number;
   heightPx?: number;
@@ -27,6 +36,7 @@ export function FileMinimap({
   style,
   segments,
   codeLines = [],
+  diagnosticTicks = [],
   viewportTopPct,
   viewportHeightPct,
   heightPx,
@@ -189,6 +199,32 @@ export function FileMinimap({
           className={`absolute ${
             style === "code" ? "right-0.5 w-1.5 rounded-xs" : "inset-x-0.5 rounded-[1px]"
           } min-h-[3px] cursor-pointer transition-opacity ${SEGMENT_CLASS[seg.kind]}`}
+        />
+      ))}
+
+      {/* Clickable IDE diagnostic ticks */}
+      {diagnosticTicks.map((tick) => (
+        <button
+          key={tick.id}
+          type="button"
+          data-testid="minimap-diag-tick"
+          data-severity={tick.severity}
+          title={`Line ${tick.line}: ${tick.message}`}
+          aria-label={`Jump to ${tick.severity} at line ${tick.line}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onJumpToPct(tick.topPct);
+          }}
+          style={{ top: `${(Math.max(0, Math.min(1, tick.topPct)) * 100).toFixed(2)}%` }}
+          className={`absolute z-10 h-[3px] cursor-pointer rounded-[1px] ${
+            style === "code" ? "left-0.5 w-2" : "inset-x-0"
+          } ${
+            tick.severity === "error"
+              ? "bg-rose-600 hover:bg-rose-700"
+              : tick.severity === "warning"
+              ? "bg-amber-500 hover:bg-amber-600"
+              : "bg-sky-500 hover:bg-sky-600"
+          }`}
         />
       ))}
 

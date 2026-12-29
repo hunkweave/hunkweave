@@ -77,6 +77,12 @@ export class CockpitPanelManager implements vscode.Disposable {
   private themeSub: vscode.Disposable | null = null;
   private readonly noteDecoration: vscode.TextEditorDecorationType;
   private readonly visibleEditorsSub: vscode.Disposable;
+  private readonly diagnosticsSub: vscode.Disposable;
+  private readonly watchedDiagnosticFiles = new Map<
+    vscode.WebviewPanel,
+    Map<string, { repoRoot: string; relPath: string }>
+  >();
+  private readonly pendingDiagTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly streamControllers = new Map<vscode.WebviewPanel, Map<string, AbortController>>();
   private readonly readyPanels = new Set<vscode.WebviewPanel>();
   private readonly pendingContext = new Map<vscode.WebviewPanel, Array<{ name: string; content: string }>>();
@@ -111,6 +117,9 @@ export class CockpitPanelManager implements vscode.Disposable {
     });
     this.visibleEditorsSub = vscode.window.onDidChangeVisibleTextEditors(() => {
       this.renderNoteMarkers();
+    });
+    this.diagnosticsSub = vscode.languages.onDidChangeDiagnostics((event) => {
+      this.scheduleDiagnosticsPush(event.uris);
     });
   }
 
@@ -280,6 +289,7 @@ export class CockpitPanelManager implements vscode.Disposable {
       this.pendingNoteFocus.delete(panel);
       this.panelRoutes.delete(panel);
       this.panelReviewIds.delete(panel);
+      this.watchedDiagnosticFiles.delete(panel);
       if (this.panels.get(key) === panel) {
         this.panels.delete(key);
         if (this.activePanel === panel || this.activePanelKey === key) this.activatePanel(null, null);
@@ -787,6 +797,58 @@ export class CockpitPanelManager implements vscode.Disposable {
     return expiry !== undefined && expiry > Date.now();
   }
 
+  private scheduleDiagnosticsPush(uris: readonly vscode.Uri[]): void {
+    if (this.watchedDiagnosticFiles.size === 0) return;
+    for (const uri of uris) {
+      if (uri.scheme !== "file") continue;
+      const key = normalizeDiagPathKey(uri.fsPath);
+      let hasWatcher = false;
+      for (const panelMap of this.watchedDiagnosticFiles.values()) {
+        if (panelMap.has(key)) {
+          hasWatcher = true;
+          break;
+        }
+      }
+      if (!hasWatcher) continue;
+      const prev = this.pendingDiagTimers.get(key);
+      if (prev) clearTimeout(prev);
+      const timer = setTimeout(() => {
+        this.pendingDiagTimers.delete(key);
+        const diagnostics = mapVsCodeDiagnostics(vscode.languages.getDiagnostics(uri));
+        for (const [panel, panelMap] of this.watchedDiagnosticFiles.entries()) {
+          const entry = panelMap.get(key);
+          if (!entry) continue;
+          void this.post(panel, {
+            type: "ide-diagnostics-changed",
+            repoRoot: entry.repoRoot,
+            relPath: entry.relPath,
+            diagnostics,
+          });
+        }
+      }, 150);
+      this.pendingDiagTimers.set(key, timer);
+    }
+  }
+
+  private watchDiagnosticFile(
+    panel: vscode.WebviewPanel,
+    absPath: string,
+    repoRoot: string,
+    relPath: string
+  ): void {
+    let panelMap = this.watchedDiagnosticFiles.get(panel);
+    if (!panelMap) {
+      panelMap = new Map();
+      this.watchedDiagnosticFiles.set(panel, panelMap);
+    }
+    const key = normalizeDiagPathKey(absPath);
+    if (!panelMap.has(key) && panelMap.size >= 120) {
+      const oldest = panelMap.keys().next().value;
+      if (oldest !== undefined) panelMap.delete(oldest);
+    }
+    panelMap.set(key, { repoRoot, relPath });
+  }
+
   private async handleIntelRequest(
     panel: vscode.WebviewPanel,
     msg: Extract<WebviewInboundMessage, { type: "ide-intel-request" }>
@@ -827,23 +889,17 @@ export class CockpitPanelManager implements vscode.Disposable {
       const uri = vscode.Uri.file(absPath);
 
       if (msg.method === "diagnostics") {
-        const diags = vscode.languages.getDiagnostics(uri).slice(0, 200).map((d) => ({
-          line: d.range.start.line + 1,
-          startCol: d.range.start.character + 1,
-          endCol:
-            d.range.end.line === d.range.start.line
-              ? d.range.end.character + 1
-              : d.range.start.character + 1,
-          severity:
-            d.severity === vscode.DiagnosticSeverity.Error
-              ? "error"
-              : d.severity === vscode.DiagnosticSeverity.Warning
-              ? "warning"
-              : "info",
-          message: d.message,
-          source: d.source ?? null,
-        }));
-        reply(true, { diagnostics: diags });
+        this.watchDiagnosticFile(panel, absPath, repoRoot, relPath);
+        let raw = vscode.languages.getDiagnostics(uri);
+        if (raw.length === 0) {
+          try {
+            await vscode.workspace.openTextDocument(uri);
+            raw = vscode.languages.getDiagnostics(uri);
+          } catch {
+            // Unreadable or binary files stay empty without failing the request.
+          }
+        }
+        reply(true, { diagnostics: mapVsCodeDiagnostics(raw) });
         return;
       }
 
@@ -981,11 +1037,22 @@ export class CockpitPanelManager implements vscode.Disposable {
             const targetDoc = await vscode.workspace.openTextDocument(targetUri);
             const word = targetDoc.getWordRangeAtPosition(selection.start);
             symbolName = word ? targetDoc.getText(word) : null;
+            const scanLimit = Math.min(targetDoc.lineCount - 1, startIdx + 400);
+            const scanLines: string[] = [];
+            for (let i = startIdx; i <= scanLimit; i++) {
+              scanLines.push(targetDoc.lineAt(i).text);
+            }
+            const relExpandedEnd = expandDeclarationEndLine(
+              scanLines,
+              0,
+              Math.max(0, Math.min(scanLines.length - 1, fullRange.end.line - startIdx))
+            );
+            const expandedEndIdx = startIdx + relExpandedEnd;
             const rawEndIdx = Math.min(
               targetDoc.lineCount - 1,
-              Math.max(fullRange.end.line, startIdx + 14)
+              Math.max(expandedEndIdx, startIdx + 14)
             );
-            const maxEndIdx = Math.min(targetDoc.lineCount - 1, startIdx + 119);
+            const maxEndIdx = Math.min(targetDoc.lineCount - 1, startIdx + 249);
             const endIdx = Math.min(rawEndIdx, maxEndIdx);
             previewTruncated = rawEndIdx > maxEndIdx;
             for (let i = startIdx; i <= endIdx; i++) {
@@ -1139,6 +1206,10 @@ export class CockpitPanelManager implements vscode.Disposable {
     this.themeSub = null;
     this.openReviewsEmitter.dispose();
     this.visibleEditorsSub.dispose();
+    this.diagnosticsSub.dispose();
+    for (const timer of this.pendingDiagTimers.values()) clearTimeout(timer);
+    this.pendingDiagTimers.clear();
+    this.watchedDiagnosticFiles.clear();
     this.noteDecoration.dispose();
     for (const panel of this.panels.values()) panel.dispose();
     this.panels.clear();
@@ -1224,6 +1295,136 @@ export function resolveRepoPath(
   const realTarget = realPathForContainment(resolved);
   if (!isWithinDirectory(realRoot, realTarget)) return null;
   return resolved;
+}
+
+function normalizeDiagPathKey(fsPath: string): string {
+  const resolved = path.resolve(fsPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function mapVsCodeDiagnostics(
+  diags: readonly vscode.Diagnostic[]
+): Array<{
+  line: number;
+  startCol: number;
+  endCol: number;
+  severity: "error" | "warning" | "info";
+  message: string;
+  source: string | null;
+}> {
+  const errorKind = vscode.DiagnosticSeverity?.Error ?? 0;
+  const warningKind = vscode.DiagnosticSeverity?.Warning ?? 1;
+  return diags.slice(0, 200).map((d) => ({
+    line: d.range.start.line + 1,
+    startCol: d.range.start.character + 1,
+    endCol:
+      d.range.end.line === d.range.start.line
+        ? d.range.end.character + 1
+        : d.range.start.character + 1,
+    severity:
+      d.severity === errorKind
+        ? "error"
+        : d.severity === warningKind
+        ? "warning"
+        : "info",
+    message: d.message,
+    source: d.source ?? null,
+  }));
+}
+
+const DECL_KEYWORD_RE =
+  /\b(struct|enum|trait|impl|fn|class|interface|object|type|mod|const|static|def|fun|func|record|union|macro_rules)\b/;
+
+/** Expands a declaration preview end line (0-based) across attributes, doc comments, and balanced braces. */
+export function expandDeclarationEndLine(
+  lines: readonly string[],
+  startIdx: number,
+  currentEndIdx: number,
+  maxScanLines = 400
+): number {
+  if (lines.length === 0) return Math.max(0, startIdx);
+  const safeStart = Math.max(0, Math.min(startIdx, lines.length - 1));
+  const bestEnd = Math.max(safeStart, Math.min(currentEndIdx, lines.length - 1));
+  const lastIdx = Math.min(lines.length - 1, safeStart + maxScanLines - 1);
+
+  let inBlockComment = false;
+  let inString = false;
+  let escaped = false;
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let sawBodyOpen = false;
+  let sawDeclHeader = false;
+
+  for (let idx = safeStart; idx <= lastIdx; idx++) {
+    const raw = lines[idx];
+    if (!inBlockComment && !inString && braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+      const trimmed = raw.trim();
+      const isAttrOrComment =
+        trimmed === "" ||
+        trimmed.startsWith("#[") ||
+        trimmed.startsWith("#![") ||
+        trimmed.startsWith("@") ||
+        trimmed.startsWith("//") ||
+        trimmed.startsWith("/*") ||
+        trimmed.startsWith("*");
+      if (!isAttrOrComment && DECL_KEYWORD_RE.test(trimmed)) {
+        sawDeclHeader = true;
+      }
+    }
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      const next = i + 1 < raw.length ? raw[i + 1] : "\0";
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") {
+          inBlockComment = false;
+          i++;
+        }
+        continue;
+      }
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === "/" && next === "/") break;
+      if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        escaped = false;
+        continue;
+      }
+      if (ch === "(") parenDepth++;
+      else if (ch === ")" && parenDepth > 0) parenDepth--;
+      else if (ch === "[") bracketDepth++;
+      else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+      else if (ch === "{") {
+        braceDepth++;
+        if (parenDepth === 0 && bracketDepth === 0) sawBodyOpen = true;
+      } else if (ch === "}") {
+        if (braceDepth > 0) braceDepth--;
+        if (sawBodyOpen && braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+          return Math.max(bestEnd, idx);
+        }
+      } else if (
+        ch === ";" &&
+        sawDeclHeader &&
+        !sawBodyOpen &&
+        braceDepth === 0 &&
+        parenDepth === 0 &&
+        bracketDepth === 0
+      ) {
+        return Math.max(bestEnd, idx);
+      }
+    }
+  }
+
+  return sawBodyOpen ? Math.max(bestEnd, lastIdx) : bestEnd;
 }
 
 export function formatCockpitTabTitle(key: string, title?: string | null): string {

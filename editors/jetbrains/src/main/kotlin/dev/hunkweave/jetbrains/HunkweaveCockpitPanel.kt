@@ -3,6 +3,7 @@ package dev.hunkweave.jetbrains
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.ide.BrowserUtil
 import com.intellij.ide.CopyProvider
 import com.intellij.ide.CutProvider
@@ -17,10 +18,12 @@ import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.changes.ChangeListManager
@@ -85,6 +88,7 @@ class HunkweaveCockpitPanel(
     private val intelligence = HunkweaveIdeIntelligenceService(project)
     private val streamCancels = ConcurrentHashMap<String, AtomicBoolean>()
     private val reviewIds = ConcurrentHashMap.newKeySet<String>()
+    private val watchedDiagnosticFiles = ConcurrentHashMap<String, Pair<String, String>>()
     @Volatile private var currentActiveReviewId: String? = HunkweaveReviewNoteMarkers.reviewIdFromRoute(initialPath)
     private val contextLock = Any()
     private val browserLock = Any()
@@ -148,6 +152,38 @@ class HunkweaveCockpitPanel(
             reviewIds.add(it)
             noteMarkers.activateReview(it)
         } ?: noteMarkers.activateReview(null)
+        val bus = project.messageBus.connect(this)
+        bus.subscribe(
+            DaemonCodeAnalyzer.DAEMON_EVENT_TOPIC,
+            object : DaemonCodeAnalyzer.DaemonListener {
+                override fun daemonFinished(fileEditors: Collection<FileEditor>) {
+                    if (disposed.get() || watchedDiagnosticFiles.isEmpty()) return
+                    val targets = fileEditors
+                        .mapNotNull { it.file?.path }
+                        .mapNotNull { rawPath ->
+                            val norm = com.intellij.openapi.util.io.FileUtil.toSystemIndependentName(rawPath)
+                            watchedDiagnosticFiles[norm]
+                        }
+                        .distinct()
+                    if (targets.isEmpty()) return
+                    ApplicationManager.getApplication().executeOnPooledThread {
+                        targets.forEach { (repoRoot, relPath) -> pushDiagnosticsUpdate(repoRoot, relPath) }
+                    }
+                }
+            }
+        )
+        bus.subscribe(
+            DumbService.DUMB_MODE,
+            object : DumbService.DumbModeListener {
+                override fun exitDumbMode() {
+                    if (disposed.get() || watchedDiagnosticFiles.isEmpty()) return
+                    val targets = watchedDiagnosticFiles.values.toList().distinct().take(40)
+                    ApplicationManager.getApplication().executeOnPooledThread {
+                        targets.forEach { (repoRoot, relPath) -> pushDiagnosticsUpdate(repoRoot, relPath) }
+                    }
+                }
+            }
+        )
         val jcefAttempt = runCatching {
             if (!JBCefApp.isSupported()) null else createJcefView()
         }
@@ -437,6 +473,24 @@ class HunkweaveCockpitPanel(
                         v.isJsonPrimitive && v.asJsonPrimitive.isBoolean -> v.asBoolean
                         v.isJsonPrimitive -> v.asString
                         else -> v.toString()
+                    }
+                }
+                if (method == "diagnostics") {
+                    val repoRoot = paramsMap["repoRoot"] as? String
+                    val relPath = paramsMap["relPath"] as? String
+                    if (!repoRoot.isNullOrBlank() && !relPath.isNullOrBlank()) {
+                        val resolved = HunkweaveReviewNoteMarkers.resolveRepoPath(
+                            repoRoot,
+                            relPath,
+                            server.allowedRepoRoots()
+                        )
+                        if (resolved != null) {
+                            if (watchedDiagnosticFiles.size >= 120) {
+                                watchedDiagnosticFiles.keys.firstOrNull()?.let { watchedDiagnosticFiles.remove(it) }
+                            }
+                            val norm = com.intellij.openapi.util.io.FileUtil.toSystemIndependentName(resolved.toString())
+                            watchedDiagnosticFiles[norm] = repoRoot to relPath
+                        }
                     }
                 }
                 ApplicationManager.getApplication().executeOnPooledThread {
@@ -1039,8 +1093,25 @@ class HunkweaveCockpitPanel(
         else -> "application/octet-stream"
     }
 
+    private fun pushDiagnosticsUpdate(repoRoot: String, relPath: String) {
+        if (disposed.get() || project.isDisposed) return
+        val payload = runCatchingIde { intelligence.diagnostics(repoRoot, relPath) }.getOrNull() ?: return
+        postToWeb(
+            gson.toJson(
+                mapOf(
+                    "type" to "ide-diagnostics-changed",
+                    "repoRoot" to repoRoot,
+                    "relPath" to relPath,
+                    "diagnostics" to (payload["diagnostics"] ?: emptyList<Map<String, Any?>>()),
+                    "indexing" to (payload["indexing"] ?: false)
+                )
+            )
+        )
+    }
+
     override fun dispose() {
         if (!disposed.compareAndSet(false, true)) return
+        watchedDiagnosticFiles.clear()
         synchronized(browserLock) {
             try {
                 detachRequestHandler?.invoke()

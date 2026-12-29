@@ -2,6 +2,7 @@ import type { AnalysisProgress } from "../types/api";
 import type {
   IdeCapabilitiesResponse,
   IdeDefinitionResponse,
+  IdeDiagnostic,
   IdeDiagnosticsResponse,
   IdeFoldingResponse,
   IdeHoverResponse,
@@ -168,10 +169,26 @@ type HostNativeEditorActionMessage = {
   selectedText: string;
 };
 
+export interface IdeDiagnosticsPushEvent {
+  repoRoot: string;
+  relPath: string;
+  diagnostics: IdeDiagnostic[];
+  indexing?: boolean;
+}
+
+type HostIdeDiagnosticsChangedMessage = {
+  type: "ide-diagnostics-changed";
+  repoRoot: string;
+  relPath: string;
+  diagnostics: IdeDiagnostic[];
+  indexing?: boolean;
+};
+
 type HostMessage =
   | ApiResponseMessage
   | IdeIntelResponseMessage
   | ClipboardResponseMessage
+  | HostIdeDiagnosticsChangedMessage
   | SsePostEventMessage
   | SsePostDoneMessage
   | SsePostErrorMessage
@@ -247,6 +264,7 @@ const focusNoteListeners = new Set<(note: IdeFocusNote) => boolean | void>();
 const nativeWalkthroughStepListeners = new Set<(stepId: string) => void>();
 const nativeCaretListeners = new Set<(event: NativeCaretChangedEvent) => void>();
 const nativeEditorActionListeners = new Set<(event: NativeEditorActionEvent) => void>();
+const diagnosticsChangedListeners = new Set<(event: IdeDiagnosticsPushEvent) => void>();
 const queuedNavigates: string[] = [];
 const queuedContextItems: ReviewContextItem[] = [];
 const queuedContextForks: IdeContextForkRequest[] = [];
@@ -391,6 +409,22 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
       selectedText: msg.selectedText,
     };
     for (const listener of nativeEditorActionListeners) listener(evt);
+    return;
+  }
+
+  if (
+    msg.type === "ide-diagnostics-changed" &&
+    typeof msg.repoRoot === "string" &&
+    typeof msg.relPath === "string" &&
+    Array.isArray(msg.diagnostics)
+  ) {
+    const evt: IdeDiagnosticsPushEvent = {
+      repoRoot: msg.repoRoot,
+      relPath: msg.relPath,
+      diagnostics: msg.diagnostics,
+      indexing: typeof msg.indexing === "boolean" ? msg.indexing : undefined,
+    };
+    for (const listener of diagnosticsChangedListeners) listener(evt);
     return;
   }
 
@@ -580,6 +614,7 @@ export function resetIdeBridgeForTests(): void {
   nativeWalkthroughStepListeners.clear();
   nativeCaretListeners.clear();
   nativeEditorActionListeners.clear();
+  diagnosticsChangedListeners.clear();
   queuedNavigates.splice(0);
   queuedContextItems.splice(0);
   queuedContextForks.splice(0);
@@ -1049,6 +1084,14 @@ export function onNativeEditorAction(listener: (event: NativeEditorActionEvent) 
   getVsCodeApi();
   nativeEditorActionListeners.add(listener);
   return () => nativeEditorActionListeners.delete(listener);
+}
+
+export function onIdeDiagnosticsChanged(
+  listener: (event: IdeDiagnosticsPushEvent) => void
+): () => void {
+  getVsCodeApi();
+  diagnosticsChangedListeners.add(listener);
+  return () => diagnosticsChangedListeners.delete(listener);
 }
 
 /** Writes plain text to the host IDE's system clipboard; resolves false when unavailable or timed out. */

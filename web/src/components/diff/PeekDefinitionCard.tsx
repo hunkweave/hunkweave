@@ -26,9 +26,11 @@ export function PeekDefinitionCard({
   onClose,
 }: PeekDefinitionCardProps) {
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [expandedHeight, setExpandedHeight] = useState(false);
 
   useEffect(() => {
     setSelectedIdx(0);
+    setExpandedHeight(false);
   }, [targets]);
 
   useEffect(() => {
@@ -41,6 +43,7 @@ export function PeekDefinitionCard({
 
   const active = targets[Math.min(selectedIdx, Math.max(0, targets.length - 1))] ?? null;
   const startLine = active?.previewStartLine ?? active?.line ?? 1;
+  const lineCount = active?.previewLines?.length ?? 0;
   const { highlighter, lang, theme, tick: shikiTick } = useShikiHighlight(
     active?.repoRelPath || active?.absPath || null
   );
@@ -68,8 +71,27 @@ export function PeekDefinitionCard({
               :{active.line}:{active.column}
             </span>
           )}
+          {active && lineCount > 0 && (
+            <span
+              data-testid="peek-line-count"
+              className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-1.5 py-0.5 font-mono text-[9.5px] text-slate-600"
+            >
+              {lineCount}
+              {active.previewTruncated ? "+" : ""} lines
+            </span>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {active && lineCount > 16 && (
+            <button
+              type="button"
+              data-testid="peek-toggle-height-btn"
+              onClick={() => setExpandedHeight((prev) => !prev)}
+              className="inline-flex items-center rounded border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
+            >
+              {expandedHeight ? "Compact" : "Expand"}
+            </button>
+          )}
           {active && onExplainFunction && (active.previewLines?.length ?? 0) > 0 && (
             <button
               type="button"
@@ -137,35 +159,45 @@ export function PeekDefinitionCard({
             : `No definition found for "${symbolWord}".`}
         </div>
       ) : (
-        <div className="max-h-[420px] overflow-auto bg-[var(--hw-card)] font-mono text-[11.5px] leading-[1.55]">
-          <table className="w-full border-collapse">
-            <tbody>
-              {(active.previewLines ?? []).map((text, idx) => {
-                const lineNum = startLine + idx;
-                const isTarget = lineNum === active.line;
-                return (
-                  <tr
-                    key={lineNum}
-                    className={
-                      isTarget
-                        ? "border-l-[3px] border-l-[var(--hw-accent)] bg-[var(--hw-accent-soft)]/60"
-                        : "border-l-[3px] border-l-transparent hover:bg-[var(--hw-subtle)]/50"
-                    }
-                  >
-                    <td className="w-11 select-none border-r border-[var(--hw-border)] px-2 text-right tabular-nums text-slate-400">
-                      {lineNum}
-                    </td>
-                    <td className="whitespace-pre px-3 text-slate-900">
-                      {renderPlainTokens(text, highlightedLines?.[idx])}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <>
+          <div
+            data-testid="peek-definition-scroll"
+            className={`${
+              expandedHeight ? "max-h-[75vh]" : "max-h-[380px]"
+            } overflow-auto overscroll-contain bg-[var(--hw-card)] font-mono text-[11.5px] leading-[1.55]`}
+          >
+            <table className="w-full min-w-max border-collapse">
+              <tbody>
+                {(active.previewLines ?? []).map((text, idx) => {
+                  const lineNum = startLine + idx;
+                  const isTarget = lineNum === active.line;
+                  return (
+                    <tr
+                      key={lineNum}
+                      className={
+                        isTarget
+                          ? "border-l-[3px] border-l-[var(--hw-accent)] bg-[var(--hw-accent-soft)]/60"
+                          : "border-l-[3px] border-l-transparent hover:bg-[var(--hw-subtle)]/50"
+                      }
+                    >
+                      <td className="w-11 select-none border-r border-[var(--hw-border)] px-2 text-right tabular-nums text-slate-400">
+                        {lineNum}
+                      </td>
+                      <td className="whitespace-pre px-3 text-slate-900">
+                        {renderPlainTokens(text, highlightedLines?.[idx])}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
           {active.previewTruncated && (
-            <div className="flex items-center justify-between gap-2 border-t border-[var(--hw-border)] bg-[var(--hw-subtle)]/70 px-3 py-1.5 font-sans text-[10.5px] text-slate-600">
-              <span>Showing first {active.previewLines?.length ?? 0} lines</span>
+            <div
+              data-testid="peek-truncated-footer"
+              className="flex items-center justify-between gap-2 border-t border-[var(--hw-border)] bg-[var(--hw-subtle)]/70 px-3 py-1.5 font-sans text-[10.5px] text-slate-600"
+            >
+              <span>Showing first {lineCount} lines</span>
               <button
                 type="button"
                 onClick={() => onOpenTarget(active)}
@@ -175,7 +207,7 @@ export function PeekDefinitionCard({
               </button>
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );

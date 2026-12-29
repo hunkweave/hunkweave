@@ -96,4 +96,31 @@ describe("FileMinimap", () => {
     expect(onSelectSegment).toHaveBeenCalledWith(sampleSegments[0]);
     expect(onJumpToPct).not.toHaveBeenCalled();
   });
+
+  it("renders clickable error and warning diagnostic ticks", () => {
+    const onJumpToPct = vi.fn();
+    render(
+      <FileMinimap
+        style="code"
+        segments={sampleSegments}
+        codeLines={sampleLines}
+        diagnosticTicks={[
+          { id: "d1", line: 12, topPct: 0.4, severity: "error", message: "type mismatch" },
+          { id: "d2", line: 24, topPct: 0.8, severity: "warning", message: "unused var" },
+        ]}
+        viewportTopPct={0}
+        viewportHeightPct={0.5}
+        heightPx={200}
+        onJumpToPct={onJumpToPct}
+      />
+    );
+
+    const ticks = screen.getAllByTestId("minimap-diag-tick");
+    expect(ticks).toHaveLength(2);
+    expect(ticks[0]).toHaveAttribute("data-severity", "error");
+    expect(ticks[1]).toHaveAttribute("data-severity", "warning");
+
+    fireEvent.click(ticks[0]);
+    expect(onJumpToPct).toHaveBeenCalledWith(0.4);
+  });
 });

@@ -1,9 +1,20 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCodeIntelligence } from "./useCodeIntelligence";
 import type { HunkweaveApi } from "../lib/api";
+import { resetIdeBridgeForTests } from "../lib/ideBridge";
 
 describe("useCodeIntelligence", () => {
+  beforeEach(() => {
+    resetIdeBridgeForTests();
+  });
+
+  afterEach(() => {
+    delete window.acquireVsCodeApi;
+    resetIdeBridgeForTests();
+    vi.useRealTimers();
+  });
+
   it("keeps loadFileIntel stable after loading and does not retry failed files in the same revision", async () => {
     const getFileFolding = vi
       .fn()
@@ -47,5 +58,108 @@ describe("useCodeIntelligence", () => {
       result.current.loadFileIntel("repo", null, "src/fail.ts");
     });
     expect(getFileFolding).toHaveBeenCalledTimes(3);
+  });
+
+  it("applies live diagnostic pushes, retries while indexing, and respects skipDiagnostics", async () => {
+    vi.useFakeTimers();
+    let diagCalls = 0;
+    const sent: Array<Record<string, unknown>> = [];
+    window.acquireVsCodeApi = () => ({
+      postMessage: (msg) => {
+        const rec = msg as Record<string, unknown>;
+        sent.push(rec);
+        if (rec.type === "ide-intel-request" && rec.method === "capabilities") {
+          queueMicrotask(() => {
+            window.dispatchEvent(
+              new MessageEvent("message", {
+                data: {
+                  type: "ide-intel-response",
+                  id: rec.id,
+                  ok: true,
+                  payload: {
+                    ide: "jetbrains",
+                    hover: true,
+                    definition: true,
+                    folding: false,
+                    diagnostics: true,
+                    references: true,
+                    nativeDiffEmbed: false,
+                  },
+                },
+              })
+            );
+          });
+        } else if (rec.type === "ide-intel-request" && rec.method === "diagnostics") {
+          diagCalls += 1;
+          const isFirst = diagCalls === 1;
+          queueMicrotask(() => {
+            window.dispatchEvent(
+              new MessageEvent("message", {
+                data: {
+                  type: "ide-intel-response",
+                  id: rec.id,
+                  ok: true,
+                  payload: {
+                    indexing: isFirst,
+                    diagnostics: isFirst
+                      ? [{ line: 3, startCol: 1, endCol: 5, severity: "error", message: "syntax err", source: "syntax" }]
+                      : [{ line: 3, startCol: 1, endCol: 5, severity: "error", message: "type err", source: "compiler" }],
+                  },
+                },
+              })
+            );
+          });
+        }
+      },
+    });
+
+    const api = {
+      getFileFolding: vi.fn().mockResolvedValue({ ranges: [], source: "ast" }),
+    } as unknown as HunkweaveApi;
+
+    const { result } = renderHook(() => useCodeIntelligence({ api, revision: 1 }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.loadFileIntel("repo", "/repo/", "src/readonly.rs", { skipDiagnostics: true });
+      result.current.loadFileIntel("repo", "/repo/", "src/main.rs");
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(diagCalls).toBe(1);
+    expect(result.current.diagnosticsByFile["repo:src/main.rs"]?.[0]?.message).toBe("syntax err");
+
+    // Retry fires after indexing delay and picks up compiler diagnostic.
+    await act(async () => {
+      vi.advanceTimersByTime(2600);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(diagCalls).toBe(2);
+    expect(result.current.diagnosticsByFile["repo:src/main.rs"]?.[0]?.message).toBe("type err");
+
+    // Live push updates diagnostics immediately without another request.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "ide-diagnostics-changed",
+            repoRoot: "/repo",
+            relPath: "src/main.rs",
+            indexing: false,
+            diagnostics: [
+              { line: 9, startCol: 2, endCol: 8, severity: "warning", message: "live warning" },
+            ],
+          },
+        })
+      );
+    });
+    expect(result.current.diagnosticsByFile["repo:src/main.rs"]?.[0]?.message).toBe("live warning");
   });
 });

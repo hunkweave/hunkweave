@@ -3,9 +3,19 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("vscode", () => ({}));
+vi.mock("vscode", () => ({
+  DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+}));
 
-import { formatCockpitTabTitle, cockpitTabKey, extractHttpUrls, parseInboundMessage, resolveRepoPath } from "../cockpitPanel";
+import {
+  cockpitTabKey,
+  expandDeclarationEndLine,
+  extractHttpUrls,
+  formatCockpitTabTitle,
+  mapVsCodeDiagnostics,
+  parseInboundMessage,
+  resolveRepoPath,
+} from "../cockpitPanel";
 import { resolveSidecarApiUrl } from "../server";
 
 describe("cockpitPanel pure helpers", () => {
@@ -104,6 +114,54 @@ describe("webview message validation", () => {
     expect(extractHttpUrls(md)).toEqual([
       "https://doc.rust-lang.org/std/primitive.f64.html",
       "https://example.com/a",
+    ]);
+  });
+
+  it("expands Rust structs across multi-line attribute macros, doc comments, and string braces", () => {
+    const lines = [
+      "#[epmacros::m_build_db (",
+      "    table = \"work_team\",",
+      "    extra = { \"key\": \"}\" }",
+      ")]",
+      "/// Represents a team.",
+      "pub struct WorkTeam<'a> {",
+      "    pub name: &'a str,",
+      "    pub note: String, // } ignored",
+      "    pub label: &'static str, // \"{\"",
+      "    pub count: usize,",
+      "}",
+      "pub fn after() {}",
+    ];
+    expect(expandDeclarationEndLine(lines, 0, 3)).toBe(10);
+
+    const unit = ["#[derive(Debug)]", "pub struct Marker;", "fn next() {}"];
+    expect(expandDeclarationEndLine(unit, 0, 0)).toBe(1);
+  });
+
+  it("maps VS Code diagnostics to 1-based normalized severity payloads", () => {
+    const mapped = mapVsCodeDiagnostics([
+      {
+        range: { start: { line: 4, character: 2 }, end: { line: 4, character: 9 } },
+        severity: 0,
+        message: "expected `;`",
+        source: "rust-analyzer",
+      },
+      {
+        range: { start: { line: 8, character: 0 }, end: { line: 9, character: 3 } },
+        severity: 1,
+        message: "unused var",
+      },
+      {
+        range: { start: { line: 10, character: 1 }, end: { line: 10, character: 4 } },
+        severity: 2,
+        message: "hint msg",
+      },
+    ] as never);
+
+    expect(mapped).toEqual([
+      { line: 5, startCol: 3, endCol: 10, severity: "error", message: "expected `;`", source: "rust-analyzer" },
+      { line: 9, startCol: 1, endCol: 1, severity: "warning", message: "unused var", source: null },
+      { line: 11, startCol: 2, endCol: 5, severity: "info", message: "hint msg", source: null },
     ]);
   });
 });

@@ -1904,7 +1904,7 @@ async fn provider_models_route_discovers_fake_cli_and_validates_query() {
     assert_eq!(copilot["provider"], json!("copilot"));
     assert_eq!(copilot["available"], json!(true));
     assert_eq!(copilot["supports_live_list"], json!(false));
-    assert_eq!(copilot["source"], json!("copilot --help"));
+    assert_eq!(copilot["source"], json!("copilot config + --help"));
 }
 
 #[tokio::test]

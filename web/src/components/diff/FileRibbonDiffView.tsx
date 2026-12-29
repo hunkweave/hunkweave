@@ -519,6 +519,30 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
     [minimapEnabled, hunks, newLines?.length, file.head_line_count]
   );
 
+  const diagnosticTicks = useMemo(() => {
+    if (!minimapEnabled || !diagnostics || diagnostics.length === 0) return undefined;
+    const totalLines = Math.max(1, newLines?.length ?? file.head_line_count ?? 1);
+    const byLine = new Map<number, { severity: "error" | "warning" | "info"; messages: string[] }>();
+    for (const d of diagnostics) {
+      const existing = byLine.get(d.line);
+      if (!existing) {
+        byLine.set(d.line, { severity: d.severity, messages: [d.message] });
+      } else {
+        existing.messages.push(d.message);
+        if (d.severity === "error" || (d.severity === "warning" && existing.severity === "info")) {
+          existing.severity = d.severity;
+        }
+      }
+    }
+    return [...byLine.entries()].map(([line, info]) => ({
+      id: `diag-${line}`,
+      line,
+      topPct: Math.max(0, Math.min(1, (line - 1) / totalLines)),
+      severity: info.severity,
+      message: info.messages.join("; "),
+    }));
+  }, [minimapEnabled, diagnostics, newLines?.length, file.head_line_count]);
+
   return (
     <div ref={rootRef} className={fillHeight ? "flex min-h-0 flex-1 flex-col bg-white" : "bg-white"}>
       {viewerError && (
@@ -569,6 +593,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
             minimapEnabled={minimapEnabled}
             minimapStyle={minimapStyle}
             minimapModel={minimapModel}
+            diagnosticTicks={diagnosticTicks}
             diagnosticsByLine={diagnosticsByLine}
             canIdeNavigate={canIdeNavigate}
             onLineHover={scheduleHoverQuery}
@@ -603,7 +628,7 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
           />
 
           {peekState && (
-            <div className="border-t border-[var(--hw-border)] bg-[var(--hw-canvas)] px-3 py-1" data-testid="peek-definition-row">
+            <div className="shrink-0 border-t border-[var(--hw-border)] bg-[var(--hw-canvas)] px-3 py-1" data-testid="peek-definition-row">
               <PeekDefinitionCard
                 symbolWord={peekState.word}
                 loading={peekState.loading}

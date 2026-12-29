@@ -22,7 +22,7 @@ import {
 } from "../../lib/folding";
 import type { FoldRange, IdeDiagnostic } from "../../types/ideIntel";
 import { IconChevronDown, IconChevronRight, IconSparkles } from "../ui/Icons";
-import { FileMinimap } from "./FileMinimap";
+import { FileMinimap, type MinimapDiagnosticTick } from "./FileMinimap";
 import { renderCodeContent, renderPlainTokens } from "./diffCodeRender";
 
 export interface RibbonHunkMarker {
@@ -54,6 +54,7 @@ export interface RibbonDiffViewProps {
   minimapEnabled?: boolean;
   minimapStyle?: MinimapStyle;
   minimapModel?: FileMinimapModel;
+  diagnosticTicks?: MinimapDiagnosticTick[];
   diagnosticsByLine?: Map<number, IdeDiagnostic[]>;
   canIdeNavigate?: boolean;
   onLineHover?: (e: React.MouseEvent<HTMLElement>, lineNo: number | null, lineText: string) => void;
@@ -178,6 +179,7 @@ function RibbonScrollMinimap({
   spacerH,
   style,
   model,
+  diagnosticTicks,
   onJumpToPct,
   onJumpToHunk,
 }: {
@@ -186,6 +188,7 @@ function RibbonScrollMinimap({
   spacerH: number;
   style: MinimapStyle;
   model: FileMinimapModel;
+  diagnosticTicks?: MinimapDiagnosticTick[];
   onJumpToPct: (pct: number) => void;
   onJumpToHunk: (hunkId: string, fallbackPct: number) => void;
 }) {
@@ -209,6 +212,7 @@ function RibbonScrollMinimap({
       style={style}
       segments={model.segments}
       codeLines={model.codeLines}
+      diagnosticTicks={diagnosticTicks}
       viewportTopPct={viewportTopPct}
       viewportHeightPct={viewportHeightPct}
       heightPx={viewportH}
@@ -240,6 +244,7 @@ export function RibbonDiffView({
   minimapEnabled = false,
   minimapStyle = "ruler",
   minimapModel: minimapModelProp,
+  diagnosticTicks,
   diagnosticsByLine,
   canIdeNavigate = false,
   onLineHover,
@@ -1075,6 +1080,7 @@ export function RibbonDiffView({
             spacerH={layoutHeights.spacer}
             style={minimapStyle}
             model={effectiveMinimapModel}
+            diagnosticTicks={diagnosticTicks}
             onJumpToPct={(pct) => {
               const scroller = scrollerRef.current;
               const maxScroll = Math.max(0, layoutHeights.spacer - layoutHeights.viewport);

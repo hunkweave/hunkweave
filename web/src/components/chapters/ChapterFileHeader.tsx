@@ -39,6 +39,7 @@ export interface ChapterFileHeaderProps {
   summaryState: FileSummaryState | undefined;
   editorUriTemplate: string;
   diagnosticsCount?: { errors: number; warnings: number };
+  diagnosticsSnapshotCaveat?: boolean;
   canFoldBlocks?: boolean;
   allBlocksFolded?: boolean;
   showRibbonFullFileToggle?: boolean;
@@ -69,6 +70,7 @@ export function ChapterFileHeader({
   summaryState,
   editorUriTemplate,
   diagnosticsCount,
+  diagnosticsSnapshotCaveat = false,
   canFoldBlocks,
   allBlocksFolded,
   showRibbonFullFileToggle,
@@ -150,7 +152,9 @@ export function ChapterFileHeader({
         {diagnosticsCount && diagnosticsCount.errors > 0 && (
           <span
             data-testid="file-errors-badge"
-            title={`${diagnosticsCount.errors} IDE error${diagnosticsCount.errors === 1 ? "" : "s"}`}
+            title={`${diagnosticsCount.errors} IDE error${diagnosticsCount.errors === 1 ? "" : "s"}${
+              diagnosticsSnapshotCaveat ? " — live IDE diagnostics reflect current files on disk" : ""
+            }`}
             className="shrink-0 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700"
           >
             {diagnosticsCount.errors}E
@@ -159,7 +163,9 @@ export function ChapterFileHeader({
         {diagnosticsCount && diagnosticsCount.warnings > 0 && (
           <span
             data-testid="file-warnings-badge"
-            title={`${diagnosticsCount.warnings} IDE warning${diagnosticsCount.warnings === 1 ? "" : "s"}`}
+            title={`${diagnosticsCount.warnings} IDE warning${diagnosticsCount.warnings === 1 ? "" : "s"}${
+              diagnosticsSnapshotCaveat ? " — live IDE diagnostics reflect current files on disk" : ""
+            }`}
             className="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700"
           >
             {diagnosticsCount.warnings}W

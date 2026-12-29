@@ -78,4 +78,57 @@ class HunkweaveIdeIntelligenceServiceTest {
         assertEquals(12, deduped[1].endLine)
         assertEquals("function", deduped[1].kind)
     }
+
+    @Test
+    fun classifiesDeclarationPsiElementsAndSkipsAttributes() {
+        assertTrue(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("RsStructItemImpl"))
+        assertTrue(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("RsFunctionImpl"))
+        assertTrue(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("KtClass"))
+        assertFalse(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("RsOuterAttrImpl"))
+        assertFalse(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("RsMetaItemImpl"))
+        assertFalse(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("RsNamedFieldDeclImpl"))
+        assertFalse(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("PsiCommentImpl"))
+        assertFalse(HunkweaveIdeIntelligenceService.isDeclarationPsiClass("RsFile"))
+    }
+
+    @Test
+    fun expandDeclarationEndLineHandlesRustMacroAttributesStringsAndUnitStructs() {
+        val rustLines = listOf(
+            "#[epmacros::m_build_db (",
+            "    table = \"work_team\",",
+            "    meta = { \"inner\": \"}\" }",
+            ")]",
+            "/// Represents a work team.",
+            "pub struct WorkTeam<'a> {",
+            "    pub id: i64,",
+            "    pub note: &'a str, // } ignored",
+            "    pub brace: &'static str, // \"{\"",
+            "    pub active: bool,",
+            "}",
+            "pub fn unrelated() {}"
+        )
+        assertEquals(11, HunkweaveIdeIntelligenceService.expandDeclarationEndLine(rustLines, 1, 4))
+
+        val unitStruct = listOf("#[derive(Debug)]", "pub struct Marker;", "fn after() {}")
+        assertEquals(2, HunkweaveIdeIntelligenceService.expandDeclarationEndLine(unitStruct, 1, 1))
+    }
+
+    @Test
+    fun mergeDiagnosticsDeduplicatesMarkupErrorsOverSyntaxErrors() {
+        val markup = listOf(
+            HunkweaveIdeIntelligenceService.DiagnosticItem(10, 5, 10, "error", "expected `;`", "annotator"),
+            HunkweaveIdeIntelligenceService.DiagnosticItem(20, 1, 4, "warning", "unused import", "inspection")
+        )
+        val syntax = listOf(
+            HunkweaveIdeIntelligenceService.DiagnosticItem(10, 5, 6, "error", "expected `;`", "syntax"),
+            HunkweaveIdeIntelligenceService.DiagnosticItem(4, 2, 6, "error", "unexpected token", "syntax")
+        )
+        val merged = HunkweaveIdeIntelligenceService.mergeDiagnostics(markup, syntax)
+        assertEquals(3, merged.size)
+        assertEquals(4, merged[0].line)
+        assertEquals("syntax", merged[0].source)
+        assertEquals(10, merged[1].line)
+        assertEquals("annotator", merged[1].source)
+        assertEquals(20, merged[2].line)
+    }
 }

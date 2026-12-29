@@ -2975,28 +2975,30 @@ export function App({
                               walkPeekState.fileKey === walkFileKey &&
                               walkPeekState.line === lineNum ? (
                                 <tr key={`wp-${lineNum}`} data-testid="peek-definition-row">
-                                  <td colSpan={walkColSpan} className="bg-[var(--hw-canvas)] px-3 py-1">
-                                    <PeekDefinitionCard
-                                      symbolWord={walkPeekState.word}
-                                      loading={walkPeekState.loading}
-                                      indexing={walkPeekState.indexing}
-                                      targets={walkPeekState.targets}
-                                      onOpenTarget={(t) => openDefinitionTarget(t)}
-                                      onExplainFunction={(target, symbolWord) => {
-                                        if (!target.previewLines?.length) return;
-                                        const start = target.previewStartLine ?? target.line;
-                                        openFunctionExplain({
-                                          repoId: wtData.repo_id,
-                                          filePath: target.repoRelPath || wtData.file_path,
-                                          symbolName: symbolWord,
-                                          startLine: start,
-                                          endLine: start + target.previewLines.length - 1,
-                                          code: target.previewLines.join("\n"),
-                                          chapterSummary: activeChapter?.summary ?? null,
+                                  <td colSpan={walkColSpan} className="max-w-0 bg-[var(--hw-canvas)] px-3 py-1">
+                                    <div className="min-w-0 w-full">
+                                      <PeekDefinitionCard
+                                        symbolWord={walkPeekState.word}
+                                        loading={walkPeekState.loading}
+                                        indexing={walkPeekState.indexing}
+                                        targets={walkPeekState.targets}
+                                        onOpenTarget={(t) => openDefinitionTarget(t)}
+                                        onExplainFunction={(target, symbolWord) => {
+                                          if (!target.previewLines?.length) return;
+                                          const start = target.previewStartLine ?? target.line;
+                                          openFunctionExplain({
+                                            repoId: wtData.repo_id,
+                                            filePath: target.repoRelPath || wtData.file_path,
+                                            symbolName: symbolWord,
+                                            startLine: start,
+                                            endLine: start + target.previewLines.length - 1,
+                                            code: target.previewLines.join("\n"),
+                                            chapterSummary: activeChapter?.summary ?? null,
                                         });
                                       }}
                                       onClose={() => setWalkPeekState(null)}
                                     />
+                                    </div>
                                   </td>
                                 </tr>
                               ) : null,

@@ -32,158 +32,139 @@ export function renderCodeContent(
   markClass?: string,
   diagnostics?: IdeDiagnostic[]
 ) {
-  if (diagnostics && diagnostics.length > 0 && text.length > 0) {
-    // Wrap diagnostic character ranges with wavy underlines while preserving Shiki token colors.
-    const sorted = [...diagnostics].sort((a, b) => a.startCol - b.startCol);
-    const hasWordDiff = Boolean(segments && segments.length > 0 && segments.some((s) => s.changed));
-    if (!hasWordDiff) {
-      const sourceTokens: HighlightedToken[] =
-        tokens && tokens.length > 0 ? tokens : [{ content: text }];
-      let pos = 0;
-      const tokSpans = sourceTokens.map((tok) => {
-        const start = pos;
-        pos += tok.content.length;
-        return { start, end: pos, color: tok.color };
-      });
-      if (pos === text.length) {
-        const marks: Array<{ start: number; end: number; severity: "error" | "warning" | "info"; title: string }> =
-          sorted.map((d) => {
-            const firstNonWs = text.search(/\S/);
-            const s = Math.max(0, Math.min(text.length - 1, d.startCol - 1));
-            const rawEnd = d.endCol > d.startCol ? d.endCol - 1 : firstNonWs >= 0 && s <= firstNonWs ? text.length : Math.min(text.length, s + 1);
-            return {
-              start: s,
-              end: Math.max(s + 1, Math.min(text.length, rawEnd)),
-              severity: d.severity,
-              title: d.message,
-            };
-          });
-        const points = new Set<number>([0, text.length]);
-        for (const t of tokSpans) {
-          points.add(t.start);
-          points.add(t.end);
-        }
-        for (const m of marks) {
-          points.add(m.start);
-          points.add(m.end);
-        }
-        const cuts = [...points].sort((a, b) => a - b);
-        const nodes = [];
-        for (let i = 0; i < cuts.length - 1; i += 1) {
-          const a = cuts[i];
-          const b = cuts[i + 1];
-          if (b <= a) continue;
-          const tok = tokSpans.find((t) => t.start <= a && t.end >= b);
-          const matching = marks.filter((m) => m.start <= a && m.end >= b);
-          const worst = matching.some((m) => m.severity === "error")
-            ? "error"
-            : matching.some((m) => m.severity === "warning")
-            ? "warning"
-            : null;
-          const slice = text.slice(a, b);
-          if (worst) {
-            nodes.push(
-              <span
-                key={a}
-                title={matching.map((m) => m.title).join("\n")}
-                style={tok?.color ? { color: tok.color } : undefined}
-                className={`underline decoration-wavy underline-offset-2 ${
-                  worst === "error" ? "decoration-rose-500" : "decoration-amber-500"
-                }`}
-              >
-                {slice}
-              </span>
-            );
-          } else {
-            nodes.push(
-              <span key={a} style={tok?.color ? { color: tok.color } : undefined}>
-                {slice}
-              </span>
-            );
-          }
-        }
-        return <>{nodes}</>;
-      }
-    }
-  }
-  if (!segments || segments.length === 0 || !segments.some((s) => s.changed)) {
+  const hasWordDiff = Boolean(segments && segments.length > 0 && segments.some((s) => s.changed));
+  const hasDiagnostics = Boolean(diagnostics && diagnostics.length > 0 && text.length > 0);
+
+  if (!hasWordDiff && !hasDiagnostics) {
     return renderPlainTokens(text, tokens);
   }
+
+  // Build Shiki token spans (fall back to a single unstyled span if lengths diverge).
   const sourceTokens: HighlightedToken[] =
     tokens && tokens.length > 0 ? tokens : [{ content: text }];
-
-  // Walk character offsets of Shiki tokens and word-diff segments in lockstep.
-  const tokSpans: Array<{ start: number; end: number; color?: string }> = [];
   let tokPos = 0;
-  for (const tok of sourceTokens) {
+  let tokSpans = sourceTokens.map((tok) => {
     const start = tokPos;
     tokPos += tok.content.length;
-    tokSpans.push({ start, end: tokPos, color: tok.color });
-  }
+    return { start, end: tokPos, color: tok.color };
+  });
   if (tokPos !== text.length) {
-    // Fallback if highlighter lengths differ for any reason.
-    return (
-      <>
-        {segments.map((seg, idx) =>
-          seg.changed ? (
-            <mark key={idx} className={markClass}>
-              {seg.text}
-            </mark>
-          ) : (
-            <span key={idx}>{seg.text}</span>
-          )
-        )}
-      </>
-    );
+    tokSpans = [{ start: 0, end: text.length, color: undefined }];
   }
 
-  let segPos = 0;
-  let tokIdx = 0;
-  return (
-    <>
-      {segments.map((seg, segIdx) => {
-        const segStart = segPos;
-        const segEnd = segStart + seg.text.length;
-        segPos = segEnd;
-        const pieces: Array<{ text: string; color?: string }> = [];
-        while (tokIdx < tokSpans.length && tokSpans[tokIdx].end <= segStart) {
-          tokIdx += 1;
-        }
-        let cursor = segStart;
-        let scanIdx = tokIdx;
-        while (cursor < segEnd && scanIdx < tokSpans.length) {
-          const span = tokSpans[scanIdx];
-          const overlapStart = Math.max(cursor, span.start);
-          const overlapEnd = Math.min(segEnd, span.end);
-          if (overlapEnd > overlapStart) {
-            pieces.push({ text: text.slice(overlapStart, overlapEnd), color: span.color });
-            cursor = overlapEnd;
-          }
-          if (span.end <= segEnd) {
-            scanIdx += 1;
-            tokIdx = scanIdx;
-          } else {
-            break;
-          }
-        }
-        if (cursor < segEnd) {
-          pieces.push({ text: text.slice(cursor, segEnd) });
-        }
-        const inner = pieces.map((piece, pIdx) => (
-          <span key={pIdx} style={piece.color ? { color: piece.color } : undefined}>
-            {piece.text}
-          </span>
-        ));
-        return seg.changed ? (
-          <mark key={segIdx} className={markClass}>
-            {inner}
-          </mark>
-        ) : (
-          <span key={segIdx}>{inner}</span>
-        );
-      })}
-    </>
-  );
+  // Build word-diff spans when present and length-aligned.
+  let segSpans: Array<{ start: number; end: number; changed: boolean }> = [
+    { start: 0, end: text.length, changed: false },
+  ];
+  if (hasWordDiff && segments) {
+    let segPos = 0;
+    const mapped = segments.map((seg) => {
+      const start = segPos;
+      segPos += seg.text.length;
+      return { start, end: segPos, changed: seg.changed };
+    });
+    if (segPos === text.length) {
+      segSpans = mapped;
+    }
+  }
+
+  // Build diagnostic underline spans (clamped 1-based columns -> 0-based [start, end)).
+  const diagMarks: Array<{
+    start: number;
+    end: number;
+    severity: "error" | "warning" | "info";
+    title: string;
+  }> = [];
+  if (hasDiagnostics && diagnostics) {
+    const firstNonWs = text.search(/\S/);
+    for (const d of [...diagnostics].sort((a, b) => a.startCol - b.startCol)) {
+      const s = Math.max(0, Math.min(text.length - 1, d.startCol - 1));
+      const rawEnd =
+        d.endCol > d.startCol
+          ? d.endCol - 1
+          : firstNonWs >= 0 && s <= firstNonWs
+          ? text.length
+          : Math.min(text.length, s + 1);
+      diagMarks.push({
+        start: s,
+        end: Math.max(s + 1, Math.min(text.length, rawEnd)),
+        severity: d.severity,
+        title: d.message,
+      });
+    }
+  }
+
+  // Fast path: unchanged code with diagnostics off-aligned -> keep word-diff marks intact.
+  const points = new Set<number>([0, text.length]);
+  for (const t of tokSpans) {
+    points.add(t.start);
+    points.add(t.end);
+  }
+  for (const s of segSpans) {
+    points.add(s.start);
+    points.add(s.end);
+  }
+  for (const m of diagMarks) {
+    points.add(m.start);
+    points.add(m.end);
+  }
+
+  const cuts = [...points].sort((a, b) => a - b);
+  const nodes = [];
+  for (let i = 0; i < cuts.length - 1; i += 1) {
+    const a = cuts[i];
+    const b = cuts[i + 1];
+    if (b <= a) continue;
+    const tok = tokSpans.find((t) => t.start <= a && t.end >= b);
+    const inChanged = segSpans.some((s) => s.changed && s.start <= a && s.end >= b);
+    const matching = diagMarks.filter((m) => m.start <= a && m.end >= b);
+    const worst = matching.some((m) => m.severity === "error")
+      ? "error"
+      : matching.some((m) => m.severity === "warning")
+      ? "warning"
+      : matching.length > 0
+      ? "info"
+      : null;
+    const slice = text.slice(a, b);
+    const diagClass = worst
+      ? `underline decoration-wavy underline-offset-2 ${
+          worst === "error"
+            ? "decoration-rose-500"
+            : worst === "warning"
+            ? "decoration-amber-500"
+            : "decoration-sky-500"
+        }`
+      : "";
+    const combinedClass = [inChanged ? markClass : "", diagClass].filter(Boolean).join(" ") || undefined;
+    const title = matching.length > 0 ? matching.map((m) => m.title).join("\n") : undefined;
+    const style = tok?.color ? { color: tok.color } : undefined;
+    if (inChanged) {
+      nodes.push(
+        <mark
+          key={a}
+          title={title}
+          data-diag-severity={worst ?? undefined}
+          style={style}
+          className={combinedClass}
+        >
+          {slice}
+        </mark>
+      );
+    } else {
+      nodes.push(
+        <span
+          key={a}
+          title={title}
+          data-diag-severity={worst ?? undefined}
+          style={style}
+          className={combinedClass}
+        >
+          {slice}
+        </span>
+      );
+    }
+  }
+  return <>{nodes}</>;
 }
 
 export function foldedSummaryLabel(file: FileEntry): string {

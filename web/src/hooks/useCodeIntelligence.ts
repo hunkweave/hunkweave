@@ -3,6 +3,7 @@ import type { HunkweaveApi } from "../lib/api";
 import { fileKey } from "../lib/diff";
 import {
   isIdeHost,
+  onIdeDiagnosticsChanged,
   queryIdeCapabilities,
   queryIdeDefinition,
   queryIdeDiagnostics,
@@ -42,6 +43,13 @@ export interface UseCodeIntelligenceArgs {
  *   and IDE diagnostics (errors & warnings).
  * - Provides cached on-demand `hover`, `definition`, and `references` lookups.
  */
+function normalizeRepoRootKey(repoRoot: string): string {
+  return repoRoot.replace(/[\\/]+$/, "");
+}
+
+const MAX_DIAG_INDEXING_RETRIES = 3;
+const DIAG_INDEXING_RETRY_MS = 2500;
+
 export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceArgs) {
   const [capabilities, setCapabilities] = useState<IdeCapabilitiesResponse>(EMPTY_CAPS);
   const [capsLoaded, setCapsLoaded] = useState(false);
@@ -52,6 +60,9 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
 
   const attemptedFoldRef = useRef<Set<string>>(new Set());
   const attemptedDiagRef = useRef<Set<string>>(new Set());
+  const fileKeysByPathRef = useRef<Map<string, Set<string>>>(new Map());
+  const diagRetryCountRef = useRef<Map<string, number>>(new Map());
+  const diagRetryTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const prevFoldCapRef = useRef(capabilities.folding);
   const prevDiagCapRef = useRef(capabilities.diagnostics);
   const hoverCacheRef = useRef<Map<string, IdeHoverResponse>>(new Map());
@@ -59,18 +70,59 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
   const refCacheRef = useRef<Map<string, IdeReferencesResponse>>(new Map());
   const prevRevisionRef = useRef(revision);
 
+  const clearDiagRetryTimers = useCallback(() => {
+    for (const timer of diagRetryTimersRef.current.values()) clearTimeout(timer);
+    diagRetryTimersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearDiagRetryTimers();
+    };
+  }, [clearDiagRetryTimers]);
+
   // Reset caches when the review snapshot revision changes.
   useEffect(() => {
     if (prevRevisionRef.current === revision) return;
     prevRevisionRef.current = revision;
+    clearDiagRetryTimers();
     setFoldRangesByFile({});
     setDiagnosticsByFile({});
     attemptedFoldRef.current.clear();
     attemptedDiagRef.current.clear();
+    fileKeysByPathRef.current.clear();
+    diagRetryCountRef.current.clear();
     hoverCacheRef.current.clear();
     defCacheRef.current.clear();
     refCacheRef.current.clear();
-  }, [revision]);
+  }, [revision, clearDiagRetryTimers]);
+
+  // Apply live diagnostic pushes from VS Code / JetBrains into diagnosticsByFile.
+  useEffect(() => {
+    if (!isIdeHost()) return;
+    return onIdeDiagnosticsChanged((event) => {
+      const pathKey = `${normalizeRepoRootKey(event.repoRoot)}::${event.relPath}`;
+      const matchedKeys = fileKeysByPathRef.current.get(pathKey);
+      if (!matchedKeys || matchedKeys.size === 0) return;
+      if (!event.indexing) {
+        for (const k of matchedKeys) {
+          const timer = diagRetryTimersRef.current.get(k);
+          if (timer) {
+            clearTimeout(timer);
+            diagRetryTimersRef.current.delete(k);
+          }
+          diagRetryCountRef.current.delete(k);
+        }
+      }
+      setDiagnosticsByFile((prev) => {
+        const next = { ...prev };
+        for (const k of matchedKeys) {
+          next[k] = event.diagnostics ?? [];
+        }
+        return next;
+      });
+    });
+  }, []);
 
   // Retry folding/diagnostics once if the host later reports those capabilities enabled.
   useEffect(() => {
@@ -108,7 +160,12 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
   }, []);
 
   const loadFileIntel = useCallback(
-    (repoId: string, repoRoot: string | null | undefined, relPath: string) => {
+    (
+      repoId: string,
+      repoRoot: string | null | undefined,
+      relPath: string,
+      opts?: { skipDiagnostics?: boolean }
+    ) => {
       if (!capsLoaded) return;
       const key = fileKey(repoId, relPath);
       const reqRev = prevRevisionRef.current;
@@ -157,24 +214,52 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
       }
 
       if (
+        !opts?.skipDiagnostics &&
         capabilities.diagnostics &&
         repoRoot &&
         !attemptedDiagRef.current.has(key)
       ) {
         attemptedDiagRef.current.add(key);
-        queryIdeDiagnostics(repoRoot, relPath, { timeoutMs: 3000 })
-          .then((res) => {
-            if (prevRevisionRef.current !== reqRev) return;
-            if (res) {
-              setDiagnosticsByFile((prev) => ({
-                ...prev,
-                [key]: res.diagnostics ?? [],
-              }));
-            }
-          })
-          .catch(() => {
-            // Non-fatal: keep key marked attempted so failed files don't retry infinitely.
-          });
+        const pathKey = `${normalizeRepoRootKey(repoRoot)}::${relPath}`;
+        let keySet = fileKeysByPathRef.current.get(pathKey);
+        if (!keySet) {
+          keySet = new Set();
+          fileKeysByPathRef.current.set(pathKey, keySet);
+        }
+        keySet.add(key);
+
+        const fetchDiagnostics = () => {
+          queryIdeDiagnostics(repoRoot, relPath, { timeoutMs: 3000 })
+            .then((res) => {
+              if (prevRevisionRef.current !== reqRev) return;
+              if (res) {
+                setDiagnosticsByFile((prev) => ({
+                  ...prev,
+                  [key]: res.diagnostics ?? [],
+                }));
+                if (res.indexing) {
+                  const retries = diagRetryCountRef.current.get(key) ?? 0;
+                  if (retries < MAX_DIAG_INDEXING_RETRIES) {
+                    diagRetryCountRef.current.set(key, retries + 1);
+                    const prevTimer = diagRetryTimersRef.current.get(key);
+                    if (prevTimer) clearTimeout(prevTimer);
+                    const timer = setTimeout(() => {
+                      diagRetryTimersRef.current.delete(key);
+                      if (prevRevisionRef.current !== reqRev) return;
+                      fetchDiagnostics();
+                    }, DIAG_INDEXING_RETRY_MS);
+                    diagRetryTimersRef.current.set(key, timer);
+                  }
+                } else {
+                  diagRetryCountRef.current.delete(key);
+                }
+              }
+            })
+            .catch(() => {
+              // Non-fatal: keep key marked attempted so failed files don't retry infinitely.
+            });
+        };
+        fetchDiagnostics();
       }
     },
     [api, capabilities.diagnostics, capabilities.folding, capsLoaded]

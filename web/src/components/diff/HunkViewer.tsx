@@ -832,16 +832,18 @@ export const HunkViewer = memo(function HunkViewer({
     if (!peekState || lineNo == null || peekState.line !== lineNo) return null;
     return (
       <tr key={`${keyPrefix}-peek-${lineNo}`} data-testid="peek-definition-row">
-        <td colSpan={colSpan} className="bg-[var(--hw-canvas)] px-3 py-1">
-          <PeekDefinitionCard
-            symbolWord={peekState.word}
-            loading={peekState.loading}
-            indexing={peekState.indexing}
-            targets={peekState.targets}
-            onOpenTarget={(t) => onOpenDefinitionTarget?.(t)}
-            onExplainFunction={handleExplainPeekTarget}
-            onClose={() => setPeekState(null)}
-          />
+        <td colSpan={colSpan} className="max-w-0 bg-[var(--hw-canvas)] px-3 py-1">
+          <div className="min-w-0 w-full">
+            <PeekDefinitionCard
+              symbolWord={peekState.word}
+              loading={peekState.loading}
+              indexing={peekState.indexing}
+              targets={peekState.targets}
+              onOpenTarget={(t) => onOpenDefinitionTarget?.(t)}
+              onExplainFunction={handleExplainPeekTarget}
+              onClose={() => setPeekState(null)}
+            />
+          </div>
         </td>
       </tr>
     );
@@ -1587,7 +1589,7 @@ export const HunkViewer = memo(function HunkViewer({
                                 : ""}
                             </div>
                           </td>
-                          <td className={`relative w-12 select-none border-r border-slate-200 px-2 text-right align-top ${rightBg} ${rightGutter}`}>
+                          <td className={`relative w-14 select-none border-r border-slate-200 px-2 text-right align-top ${rightBg} ${rightGutter}`}>
                             {splitFold && rightLine != null && onToggleFoldStart && (
                               <button
                                 type="button"
@@ -1606,7 +1608,9 @@ export const HunkViewer = memo(function HunkViewer({
                             {worstRightDiag && (
                               <span
                                 title={rightDiags!.map((d) => d.message).join("\n")}
-                                className={`absolute left-1 top-2 h-1.5 w-1.5 rounded-full ${
+                                className={`absolute ${
+                                  splitFold && rightLine != null && onToggleFoldStart ? "left-4" : "left-1"
+                                } top-2 h-1.5 w-1.5 rounded-full ${
                                   worstRightDiag === "error" ? "bg-rose-500" : "bg-amber-500"
                                 }`}
                               />

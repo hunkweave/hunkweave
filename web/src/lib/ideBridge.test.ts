@@ -13,6 +13,7 @@ import {
   notifyIdeRouteChanged,
   onIdeContextItem,
   onIdeContextFork,
+  onIdeDiagnosticsChanged,
   onNativeCaretChanged,
   onNativeEditorAction,
   onNativeWalkthroughStep,
@@ -512,5 +513,28 @@ describe("ideBridge", () => {
       reviewId: "rev-9",
       title: "Auth Refactor",
     });
+
+    const onDiag = vi.fn();
+    const unsubDiag = onIdeDiagnosticsChanged(onDiag);
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: {
+          type: "ide-diagnostics-changed",
+          repoRoot: "/repo",
+          relPath: "src/main.rs",
+          indexing: false,
+          diagnostics: [
+            { line: 4, startCol: 1, endCol: 6, severity: "error", message: "boom" },
+          ],
+        },
+      })
+    );
+    expect(onDiag).toHaveBeenCalledWith({
+      repoRoot: "/repo",
+      relPath: "src/main.rs",
+      indexing: false,
+      diagnostics: [{ line: 4, startCol: 1, endCol: 6, severity: "error", message: "boom" }],
+    });
+    unsubDiag();
   });
 });
