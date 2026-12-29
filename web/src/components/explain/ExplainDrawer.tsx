@@ -20,6 +20,7 @@ import type {
   WalkthroughResponse,
 } from "../../types/api";
 import { ElapsedTimer, TokenUsageBadge } from "../analysis/AnalysisProgressTree";
+import { Input, Spinner, Textarea } from "../ui";
 import {
   IconBook,
   IconBookmark,
@@ -28,11 +29,11 @@ import {
   IconChevronRight,
   IconCode,
   IconComment,
+  IconCpu,
   IconFileSummary,
   IconGitBranch,
   IconListOrdered,
   IconMaximize,
-  IconSparkles,
   IconTerminal,
   IconZap,
 } from "../ui/Icons";
@@ -406,7 +407,7 @@ export function ExplainDrawer({
   const modeIcon = (tabMode: ExplainUiMode) => {
     switch (tabMode) {
       case "auto":
-        return IconSparkles;
+        return IconCpu;
       case "slides":
         return IconListOrdered;
       case "example":
@@ -833,10 +834,7 @@ export function ExplainDrawer({
                 role="status"
                 className="flex items-center gap-2 rounded-md border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] p-3 text-xs text-[var(--hw-accent-text)]"
               >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--hw-accent)]"
-                />
+                <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
                 <span>Mapping file sections &amp; lines…</span>
               </div>
             )}
@@ -871,10 +869,10 @@ export function ExplainDrawer({
                             selectWalkStep(step.id);
                           }
                         }}
-                        className={`cursor-pointer rounded-lg border border-l-[3px] p-2.5 text-left transition ${
+                        className={`cursor-pointer rounded-lg border p-2.5 text-left transition ${
                           active
-                            ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)]/50 shadow-2xs"
-                            : "border-[var(--hw-border)] border-l-slate-300 bg-[var(--hw-card)] hover:border-[var(--hw-border-strong)]"
+                            ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)]/50 ring-1 ring-[var(--hw-accent)]"
+                            : "border-[var(--hw-border)] bg-[var(--hw-card)] hover:border-[var(--hw-border-strong)]"
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -951,10 +949,7 @@ export function ExplainDrawer({
               className="flex items-center justify-between gap-2 rounded-md border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] p-3 text-xs text-[var(--hw-accent-text)]"
             >
               <div className="flex min-w-0 items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--hw-accent)]"
-                />
+                <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
                 <span className="truncate">{summaryState?.status ?? "Summarizing file changes…"}</span>
               </div>
               {summaryStartedAt !== null && <ElapsedTimer startedAt={summaryStartedAt} running={summaryLoading} />}
@@ -1050,10 +1045,7 @@ export function ExplainDrawer({
                     {turn.streaming && (
                       <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--hw-accent-text)]">
                         <div className="flex items-center gap-1.5">
-                          <span
-                            aria-hidden="true"
-                            className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--hw-accent)]"
-                          />
+                          <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
                           <span>{turn.status ?? "Streaming response…"}</span>
                         </div>
                         {turn.startedAt !== undefined && (
@@ -1149,14 +1141,14 @@ export function ExplainDrawer({
                     onClick={() => onSendAskMessage(promptText)}
                     className="inline-flex items-center gap-1 rounded-full border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[var(--hw-accent)] hover:bg-[var(--hw-accent-soft)] hover:text-[var(--hw-accent-text)]"
                   >
-                    <IconSparkles className="h-3 w-3" />
+                    <IconComment className="h-3 w-3" />
                     <span>{promptText}</span>
                   </button>
                 ))}
               </div>
             )}
             <div className="flex items-end gap-2">
-              <textarea
+              <Textarea
                 rows={2}
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
@@ -1168,7 +1160,7 @@ export function ExplainDrawer({
                 }}
                 placeholder="Message AI about this snippet… (Enter to send, Shift+Enter for newline)"
                 aria-label="Chat message"
-                className="min-h-[2.75rem] flex-1 resize-none rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[var(--hw-accent)] focus:outline-hidden"
+                className="min-h-[2.75rem] flex-1 resize-none px-3 py-2"
               />
               <div className="flex shrink-0 flex-col gap-1">
                 {isAskStreaming && onStopAskChat ? (
@@ -1219,10 +1211,7 @@ export function ExplainDrawer({
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--hw-accent)]"
-                  />
+                  <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
                   <span className="font-medium">
                     {latestProgress ?? "Asking the AI provider — this usually takes 10–60 seconds…"}
                   </span>
@@ -1385,8 +1374,9 @@ export function ExplainDrawer({
                   aria-label="Follow-up"
                   className="flex gap-2 rounded-md border border-slate-200 bg-white p-2.5"
                 >
-                  <input
+                  <Input
                     type="text"
+                    size="md"
                     value={followUpInput}
                     onChange={(e) => setFollowUpInput(e.target.value)}
                     placeholder={
@@ -1397,7 +1387,7 @@ export function ExplainDrawer({
                         : "Ask a follow-up question about this explanation…"
                     }
                     aria-label="Follow-up prompt"
-                    className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400"
+                    className="flex-1 text-xs"
                   />
                   <button
                     type="submit"

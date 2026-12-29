@@ -54,7 +54,7 @@ import { HunkNotesSection } from "./HunkNotesSection";
 import { RibbonDiffView } from "./RibbonDiffView";
 import { SelectionActionToolbar } from "./SelectionActionToolbar";
 import { ThreeWayDiffView } from "./ThreeWayDiffView";
-import { IconChevronDown, IconChevronRight, IconChevronUp, IconCrosshair, IconExpandAll, IconSparkles, IconX } from "../ui/Icons";
+import { IconChevronDown, IconChevronRight, IconChevronUp, IconCpu, IconCrosshair, IconExpandAll, IconX } from "../ui/Icons";
 
 export type { DiffViewMode };
 
@@ -1418,7 +1418,7 @@ export const HunkViewer = memo(function HunkViewer({
                                 }}
                                 className="ml-2 hidden h-4 w-4 items-center justify-center rounded align-middle text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)] group-hover:inline-flex"
                               >
-                                <IconSparkles className="h-3 w-3" />
+                                <IconCpu className="h-3 w-3" />
                               </button>
                             )}
                         </td>

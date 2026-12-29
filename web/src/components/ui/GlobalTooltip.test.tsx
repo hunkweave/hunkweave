@@ -64,4 +64,27 @@ describe("GlobalTooltip", () => {
     expect(btn).not.toHaveAttribute("data-hw-title");
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
+
+  it("renders a keyboard shortcut badge when data-hw-shortcut is set", () => {
+    vi.useFakeTimers();
+
+    render(
+      <div>
+        <GlobalTooltip />
+        <button type="button" title="Toggle sidebar" data-hw-shortcut="B">
+          Sidebar
+        </button>
+      </div>
+    );
+
+    const btn = screen.getByRole("button", { name: "Sidebar" });
+    fireEvent.mouseOver(btn);
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("Toggle sidebar");
+    expect(tip.querySelector("kbd")).toHaveTextContent("B");
+  });
 });

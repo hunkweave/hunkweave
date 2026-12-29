@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchPrompts, resetAllPrompts, resetPrompt, updatePrompt } from "../../lib/api";
 import type { PromptItem, PromptsResponse } from "../../types/api";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, LoadingState, Textarea } from "../ui";
 import {
   IconCheckCircle,
   IconCode,
@@ -266,7 +266,7 @@ export function BuiltInPromptsModal({
         )}
 
         {loading ? (
-          <div className="p-8 text-center text-xs text-slate-500">Loading built-in prompts…</div>
+          <LoadingState label="Loading built-in prompts…" className="p-8" />
         ) : (
           <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[250px_minmax(0,1fr)]">
             <nav
@@ -372,13 +372,14 @@ export function BuiltInPromptsModal({
                 {diffMode ? (
                   renderInlineDiff(activePrompt.default_template, draft)
                 ) : (
-                  <textarea
+                  <Textarea
                     ref={textareaRef}
+                    mono
                     aria-label={`Prompt template for ${activePrompt.name}`}
                     rows={10}
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
-                    className="w-full flex-1 resize-y rounded-lg border border-[var(--hw-border-strong)] bg-[var(--hw-canvas)] p-3 font-mono text-xs leading-6 text-[var(--hw-text)] focus:border-[var(--hw-accent)] focus:outline-none"
+                    className="w-full flex-1 resize-y p-3 leading-6"
                   />
                 )}
 

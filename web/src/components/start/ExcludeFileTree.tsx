@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { buildFileTree, type FileTreeNode, type FolderNode } from "../../lib/fileTree";
 import type { PreviewFileItem } from "../../types/start";
+import { Checkbox } from "../ui";
 import { IconChevronDown, IconChevronRight, IconFile, IconFolder, IconFolderOpen } from "../ui/Icons";
 
 interface ExcludeFileTreeProps {
@@ -24,16 +25,10 @@ function FolderCheckbox({
   label: string;
   onChange: () => void;
 }) {
-  const ref = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.indeterminate = indeterminate;
-  }, [indeterminate]);
-
   return (
-    <input
-      ref={ref}
-      type="checkbox"
+    <Checkbox
       checked={checked}
+      indeterminate={indeterminate}
       aria-label={label}
       title="Include or exclude this folder and all its children"
       onChange={onChange}
@@ -149,8 +144,7 @@ export function ExcludeFileTree({
             file.excluded ? "bg-slate-100/80 text-slate-400" : "bg-[var(--hw-card)] text-slate-800 hover:bg-[var(--hw-accent-soft)]/50"
           }`}
         >
-          <input
-            type="checkbox"
+          <Checkbox
             checked={!file.excluded}
             aria-label={`Include ${file.rel_path}`}
             onChange={() => onToggleFile(file)}

@@ -156,8 +156,27 @@ async function renderScreen(api: StartApi, navigate = vi.fn()) {
 }
 
 const startButton = () => screen.getByRole("button", { name: /^(Start review|No AI provider)/ });
-const strategySelect = () => screen.getByLabelText("Strategy") as HTMLSelectElement;
-const selectedStrategyOptionText = () => strategySelect().selectedOptions[0]?.textContent ?? "";
+const strategySelect = () => screen.getByRole("radiogroup", { name: "Strategy" });
+const selectedStrategyRadio = () =>
+  within(strategySelect()).getByRole("radio", { checked: true });
+const selectedStrategyValue = () => selectedStrategyRadio().getAttribute("data-value");
+const selectStrategy = (value: string) => {
+  const radio = within(strategySelect())
+    .getAllByRole("radio")
+    .find((el) => el.getAttribute("data-value") === value);
+  if (!radio) throw new Error(`Strategy radio not found: ${value}`);
+  fireEvent.click(radio);
+};
+const selectOption = (combobox: HTMLElement, value: string) => {
+  fireEvent.click(combobox);
+  const listbox = screen.getByRole("listbox");
+  const option = within(listbox)
+    .getAllByRole("option")
+    .find((el) => el.getAttribute("data-value") === value);
+  if (!option) throw new Error(`Option not found: ${value}`);
+  fireEvent.click(option);
+};
+const providerSelect = () => screen.getByRole("combobox", { name: "Provider" });
 const prField = () => screen.getByRole("textbox", { name: "Pull request" });
 const lookUpButton = () => screen.getByRole("button", { name: "Look up" });
 const prCards = () => screen.queryAllByTestId("pr-card");
@@ -197,8 +216,8 @@ describe("StartScreen", () => {
     await renderScreen(api);
 
     expect(screen.getByRole("checkbox", { name: "Review app" })).toBeChecked();
-    const part = screen.getByRole("combobox", { name: "Uncommitted part" }) as HTMLSelectElement;
-    expect(part.selectedOptions[0]).toHaveTextContent("All uncommitted");
+    const part = screen.getByRole("combobox", { name: "Uncommitted part" });
+    expect(part).toHaveTextContent("All uncommitted");
     expect(api.previewRepo).toHaveBeenCalledWith("/r/app", ALL);
     expect(screen.getByTestId("counts-app")).toHaveTextContent("3 files +10 −2");
 
@@ -289,10 +308,10 @@ describe("StartScreen", () => {
     await renderScreen(makeApi());
     const part = screen.getByRole("combobox", { name: "Uncommitted part" });
 
-    fireEvent.change(part, { target: { value: "staged" } });
+    selectOption(part, "staged");
     expect(screen.queryByRole("checkbox", { name: "Include new untracked files" })).toBeNull();
 
-    fireEvent.change(part, { target: { value: "unstaged" } });
+    selectOption(part, "unstaged");
     expect(screen.getByRole("checkbox", { name: "Include new untracked files" })).toBeChecked();
   });
 
@@ -300,7 +319,7 @@ describe("StartScreen", () => {
     const api = makeApi();
     await renderScreen(api);
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Scope" }), { target: { value: "branch" } });
+    selectOption(screen.getByRole("combobox", { name: "Scope" }), "branch");
     await flush();
     expect(api.previewRepo).toHaveBeenLastCalledWith("/r/app", {
       kind: "branch",
@@ -308,10 +327,8 @@ describe("StartScreen", () => {
       include_uncommitted: false,
     });
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Scope" }), { target: { value: "recent" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Oldest commit to include" }), {
-      target: { value: "sha2" },
-    });
+    selectOption(screen.getByRole("combobox", { name: "Scope" }), "recent");
+    selectOption(screen.getByRole("combobox", { name: "Oldest commit to include" }), "sha2");
     await flush();
     expect(api.previewRepo).toHaveBeenLastCalledWith("/r/app", {
       kind: "recent",
@@ -327,7 +344,7 @@ describe("StartScreen", () => {
 
     const recount = deferred<{ files: number; added: number; removed: number }>();
     vi.mocked(api.previewRepo).mockReturnValueOnce(recount.promise);
-    fireEvent.change(screen.getByRole("combobox", { name: "Uncommitted part" }), { target: { value: "staged" } });
+    selectOption(screen.getByRole("combobox", { name: "Uncommitted part" }), "staged");
 
     expect(screen.getByTestId("counts-app")).not.toHaveTextContent("3 files");
     expect(startButton()).toBeDisabled();
@@ -342,9 +359,8 @@ describe("StartScreen", () => {
   it("AI choice shows what leaves the machine and the Start button names the provider", async () => {
     await renderScreen(makeApi());
 
-    expect(screen.queryAllByRole("radio")).toHaveLength(0);
-    expect(strategySelect()).toHaveValue("digest-ai");
-    expect(selectedStrategyOptionText()).toContain("AI story (claude)");
+    expect(selectedStrategyValue()).toBe("digest-ai");
+    expect(screen.getByTestId("send-summary")).toHaveTextContent("to claude");
     await flush();
     const text = screen.getByTestId("send-summary").textContent ?? "";
     expect(text).toContain("1 hand-written file");
@@ -371,7 +387,7 @@ describe("StartScreen", () => {
 
     fireEvent.change(screen.getByLabelText("Intent"), { target: { value: "fix login" } });
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "m-2" } });
-    fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "codex" } });
+    selectOption(providerSelect(), "codex");
     expect(startButton()).toBeEnabled();
     await flush();
     expect(api.previewStart).toHaveBeenCalledTimes(1);
@@ -455,7 +471,7 @@ describe("StartScreen", () => {
     await renderScreen(api);
     await flush();
 
-    expect(strategySelect()).toHaveValue("none");
+    expect(selectedStrategyValue()).toBe("none");
     expect(startButton()).toHaveTextContent("Start review (offline)");
     expect(startButton()).toBeEnabled();
     expect(api.previewStart).not.toHaveBeenCalled();
@@ -467,7 +483,7 @@ describe("StartScreen", () => {
       <StartScreen api={makeApi({ context: makeContext({ last_analysis: last }) })} navigate={vi.fn()} />
     );
     await flush();
-    expect(strategySelect()).toHaveValue("none");
+    expect(selectedStrategyValue()).toBe("none");
     unmount();
 
     const flagged = makeContext({
@@ -476,18 +492,17 @@ describe("StartScreen", () => {
     });
     render(<StartScreen api={makeApi({ context: flagged })} navigate={vi.fn()} />);
     await flush();
-    expect(strategySelect()).toHaveValue("digest-ai");
+    expect(selectedStrategyValue()).toBe("digest-ai");
   });
 
   it("switching to an AI strategy after an offline last choice sends the provider it shows", async () => {
     const context = makeContext({ last_analysis: { strategy: "none", provider: null, model: null } });
     const api = makeApi({ context });
     await renderScreen(api);
-    expect(strategySelect()).toHaveValue("none");
+    expect(selectedStrategyValue()).toBe("none");
 
-    fireEvent.change(strategySelect(), { target: { value: "digest-ai" } });
+    selectStrategy("digest-ai");
     await flush();
-    expect(selectedStrategyOptionText()).toContain("AI story (claude)");
     expect(startButton()).toHaveTextContent("Start review and send to claude");
     fireEvent.click(startButton());
     await flush();
@@ -500,8 +515,7 @@ describe("StartScreen", () => {
     const api = makeApi({ context: configured("codex") });
     const { unmount } = render(<StartScreen api={api} navigate={vi.fn()} />);
     await flush();
-    expect(selectedStrategyOptionText()).toContain("AI story (codex)");
-    expect(screen.getByLabelText("Provider")).toHaveValue("codex");
+    expect(providerSelect()).toHaveAttribute("data-value", "codex");
     fireEvent.click(startButton());
     await flush();
     expect(api.start).toHaveBeenCalledWith(expect.objectContaining({ provider: "codex" }));
@@ -509,8 +523,7 @@ describe("StartScreen", () => {
 
     render(<StartScreen api={makeApi({ context: configured("agy") })} navigate={vi.fn()} />);
     await flush();
-    expect(selectedStrategyOptionText()).toContain("AI story (claude)");
-    expect(screen.getByLabelText("Provider")).toHaveValue("auto");
+    expect(providerSelect()).toHaveAttribute("data-value", "auto");
   });
 
   it("a CLI flag overrides only its own field", async () => {
@@ -521,8 +534,8 @@ describe("StartScreen", () => {
     });
     await renderScreen(makeApi({ context }));
 
-    expect(strategySelect()).toHaveValue("digest-ai");
-    expect(screen.getByLabelText("Provider")).toHaveValue("codex");
+    expect(selectedStrategyValue()).toBe("digest-ai");
+    expect(providerSelect()).toHaveAttribute("data-value", "codex");
     expect(screen.getByLabelText("Model")).toHaveValue("m-cli");
   });
 
@@ -583,7 +596,7 @@ describe("StartScreen", () => {
     expect(screen.getByRole("checkbox", { name: "Review app" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Review web" })).toBeChecked();
     expect(api.inspectRepo).toHaveBeenCalledWith("/r/web");
-    expect(strategySelect()).toHaveValue("none");
+    expect(selectedStrategyValue()).toBe("none");
 
     fireEvent.click(startButton());
     await flush();
@@ -737,10 +750,10 @@ describe("StartScreen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Web only" }));
     await flush();
-    expect(strategySelect()).toHaveValue("none");
+    expect(selectedStrategyValue()).toBe("none");
     expect(screen.getByLabelText("Intent")).toHaveValue("fix login");
     expect(screen.getByLabelText("Model")).toHaveValue("m-cli");
-    expect(screen.getByLabelText("Provider")).toHaveValue("auto");
+    expect(providerSelect()).toHaveAttribute("data-value", "auto");
     expect(screen.getByLabelText("Spec files")).toHaveValue("/g.md");
   });
 
@@ -857,7 +870,7 @@ describe("StartScreen", () => {
       last_analysis: { strategy: "digest-ai", provider: "auto", model: null },
     });
     await renderScreen(makeApi({ context }));
-    expect(strategySelect()).toHaveValue("none");
+    expect(selectedStrategyValue()).toBe("none");
   });
 
   it("a group's remembered AI choice falls back to offline when its provider is not installed", async () => {
@@ -879,11 +892,11 @@ describe("StartScreen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Codex group" }));
     await flush();
-    expect(strategySelect()).toHaveValue("none");
+    expect(selectedStrategyValue()).toBe("none");
 
     fireEvent.click(screen.getByRole("button", { name: "Claude group" }));
     await flush();
-    expect(strategySelect()).toHaveValue("digest-ai");
+    expect(selectedStrategyValue()).toBe("digest-ai");
   });
 
   it("pasting_a_pr_url_shows_title_author_and_size", async () => {
@@ -907,9 +920,11 @@ describe("StartScreen", () => {
     fireEvent.change(prField(), { target: { value: "7" } });
 
     const select = screen.getByRole("combobox", { name: "Repository for the PR number" });
-    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["in repository…", "app", "web"]);
+    fireEvent.click(select);
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual(["in repository…", "app", "web"]);
+    fireEvent.click(select);
     expect(lookUpButton()).toBeDisabled();
-    fireEvent.change(select, { target: { value: "/r/web" } });
+    selectOption(select, "/r/web");
     expect(lookUpButton()).toBeEnabled();
     fireEvent.click(lookUpButton());
     await flush();
@@ -1196,7 +1211,7 @@ describe("StartScreen", () => {
     fireEvent.click(screen.getByText("Options"));
     await flush();
     const modelDropdown = screen.getByRole("combobox", { name: "Pick discovered model" });
-    fireEvent.change(modelDropdown, { target: { value: "deep-model" } });
+    selectOption(modelDropdown, "deep-model");
     expect(screen.getByLabelText("Model")).toHaveValue("deep-model");
 
     fireEvent.click(startButton());

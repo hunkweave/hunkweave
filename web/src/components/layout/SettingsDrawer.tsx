@@ -16,6 +16,7 @@ import type { FolderNode } from "../../lib/fileTree";
 import { CliUpdateSection } from "../ui/CliUpdateSection";
 import { AccentPicker } from "../settings/AccentPicker";
 import { BuiltInPromptsModal } from "../settings/BuiltInPromptsModal";
+import { Badge, Checkbox, Input, Select, Spinner } from "../ui";
 import {
   IconBook,
   IconCode,
@@ -25,8 +26,8 @@ import {
   IconEyeOff,
   IconFile,
   IconHelp,
+  IconLayers,
   IconSliders,
-  IconSparkles,
 } from "../ui/Icons";
 import { ModelPicker } from "../ui/ModelPicker";
 
@@ -281,27 +282,20 @@ export function SettingsDrawer({
               </div>
             )}
 
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span>
-                <span className="block font-medium text-slate-800">File minimap</span>
-                <span className="block text-[11px] text-slate-500">
-                  Show change overview beside diffs
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                aria-label="Show file minimap"
-                checked={minimapEnabled}
-                onChange={(e) =>
-                  onChangeViewSettings({
-                    minimapEnabled: e.target.checked,
-                    minimapStyle,
-                    ribbonFullFile,
-                  })
-                }
-                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
-              />
-            </label>
+            <Checkbox
+              label="File minimap"
+              description="Show change overview beside diffs"
+              labelPosition="left"
+              aria-label="Show file minimap"
+              checked={minimapEnabled}
+              onChange={(e) =>
+                onChangeViewSettings({
+                  minimapEnabled: e.target.checked,
+                  minimapStyle,
+                  ribbonFullFile,
+                })
+              }
+            />
 
             <div>
               <div className="mb-1 text-[11px] font-medium text-slate-700">Minimap style</div>
@@ -351,29 +345,25 @@ export function SettingsDrawer({
               </div>
             </div>
 
-            <label className="flex cursor-pointer items-center justify-between gap-2 pt-1">
-              <span>
-                <span className="block font-medium text-slate-800">Full file in Ribbon</span>
-                <span className="block text-[11px] text-slate-500">
-                  {ribbonFullFile
-                    ? "Showing all unchanged lines"
-                    : "Collapsing unchanged sections"}
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                aria-label="Show full file in Ribbon"
-                checked={ribbonFullFile}
-                onChange={(e) =>
-                  onChangeViewSettings({
-                    minimapEnabled,
-                    minimapStyle,
-                    ribbonFullFile: e.target.checked,
-                  })
-                }
-                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
-              />
-            </label>
+            <Checkbox
+              label="Full file in Ribbon"
+              description={
+                ribbonFullFile
+                  ? "Showing all unchanged lines"
+                  : "Collapsing unchanged sections"
+              }
+              labelPosition="left"
+              aria-label="Show full file in Ribbon"
+              checked={ribbonFullFile}
+              onChange={(e) =>
+                onChangeViewSettings({
+                  minimapEnabled,
+                  minimapStyle,
+                  ribbonFullFile: e.target.checked,
+                })
+              }
+              className="pt-1"
+            />
 
             <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
               <span>
@@ -413,59 +403,46 @@ export function SettingsDrawer({
             </div>
 
             {onToggleIgnoreWhitespace && (
-              <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-                <span>
-                  <span className="block font-medium text-slate-800">
-                    Hide whitespace changes (-w)
-                  </span>
-                  <span className="block text-[11px] text-slate-500">
-                    Ignore indentation and whitespace-only edits
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  aria-label="Hide whitespace changes"
-                  checked={ignoreWhitespace}
-                  onChange={onToggleIgnoreWhitespace}
-                  className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
-                />
-              </label>
+              <Checkbox
+                label="Hide whitespace changes (-w)"
+                description="Ignore indentation and whitespace-only edits"
+                labelPosition="left"
+                aria-label="Hide whitespace changes"
+                checked={ignoreWhitespace}
+                onChange={onToggleIgnoreWhitespace}
+                className="border-t border-[var(--hw-border)] pt-2.5"
+              />
             )}
           </section>
 
-          <section className="space-y-2.5 border-t border-slate-200 pt-4">
+          <section className="space-y-2.5 border-t border-[var(--hw-border)] pt-4">
             <div className="flex items-center gap-1.5">
-              <IconFile className="h-3.5 w-3.5 text-slate-500" />
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <IconFile className="h-3.5 w-3.5 text-[var(--hw-muted)]" />
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
                 Markdown Files
               </h3>
             </div>
-            <label className="flex cursor-pointer items-start justify-between gap-2">
-              <span>
-                <span className="block font-medium text-slate-800">
-                  Preview rendered Markdown
-                </span>
-                <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">
+            <Checkbox
+              label="Preview rendered Markdown"
+              description={
+                <>
                   Render{" "}
-                  <code className="rounded bg-slate-100 px-1 font-mono text-[10px]">.md</code>{" "}
+                  <code className="rounded bg-[var(--hw-subtle)] px-1 font-mono text-[10px]">.md</code>{" "}
                   files as formatted Markdown by default. You can still toggle Source/Preview per
                   file.
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                aria-label="Preview rendered Markdown"
-                checked={markdownPreview}
-                onChange={onToggleMarkdownPreview}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
-              />
-            </label>
+                </>
+              }
+              labelPosition="left"
+              aria-label="Preview rendered Markdown"
+              checked={markdownPreview}
+              onChange={onToggleMarkdownPreview}
+            />
           </section>
 
-          <section className="space-y-3 border-t border-slate-200 pt-4">
+          <section className="space-y-3 border-t border-[var(--hw-border)] pt-4">
             <div className="flex items-center gap-1.5">
               <IconCpu className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
                 AI Model (Explain &amp; Summary)
               </h3>
             </div>
@@ -473,27 +450,22 @@ export function SettingsDrawer({
               <div className="space-y-1">
                 <label
                   htmlFor="global-runtime-provider"
-                  className="block text-[11px] font-medium text-slate-600"
+                  className="block text-[11px] font-medium text-[var(--hw-text-secondary)]"
                 >
                   AI provider
                 </label>
-                <select
+                <Select
                   id="global-runtime-provider"
                   value={runtimeProvider || "auto"}
-                  onChange={(e) => onRuntimeProviderChange(e.target.value)}
-                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
-                >
-                  {runtimeProviderChoices.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
+                  onChange={onRuntimeProviderChange}
+                  className="w-full"
+                  options={runtimeProviderChoices.map((p) => ({ value: p, label: p }))}
+                />
               </div>
               <div className="space-y-1">
                 <label
                   htmlFor="global-runtime-model"
-                  className="block text-[11px] font-medium text-slate-600"
+                  className="block text-[11px] font-medium text-[var(--hw-text-secondary)]"
                 >
                   AI model
                 </label>
@@ -508,78 +480,57 @@ export function SettingsDrawer({
                 />
               </div>
             </div>
-            <p className="text-[11px] leading-relaxed text-slate-500">
+            <p className="text-[11px] leading-relaxed text-[var(--hw-muted)]">
               Applies immediately to Explain, Ask chat, and File Summary without re-running story
               analysis.
             </p>
           </section>
 
-          <section className="space-y-3 border-t border-slate-200 pt-4">
+          <section className="space-y-3 border-t border-[var(--hw-border)] pt-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <IconSparkles className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <IconLayers className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
                   Story Analysis
                 </h3>
               </div>
-              <span
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                  analysisError
-                    ? "border-rose-200 bg-rose-50 text-rose-800"
-                    : "border-slate-200 bg-slate-50 text-slate-700"
-                }`}
-              >
-                {analysisRunning && (
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--hw-accent)]"
-                  />
-                )}
-                {analysisChip}
-              </span>
+              <Badge tone={analysisError ? "danger" : "neutral"}>
+                {analysisRunning && <Spinner size="xs" className="text-[var(--hw-accent-text)]" />}
+                <span>{analysisChip}</span>
+              </Badge>
             </div>
 
             <div className="space-y-2.5">
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label htmlFor="ds-strategy" className="block text-[11px] font-medium text-slate-600">
+                  <label htmlFor="ds-strategy" className="block text-[11px] font-medium text-[var(--hw-text-secondary)]">
                     Strategy
                   </label>
-                  <select
+                  <Select
                     id="ds-strategy"
                     value={strategy}
-                    onChange={(e) => onStrategyChange(e.target.value)}
-                    className="w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
-                  >
-                    {STRATEGIES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={onStrategyChange}
+                    className="w-full"
+                    options={STRATEGIES.map((s) => ({ value: s, label: s }))}
+                  />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="ds-provider" className="block text-[11px] font-medium text-slate-600">
+                  <label htmlFor="ds-provider" className="block text-[11px] font-medium text-[var(--hw-text-secondary)]">
                     Provider
                   </label>
-                  <select
+                  <Select
                     id="ds-provider"
                     value={provider}
                     disabled={strategy === "none"}
-                    onChange={(e) => onProviderChange(e.target.value)}
-                    className="w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1 text-slate-900 disabled:opacity-50"
-                  >
-                    {analysisProviderChoices.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={onProviderChange}
+                    className="w-full"
+                    options={analysisProviderChoices.map((p) => ({ value: p, label: p }))}
+                  />
                 </div>
               </div>
 
               <div className="space-y-1">
-                <label htmlFor="ds-model" className="block text-[11px] font-medium text-slate-600">
+                <label htmlFor="ds-model" className="block text-[11px] font-medium text-[var(--hw-text-secondary)]">
                   Model
                 </label>
                 <ModelPicker
@@ -596,7 +547,7 @@ export function SettingsDrawer({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="ds-exclude" className="block text-[11px] font-medium text-slate-600">
+                  <label htmlFor="ds-exclude" className="block text-[11px] font-medium text-[var(--hw-text-secondary)]">
                     Exclude
                   </label>
                   {(() => {
@@ -605,20 +556,19 @@ export function SettingsDrawer({
                       current.length !== appliedExcludeGlobs.length ||
                       current.some((p, i) => p !== appliedExcludeGlobs[i]);
                     return dirty ? (
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                        Unsaved filter changes
-                      </span>
+                      <Badge tone="warning">Unsaved filter changes</Badge>
                     ) : null;
                   })()}
                 </div>
-                <input
+                <Input
                   id="ds-exclude"
                   type="text"
+                  mono
                   value={excludeGlobsInput}
                   onChange={(e) => onExcludeGlobsInputChange(e.target.value)}
                   placeholder="*.snap, docs/**, !docs/README.md"
                   aria-label="Exclude files or globs"
-                  className="w-full min-w-0 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+                  className="w-full"
                 />
                 <ExcludePresets
                   patterns={parseExcludeInput(excludeGlobsInput)}

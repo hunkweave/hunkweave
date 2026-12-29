@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { RepoMap } from "../../types/api";
-import { Dialog } from "../ui/Dialog";
+import { Badge, Dialog, InlineAlert, LoadingState } from "../ui";
 import { IconBook, IconFile, IconGitBranch, IconRefresh, IconX } from "../ui/Icons";
 
 export interface CodebaseMapDialogProps {
@@ -10,22 +10,10 @@ export interface CodebaseMapDialogProps {
   title?: string;
 }
 
-const HEAT_STYLE: Record<string, { border: string; badge: string; label: string }> = {
-  hot: {
-    border: "border-l-rose-500",
-    badge: "border-rose-200 bg-rose-50 text-rose-800",
-    label: "Hot",
-  },
-  warm: {
-    border: "border-l-amber-500",
-    badge: "border-amber-200 bg-amber-50 text-amber-800",
-    label: "Warm",
-  },
-  cool: {
-    border: "border-l-slate-300",
-    badge: "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-600",
-    label: "Cool",
-  },
+const HEAT_STYLE: Record<string, { tone: "danger" | "warning" | "neutral"; label: string }> = {
+  hot: { tone: "danger", label: "Hot" },
+  warm: { tone: "warning", label: "Warm" },
+  cool: { tone: "neutral", label: "Cool" },
 };
 
 export function CodebaseMapDialog({
@@ -126,26 +114,16 @@ export function CodebaseMapDialog({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--hw-canvas)] p-4">
           {loading && !data && (
-            <div className="py-12 text-center text-xs text-slate-500">Scanning modules and imports…</div>
+            <LoadingState label="Scanning modules and imports…" className="py-12" />
           )}
-          {error && (
-            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-              {error}
-            </div>
-          )}
+          {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           {data && (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-600">
-                <span className="font-semibold uppercase tracking-wide text-slate-500">Activity heat:</span>
-                <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-medium text-rose-800">
-                  Hot (6+ recent touches)
-                </span>
-                <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-medium text-amber-800">
-                  Warm (2–5)
-                </span>
-                <span className="rounded-full border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2 py-0.5 font-medium text-slate-600">
-                  Cool (0–1)
-                </span>
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--hw-muted)]">
+                <span className="font-semibold uppercase tracking-wide">Activity heat:</span>
+                <Badge tone="danger">Hot (6+ recent touches)</Badge>
+                <Badge tone="warning">Warm (2–5)</Badge>
+                <Badge tone="neutral">Cool (0–1)</Badge>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -159,31 +137,31 @@ export function CodebaseMapDialog({
                       key={mod.id}
                       type="button"
                       onClick={() => setSelectedId(mod.id)}
-                      className={`flex flex-col gap-1.5 rounded-lg border border-l-[3px] p-3 text-left transition ${style.border} ${
+                      className={`flex flex-col gap-1.5 rounded-lg border p-3 text-left transition ${
                         active
-                          ? "border-[var(--hw-accent)] bg-[var(--hw-card)] ring-1 ring-[var(--hw-accent)] shadow-xs"
+                          ? "border-[var(--hw-accent)] bg-[var(--hw-card)] ring-1 ring-[var(--hw-accent)]"
                           : "border-[var(--hw-border)] bg-[var(--hw-card)] hover:border-[var(--hw-border-strong)]"
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="truncate font-mono text-xs font-semibold text-slate-900">
+                        <span className="truncate font-mono text-xs font-semibold text-[var(--hw-text)]">
                           {mod.label}
                         </span>
-                        <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[9px] font-semibold uppercase ${style.badge}`}>
+                        <Badge tone={style.tone} className="uppercase">
                           {style.label}
-                        </span>
+                        </Badge>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-[var(--hw-muted)]">
                         <span>{mod.file_count} files</span>
                         <span>{mod.recent_commits} churn</span>
                         {(outCount > 0 || inCount > 0) && (
-                          <span className="font-mono text-slate-600">
+                          <span className="font-mono tabular-nums text-[var(--hw-text-secondary)]">
                             {outCount} out · {inCount} in
                           </span>
                         )}
                       </div>
                       {mod.context_files.length > 0 && (
-                        <div className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+                        <div className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--hw-success-text)]">
                           <IconBook className="h-3 w-3" />
                           <span>Has context docs</span>
                         </div>

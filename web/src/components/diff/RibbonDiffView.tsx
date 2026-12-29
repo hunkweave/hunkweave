@@ -21,7 +21,7 @@ import {
   mergeFoldRanges,
 } from "../../lib/folding";
 import type { FoldRange, IdeDiagnostic } from "../../types/ideIntel";
-import { IconChevronDown, IconChevronRight, IconSparkles } from "../ui/Icons";
+import { IconChevronDown, IconChevronRight, IconCpu } from "../ui/Icons";
 import { FileMinimap, type MinimapDiagnosticTick } from "./FileMinimap";
 import { renderCodeContent, renderPlainTokens } from "./diffCodeRender";
 
@@ -1010,7 +1010,7 @@ export function RibbonDiffView({
                             }}
                             className="mr-1.5 hidden h-5 w-5 shrink-0 items-center justify-center self-center rounded text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)] group-hover:inline-flex"
                           >
-                            <IconSparkles className="h-3 w-3" />
+                            <IconCpu className="h-3 w-3" />
                           </button>
                         )}
                       </div>

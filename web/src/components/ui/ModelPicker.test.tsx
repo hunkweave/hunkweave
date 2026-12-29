@@ -29,12 +29,13 @@ describe("ModelPicker", () => {
       />
     );
 
-    const select = await screen.findByLabelText("Pick discovered model");
+    const select = await screen.findByRole("combobox", { name: "Pick discovered model" });
     expect(fetchModels).toHaveBeenCalledWith("claude", false);
-    expect(screen.getByText(/Dynamic Model 1 \(dyn-model-1\)/)).toBeInTheDocument();
     expect(screen.getByText(/Loaded 1 model\(s\) live/)).toBeInTheDocument();
 
-    fireEvent.change(select, { target: { value: "dyn-model-1" } });
+    fireEvent.click(select);
+    const option = await screen.findByRole("option", { name: /Dynamic Model 1 \(dyn-model-1\)/ });
+    fireEvent.click(option);
     expect(onChange).toHaveBeenCalledWith("dyn-model-1");
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh available models" }));

@@ -47,7 +47,7 @@ import {
 import { AppStatusBanners } from "./components/layout/AppStatusBanners";
 import { CockpitHeader } from "./components/layout/CockpitHeader";
 import type { ViewSettings } from "./components/layout/SettingsDrawer";
-import { Dialog } from "./components/ui/Dialog";
+import { Dialog, Disclosure } from "./components/ui";
 import type { CommandPaletteItem } from "./components/layout/CommandPalette";
 import { buildPrReviewDigest } from "./lib/prDigest";
 import { readPref, writePref } from "./lib/prefs";
@@ -2147,12 +2147,12 @@ export function App({
           >
             <div className="flex h-full min-h-0 flex-col">
               {plan?.overview && activeChapterId !== FALLBACK_CHAPTER_ID && (
-                <details className="border-b border-r border-[var(--hw-border)] bg-[var(--hw-subtle)]/70 px-3 py-2 text-xs text-slate-700">
-                  <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    Overview
-                  </summary>
+                <Disclosure
+                  title="Overview"
+                  className="border-b border-r border-[var(--hw-border)] bg-[var(--hw-subtle)]/70 px-3 py-2 text-xs text-[var(--hw-text-secondary)]"
+                >
                   <p className="mt-1.5 leading-relaxed">{renderInline(plan.overview, "ov")}</p>
-                </details>
+                </Disclosure>
               )}
               <div className="min-h-0 flex-1">
                 <ChapterSidebar
@@ -2565,7 +2565,7 @@ export function App({
                             {activeChapter.key_decisions.slice(0, 3).map((d, idx) => (
                               <div
                                 key={`${d.title}-${idx}`}
-                                className="rounded border border-[var(--hw-border)] border-l-2 border-l-[var(--hw-accent)] bg-[var(--hw-subtle)]/70 px-2 py-1 text-[11px]"
+                                className="rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-1 text-[11px]"
                               >
                                 <div className="font-semibold text-slate-800">{d.title}</div>
                                 {d.hunk_ids.length > 0 && (

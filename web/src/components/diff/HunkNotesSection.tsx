@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FileEntry, HunkEntry, ReviewNote, ReviewNoteDraft } from "../../types/api";
 import { hunkEndLine } from "../../lib/diff";
+import { Textarea } from "../ui";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -237,7 +238,7 @@ export function HunkNotesSection({
               })}
             </div>
           </div>
-          <textarea
+          <Textarea
             id={`note-${hunk.id}`}
             ref={noteInputRef}
             rows={3}
@@ -250,7 +251,7 @@ export function HunkNotesSection({
               }
             }}
             placeholder="Describe the issue, question or requested fix…"
-            className="w-full rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-canvas)] p-2 font-sans text-xs text-slate-900 placeholder:text-slate-400 focus:border-[var(--hw-accent)] focus:outline-none"
+            className="w-full p-2 font-sans"
           />
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] text-slate-500">Ctrl/⌘ + Enter to save · Esc to cancel</span>

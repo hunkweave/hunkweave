@@ -4,17 +4,18 @@ import { openExternalUrl } from "../../lib/ideBridge";
 import { Markdown } from "../../lib/markdown";
 import type { SymbolReviewContext } from "../../lib/symbolReviewContext";
 import type { IdeDiagnostic, IdeHoverResponse, IdeSourceTarget } from "../../types/ideIntel";
+import { Spinner } from "../ui";
 import {
   IconAlertTriangle,
   IconArrowLeft,
   IconBookmark,
   IconCode,
   IconComment,
+  IconCpu,
   IconCrosshair,
   IconExternalLink,
   IconEye,
   IconPin,
-  IconSparkles,
   IconX,
 } from "../ui/Icons";
 
@@ -507,7 +508,7 @@ export function CodeIntelPopover({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--hw-accent-text)]">
-                <IconSparkles className="h-3 w-3" />
+                <IconCpu className="h-3 w-3" />
                 <span>Why here?</span>
               </span>
               <button
@@ -519,8 +520,8 @@ export function CodeIntelPopover({
               </button>
             </div>
             {microState.loading && !microState.text && (
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--hw-accent)]" />
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--hw-muted)]">
+                <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
                 <span>Thinking…</span>
               </div>
             )}
@@ -571,8 +572,8 @@ export function CodeIntelPopover({
         )}
 
         {isBusy && (
-          <div className="flex items-center gap-2 text-[11px] text-slate-500">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--hw-accent)]" />
+          <div className="flex items-center gap-2 text-[11px] text-[var(--hw-muted)]">
+            <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
             <span>{linkLoading ? "Loading linked documentation…" : "Querying IDE analyzer…"}</span>
           </div>
         )}
@@ -678,7 +679,7 @@ export function CodeIntelPopover({
               onClick={onExplainFunction}
               className="inline-flex items-center gap-1 rounded border border-[var(--hw-accent)]/35 bg-[var(--hw-card)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--hw-accent-text)] hover:border-[var(--hw-accent)] hover:bg-[var(--hw-accent-soft)]"
             >
-              <IconSparkles className="h-3 w-3" />
+              <IconCode className="h-3 w-3" />
               <span>Explain fn</span>
             </button>
           )}
@@ -689,7 +690,7 @@ export function CodeIntelPopover({
               onClick={triggerMicroExplain}
               className="inline-flex items-center gap-1 rounded border border-[var(--hw-accent)]/35 bg-[var(--hw-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--hw-accent-text)] hover:border-[var(--hw-accent)]"
             >
-              <IconSparkles className="h-3 w-3" />
+              <IconComment className="h-3 w-3" />
               <span>Why here?</span>
             </button>
           )}
@@ -698,7 +699,7 @@ export function CodeIntelPopover({
             onClick={onExplain}
             className="inline-flex items-center gap-1 rounded bg-[var(--hw-accent)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)]"
           >
-            <IconSparkles className="h-3 w-3" />
+            <IconCpu className="h-3 w-3" />
             <span>Explain</span>
           </button>
         </div>

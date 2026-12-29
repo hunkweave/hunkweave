@@ -3,6 +3,7 @@ import { splitPath, type FocusFileItem } from "../../lib/diff";
 import type { Chapter, FileEntry } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
 import { StoryBriefToggleButton } from "./ChapterStoryBrief";
+import { Spinner } from "../ui";
 import {
   IconCheck,
   IconChevronLeft,
@@ -10,6 +11,7 @@ import {
   IconColumns,
   IconComment,
   IconCopy,
+  IconCpu,
   IconExternalLink,
   IconFileSummary,
   IconReading,
@@ -18,7 +20,6 @@ import {
   IconSkipBack,
   IconSkipForward,
   IconSliders,
-  IconSparkles,
   IconSplit,
   IconThreeWay,
   IconUnified,
@@ -231,9 +232,11 @@ export function FocusHeaderBar({
                   : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
               }`}
             >
-              <IconFileSummary
-                className={`h-3.5 w-3.5 ${activeFileSummaryLoading ? "animate-pulse" : ""}`}
-              />
+              {activeFileSummaryLoading ? (
+                <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
+              ) : (
+                <IconFileSummary className="h-3.5 w-3.5" />
+              )}
             </button>
           )}
 
@@ -250,7 +253,7 @@ export function FocusHeaderBar({
               }
               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <IconSparkles className="h-3.5 w-3.5" />
+              <IconCpu className="h-3.5 w-3.5" />
             </button>
           )}
 

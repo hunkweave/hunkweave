@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RecentReviewItem, ScopeChoice } from "../../types/start";
+import { Input } from "../ui";
 import {
   IconArrowUpRight,
   IconEdit,
@@ -106,17 +107,15 @@ export function RecentReviews({
         </span>
       </div>
       <div className="border-b border-[var(--hw-border)] px-3 py-2">
-        <div className="relative">
-          <IconSearch className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input
-            type="search"
-            aria-label="Search recent reviews"
-            placeholder="Search title, repository, or review ID"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="w-full rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] py-1 pl-7 pr-2 text-xs text-slate-800 outline-none focus:border-[var(--hw-accent)] focus:ring-1 focus:ring-[var(--hw-accent)]"
-          />
-        </div>
+        <Input
+          type="search"
+          aria-label="Search recent reviews"
+          placeholder="Search title, repository, or review ID"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          startIcon={<IconSearch className="h-3.5 w-3.5" />}
+          wrapperClassName="w-full"
+        />
       </div>
       <ul ref={listRef} className="max-h-[calc(100vh-12rem)] space-y-2 overflow-y-auto bg-[var(--hw-canvas)] p-2.5">
         {items.map((item) => {
@@ -143,7 +142,7 @@ export function RecentReviews({
                       setEditingId(null);
                     }}
                   >
-                    <input
+                    <Input
                       autoFocus
                       maxLength={120}
                       aria-label={`Title for ${item.id}`}
@@ -155,7 +154,7 @@ export function RecentReviews({
                           setEditingId(null);
                         }
                       }}
-                      className="min-w-0 flex-1 rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-2 py-1 text-xs outline-none focus:border-[var(--hw-accent)]"
+                      className="flex-1"
                     />
                     <button
                       type="submit"

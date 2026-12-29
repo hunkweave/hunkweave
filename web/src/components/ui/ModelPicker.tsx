@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import type { ProviderModels } from "../../types/api";
+import { Button } from "./Button";
 import { IconRefresh } from "./Icons";
+import { Input } from "./Input";
+import { Select } from "./Select";
 
 interface ModelPickerProps {
   id: string;
@@ -80,53 +83,48 @@ export function ModelPicker({
   const showSelect = models.length > 0 && !disabled;
 
   const refreshBtn = hasRefresh ? (
-    <button
-      type="button"
-      disabled={loading}
+    <Button
+      variant="icon"
+      size="sm"
+      loading={loading}
       onClick={() => void loadModels(true)}
       aria-label="Refresh available models"
       title="Refresh available models from provider CLI"
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-300 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"
     >
-      <IconRefresh className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-    </button>
+      <IconRefresh className="h-3.5 w-3.5" />
+    </Button>
   ) : null;
 
   const selectEl = showSelect ? (
-    <select
-      aria-label={selectLabel}
+    <Select
+      ariaLabel={selectLabel}
       title="Choose a model discovered from the CLI"
       value={selectedPreset}
-      onChange={(e) => onChange(e.target.value)}
-      className={
-        compact
-          ? "min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-          : "min-w-0 max-w-[14rem] rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900"
-      }
-    >
-      <option value="">CLI default</option>
-      {models.map((m) => (
-        <option key={m.id} value={m.id}>
-          {m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id}
-        </option>
-      ))}
-    </select>
+      searchable={models.length >= 8}
+      onChange={onChange}
+      size={compact ? "sm" : "md"}
+      className={compact ? "flex-1" : "max-w-[14rem]"}
+      options={[
+        { value: "", label: "CLI default" },
+        ...models.map((m) => ({
+          value: m.id,
+          label: m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id,
+        })),
+      ]}
+    />
   ) : null;
 
-  const inputCls = compact
-    ? "min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 disabled:opacity-50"
-    : "min-w-0 w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 disabled:opacity-50";
-
   const inputEl = (
-    <input
+    <Input
       id={id}
       type="text"
       list={datalistId}
+      size={compact ? "sm" : "md"}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
       placeholder={disabled ? "Not used in Offline mode" : "CLI default (or type model ID)"}
-      className={inputCls}
+      className={compact ? "flex-1" : "w-full"}
     />
   );
 
@@ -160,25 +158,25 @@ export function ModelPicker({
         ))}
       </datalist>
       {disabled ? (
-        <p className="text-[11px] leading-snug text-slate-500">
+        <p className="text-[11px] leading-snug text-[var(--hw-muted)]">
           Model selection is inactive in Offline mode.
         </p>
       ) : loading && !discovery ? (
-        <p className="text-[11px] leading-snug text-slate-500">
+        <p className="text-[11px] leading-snug text-[var(--hw-muted)]">
           Checking `{provider}` CLI models…
         </p>
       ) : fetchError ? (
-        <p className="text-[11px] leading-snug text-amber-700" title={fetchError}>
+        <p className="text-[11px] leading-snug text-[var(--hw-warning-text)]" title={fetchError}>
           {fetchError}
         </p>
       ) : discovery?.error ? (
-        <p className="text-[11px] leading-snug text-amber-700" title={discovery.error}>
+        <p className="text-[11px] leading-snug text-[var(--hw-warning-text)]" title={discovery.error}>
           {discovery.hint} ({discovery.error})
         </p>
       ) : discovery?.hint ? (
-        <p className="text-[11px] leading-snug text-slate-500">{discovery.hint}</p>
+        <p className="text-[11px] leading-snug text-[var(--hw-muted)]">{discovery.hint}</p>
       ) : (
-        <p className="text-[11px] leading-snug text-slate-500">
+        <p className="text-[11px] leading-snug text-[var(--hw-muted)]">
           Leave blank for CLI default, or enter any model ID supported by the selected provider.
         </p>
       )}

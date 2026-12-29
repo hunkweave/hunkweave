@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PrPreview, RepoSummary } from "../../types/start";
 import type { StartApi } from "../../lib/startApi";
+import { Button, InlineAlert, Input, Select } from "../ui";
 
 const isNumber = (s: string) => /^#?\d+$/.test(s.trim());
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -37,7 +38,7 @@ export function PullRequests({ api, prs, repos, onAdd, onRemove }: PullRequestsP
 
   return (
     <section aria-label="Pull requests" className="space-y-2">
-      <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Pull request</h2>
+      <h2 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">Pull request</h2>
       <form
         className="flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
@@ -45,39 +46,39 @@ export function PullRequests({ api, prs, repos, onAdd, onRemove }: PullRequestsP
           if (canLookUp) void lookUp();
         }}
       >
-        <input
+        <Input
           aria-label="Pull request"
+          mono
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="https://github.com/owner/repo/pull/12 or #12"
-          className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+          className="flex-1"
         />
         {numberRef && (
-          <select
-            aria-label="Repository for the PR number"
+          <Select
+            ariaLabel="Repository for the PR number"
             value={repoPath}
-            onChange={(e) => setRepoPath(e.target.value)}
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-          >
-            <option value="">in repository…</option>
-            {repos.map((r) => (
-              <option key={r.path} value={r.path}>
-                {r.name}
-              </option>
-            ))}
-          </select>
+            placeholder="in repository…"
+            onChange={setRepoPath}
+            options={[
+              { value: "", label: "in repository…" },
+              ...repos.map((r) => ({ value: r.path, label: r.name })),
+            ]}
+          />
         )}
-        <button
+        <Button
           type="submit"
+          variant="secondary"
+          size="sm"
+          loading={busy}
           disabled={!canLookUp}
-          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-40"
         >
           {busy ? "Looking up…" : "Look up"}
-        </button>
+        </Button>
         {error && (
-          <span role="alert" className="w-full text-xs text-rose-700">
+          <InlineAlert tone="danger" className="w-full">
             {error}
-          </span>
+          </InlineAlert>
         )}
       </form>
       {prs.length > 0 && (
@@ -86,21 +87,21 @@ export function PullRequests({ api, prs, repos, onAdd, onRemove }: PullRequestsP
             <li
               key={pr.url}
               data-testid="pr-card"
-              className="flex items-start justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs shadow-2xs"
+              className="flex items-start justify-between gap-2 rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-2.5 py-1.5 text-xs"
             >
               <span className="min-w-0">
-                <span className="font-mono text-slate-500">
+                <span className="font-mono text-[var(--hw-muted)]">
                   {pr.repo_name} #{pr.number}
                 </span>{" "}
-                <span className="font-medium text-slate-900">{pr.title}</span>
-                <span className="block text-slate-600">
+                <span className="font-medium text-[var(--hw-text)]">{pr.title}</span>
+                <span className="block text-[var(--hw-text-secondary)]">
                   by {pr.author || "unknown"} · {pr.head_ref} → {pr.base_ref} ·{" "}
                   {pr.files === 0 ? (
                     "nothing to review"
                   ) : (
                     <>
-                      {pr.files} file{pr.files === 1 ? "" : "s"} <span className="text-emerald-700">+{pr.added}</span>{" "}
-                      <span className="text-rose-700">−{pr.removed}</span>
+                      {pr.files} file{pr.files === 1 ? "" : "s"} <span className="text-[var(--hw-success-text)]">+{pr.added}</span>{" "}
+                      <span className="text-[var(--hw-danger-text)]">−{pr.removed}</span>
                     </>
                   )}
                 </span>
@@ -109,7 +110,7 @@ export function PullRequests({ api, prs, repos, onAdd, onRemove }: PullRequestsP
                 type="button"
                 aria-label={`Remove pull request ${pr.number}`}
                 onClick={() => onRemove(pr.url)}
-                className="px-1 text-slate-400 hover:text-rose-700"
+                className="px-1 text-[var(--hw-muted)] hover:text-[var(--hw-danger-text)]"
               >
                 ×
               </button>

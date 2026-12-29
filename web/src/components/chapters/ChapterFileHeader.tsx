@@ -2,6 +2,7 @@ import { isIdeHost, openInIdeDiff, openInIdeEditor } from "../../lib/ideBridge";
 import { buildEditorUri, splitPath } from "../../lib/diff";
 import type { FileEntry, HunkEntry, RepoInfo } from "../../types/api";
 import { isMarkdownPath } from "../diff/MarkdownFilePreview";
+import { Spinner } from "../ui";
 import {
   IconCheck,
   IconChevronDown,
@@ -9,10 +10,10 @@ import {
   IconCollapseAll,
   IconComment,
   IconCopy,
+  IconCpu,
   IconExpandAll,
   IconExternalLink,
   IconFileSummary,
-  IconSparkles,
   IconSplit,
 } from "../ui/Icons";
 import type { FileSummaryState } from "../../hooks/useFileSummaries";
@@ -239,9 +240,11 @@ export function ChapterFileHeader({
                 : "text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
             }`}
           >
-            <IconFileSummary
-              className={`h-3.5 w-3.5 ${summaryState?.loading ? "animate-pulse text-indigo-700" : ""}`}
-            />
+            {summaryState?.loading ? (
+              <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
+            ) : (
+              <IconFileSummary className="h-3.5 w-3.5" />
+            )}
           </button>
         )}
         <button
@@ -256,7 +259,7 @@ export function ChapterFileHeader({
           }
           className="inline-flex h-6 w-6 items-center justify-center rounded text-sky-700 hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <IconSparkles className="h-3.5 w-3.5" />
+          <IconCpu className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"

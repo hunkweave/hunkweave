@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { highlightLinesSync } from "../../lib/shiki";
 import { useShikiHighlight } from "../../hooks/useShikiHighlight";
 import type { IdeDefinitionTarget } from "../../types/ideIntel";
-import { IconExternalLink, IconSparkles, IconX } from "../ui/Icons";
+import { Spinner } from "../ui";
+import { IconCpu, IconExternalLink, IconX } from "../ui/Icons";
 import { renderPlainTokens } from "./diffCodeRender";
 
 export interface PeekDefinitionCardProps {
@@ -99,7 +100,7 @@ export function PeekDefinitionCard({
               onClick={() => onExplainFunction(active, symbolWord)}
               className="inline-flex items-center gap-1 rounded border border-[var(--hw-accent)]/40 bg-[var(--hw-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--hw-accent-text)] hover:border-[var(--hw-accent)]"
             >
-              <IconSparkles className="h-3 w-3" />
+              <IconCpu className="h-3 w-3" />
               <span>Explain</span>
             </button>
           )}
@@ -148,8 +149,8 @@ export function PeekDefinitionCard({
       )}
 
       {loading ? (
-        <div className="flex items-center gap-2 px-3 py-3 text-[11px] text-slate-500">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--hw-accent)]" />
+        <div className="flex items-center gap-2 px-3 py-3 text-[11px] text-[var(--hw-muted)]">
+          <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
           <span>Resolving definition in IDE…</span>
         </div>
       ) : !active ? (

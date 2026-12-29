@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface TooltipState {
   text: string;
+  shortcut: string | null;
   anchorRect: {
     left: number;
     right: number;
@@ -82,9 +83,11 @@ export function GlobalTooltip() {
         if (activeElRef.current !== el || !el.isConnected) return;
         const text = el.getAttribute("data-hw-title") ?? el.getAttribute("title") ?? rawTitle;
         if (!text.trim()) return;
+        const shortcut = el.getAttribute("data-hw-shortcut");
         const rect = el.getBoundingClientRect();
         setTooltip({
           text,
+          shortcut: shortcut && shortcut.trim() ? shortcut.trim() : null,
           anchorRect: {
             left: rect.left,
             right: rect.right,
@@ -219,10 +222,16 @@ export function GlobalTooltip() {
         left: `${coords?.left ?? Math.max(EDGE_MARGIN_PX, tooltip.anchorRect.left)}px`,
         top: `${coords?.top ?? tooltip.anchorRect.bottom + GAP_PX}px`,
         visibility: coords ? "visible" : "hidden",
+        boxShadow: "var(--hw-popover-shadow)",
       }}
-      className="pointer-events-none fixed z-[9999] max-w-xs break-words rounded border border-[var(--hw-border-strong)] bg-[var(--hw-chrome)] px-2 py-1 text-[11px] font-medium leading-snug text-[var(--hw-text)] shadow-lg"
+      className="pointer-events-none fixed z-[9999] inline-flex max-w-xs items-center gap-1.5 break-words rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-2 py-1 text-[11px] font-medium leading-snug text-[var(--hw-text)]"
     >
-      {tooltip.text}
+      <span>{tooltip.text}</span>
+      {tooltip.shortcut && (
+        <kbd className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--hw-muted)]">
+          {tooltip.shortcut}
+        </kbd>
+      )}
     </div>
   );
 }

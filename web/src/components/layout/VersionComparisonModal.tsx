@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { HunkEntry, ReviewNote, SessionResponse } from "../../types/api";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, Disclosure } from "../ui";
 
 interface VersionComparisonModalProps {
   original: SessionResponse;
@@ -209,42 +209,44 @@ export function VersionComparisonModal({
                       )}
                     </div>
                     {hunk.lines.length > 0 && (
-                      <details className="mt-2">
-                        <summary className="w-fit cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">
-                          Preview hunk
-                        </summary>
+                      <Disclosure
+                        title="Preview hunk"
+                        className="mt-2"
+                        triggerClassName="normal-case tracking-normal text-xs font-medium text-[var(--hw-text-secondary)] hover:text-[var(--hw-text)]"
+                      >
                         <pre className="mt-2 max-h-48 overflow-auto rounded bg-slate-950 p-2 font-mono text-xs leading-5 text-slate-100">
                           {hunk.lines.join("\n")}
                         </pre>
-                      </details>
+                      </Disclosure>
                     )}
                   </li>
                 ))}
                 {removedHunks.map((hunk) => (
-                  <li key={`removed-${hunk.key}`} className="rounded border border-rose-100 p-2">
+                  <li key={`removed-${hunk.key}`} className="rounded border border-[var(--hw-danger-border)] p-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-rose-800">
+                      <span className="text-[var(--hw-danger-text)]">
                         Removed · {hunk.file_path} · {hunk.header || `line ${hunk.old_start}`}
                       </span>
                       {onOpenOriginalHunk && (
                         <button
                           type="button"
                           onClick={() => onOpenOriginalHunk(hunk.id)}
-                          className="rounded border border-rose-200 bg-white px-2 py-1 text-xs font-medium text-rose-800 hover:bg-rose-50"
+                          className="rounded border border-[var(--hw-danger-border)] bg-[var(--hw-card)] px-2 py-1 text-xs font-medium text-[var(--hw-danger-text)] hover:bg-[var(--hw-danger-bg)]"
                         >
                           Open in original
                         </button>
                       )}
                     </div>
                     {hunk.lines.length > 0 && (
-                      <details className="mt-2">
-                        <summary className="w-fit cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">
-                          Preview hunk
-                        </summary>
+                      <Disclosure
+                        title="Preview hunk"
+                        className="mt-2"
+                        triggerClassName="normal-case tracking-normal text-xs font-medium text-[var(--hw-text-secondary)] hover:text-[var(--hw-text)]"
+                      >
                         <pre className="mt-2 max-h-48 overflow-auto rounded bg-slate-950 p-2 font-mono text-xs leading-5 text-slate-100">
                           {hunk.lines.join("\n")}
                         </pre>
-                      </details>
+                      </Disclosure>
                     )}
                   </li>
                 ))}

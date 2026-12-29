@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { checkCliUpgrade, fetchHealth, runCliUpgrade } from "../../lib/api";
 import { isIdeHost } from "../../lib/ideBridge";
 import type { CliUpgradeResponse } from "../../types/api";
+import { Badge } from "./Badge";
+import { Button } from "./Button";
+import { Checkbox } from "./Checkbox";
+import { InlineAlert } from "./InlineAlert";
 import { IconCheckCircle, IconRefresh } from "./Icons";
 
 export interface CliUpdateSectionProps {
@@ -68,105 +72,94 @@ export function CliUpdateSection({ open }: CliUpdateSectionProps) {
   return (
     <section
       data-testid="cli-update-section"
-      className="space-y-3 border-t border-slate-200 pt-4"
+      className="space-y-3 border-t border-[var(--hw-border)] pt-4"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <IconRefresh className="h-3.5 w-3.5 text-slate-500" />
-          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+          <IconRefresh className="h-3.5 w-3.5 text-[var(--hw-muted)]" />
+          <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
             CLI &amp; Updates
           </h3>
         </div>
         {displayedVersion && (
-          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
-            v{displayedVersion}
-          </span>
+          <Badge tone="neutral" mono>v{displayedVersion}</Badge>
         )}
       </div>
 
-      <p className="text-[11px] leading-relaxed text-slate-500">
+      <p className="text-[11px] leading-relaxed text-[var(--hw-muted)]">
         Check GitHub Releases and upgrade the running{" "}
-        <code className="rounded bg-slate-100 px-1 font-mono text-[10px]">hunkweave</code>{" "}
+        <code className="rounded bg-[var(--hw-subtle)] px-1 font-mono text-[10px]">hunkweave</code>{" "}
         CLI binary in place with SHA-256 verification.
       </p>
 
-      <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-700">
-        <input
-          type="checkbox"
-          checked={prerelease}
-          disabled={busy}
-          onChange={(e) => setPrerelease(e.target.checked)}
-          className="h-3.5 w-3.5 rounded border-slate-300 accent-[var(--hw-accent)]"
-        />
-        <span>Include pre-releases (alpha/beta)</span>
-      </label>
+      <Checkbox
+        label="Include pre-releases (alpha/beta)"
+        checked={prerelease}
+        disabled={busy}
+        onChange={(e) => setPrerelease(e.target.checked)}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={handleCheck}
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={checking}
           disabled={busy}
-          className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          onClick={handleCheck}
+          leadingIcon={<IconRefresh className="h-3 w-3" />}
         >
-          <IconRefresh className={`h-3 w-3 ${checking ? "animate-spin" : ""}`} />
-          <span>{checking ? "Checking…" : "Check for updates"}</span>
-        </button>
+          {checking ? "Checking…" : "Check for updates"}
+        </Button>
 
         {result && result.update_available && result.supported && !result.upgraded && (
-          <button
-            type="button"
-            onClick={handleUpgrade}
+          <Button
+            variant="primary"
+            size="sm"
+            loading={upgrading}
             disabled={busy}
-            className="rounded bg-[var(--hw-accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+            onClick={handleUpgrade}
           >
             {upgrading ? "Upgrading…" : `Upgrade to v${result.latest_version}`}
-          </button>
+          </Button>
         )}
       </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded border border-rose-300 bg-rose-50 px-2.5 py-2 text-[11px] text-rose-800"
-        >
-          {error}
-        </div>
-      )}
+      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
       {!error && result && result.upgraded && (
-        <div className="space-y-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-[11px] text-emerald-900">
+        <InlineAlert tone="success">
           <div className="flex items-center gap-1.5 font-medium">
-            <IconCheckCircle className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+            <IconCheckCircle className="h-3.5 w-3.5 shrink-0" />
             <span>{result.message}</span>
           </div>
-          <p className="text-[10px] text-emerald-800">
+          <p className="mt-0.5 text-[10px] opacity-90">
             {isIdeHost()
               ? "Restart the Hunkweave sidecar server to use the new CLI."
               : "Restart hunkweave in your terminal to use the new CLI."}
           </p>
-        </div>
+        </InlineAlert>
       )}
 
       {!error && result && !result.upgraded && !result.supported && (
-        <div className="rounded border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
-          {result.message}
-        </div>
+        <InlineAlert tone="warning">{result.message}</InlineAlert>
       )}
 
       {!error && result && !result.upgraded && result.supported && result.update_available && (
-        <div className="rounded border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+        <InlineAlert tone="warning">
           Update available:{" "}
           <span className="font-mono font-medium">
             v{result.current_version} → v{result.latest_version}
           </span>
-        </div>
+        </InlineAlert>
       )}
 
       {!error && result && !result.upgraded && result.supported && !result.update_available && (
-        <div className="flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[11px] text-emerald-800">
-          <IconCheckCircle className="h-3.5 w-3.5 shrink-0" />
-          <span>Up to date (v{result.current_version})</span>
-        </div>
+        <InlineAlert tone="success">
+          <div className="flex items-center gap-1.5">
+            <IconCheckCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>Up to date (v{result.current_version})</span>
+          </div>
+        </InlineAlert>
       )}
     </section>
   );

@@ -622,8 +622,13 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     // Provider selector restricts to auto, claude, codex, agy, none, plus active unlisted provider ('mock')
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const drawer = await screen.findByTestId("settings-drawer");
-    const providerSelect = within(drawer).getByLabelText("Provider") as HTMLSelectElement;
-    const optionValues = Array.from(providerSelect.options).map((o) => o.value);
+    const providerSelect = within(drawer).getByRole("combobox", { name: "Provider" });
+    expect(providerSelect).toHaveAttribute("data-value", "mock");
+    fireEvent.click(providerSelect);
+    const listbox = await screen.findByRole("listbox");
+    const optionValues = within(listbox)
+      .getAllByRole("option")
+      .map((o) => o.getAttribute("data-value"));
     expect(optionValues).toContain("auto");
     expect(optionValues).toContain("claude");
     expect(optionValues).toContain("codex");
@@ -636,7 +641,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(optionValues).not.toContain("openai");
     expect(optionValues).not.toContain("gemini-api");
     expect(optionValues).not.toContain("ollama");
-    expect(providerSelect.value).toBe("mock");
+    fireEvent.click(providerSelect);
     fireEvent.click(within(drawer).getByRole("button", { name: "Close settings" }));
 
     // Unresolved count includes changed_notes (1)
@@ -1575,7 +1580,9 @@ describe("App per-review session", () => {
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const drawer = await screen.findByTestId("settings-drawer");
     const modelSelect = await within(drawer).findByRole("combobox", { name: "Pick discovered model" });
-    fireEvent.change(modelSelect, { target: { value: "cockpit-model" } });
+    fireEvent.click(modelSelect);
+    const modelOption = await screen.findByRole("option", { name: /cockpit-model/ });
+    fireEvent.click(modelOption);
     fireEvent.click(within(drawer).getByRole("button", { name: "Exclude generated code (@generated)" }));
     fireEvent.click(within(drawer).getByRole("button", { name: /Re-run/i }));
 

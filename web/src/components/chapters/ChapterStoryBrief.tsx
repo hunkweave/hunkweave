@@ -7,6 +7,7 @@ import type {
   ReviewNoteDraft,
   SpecTraceItem,
 } from "../../types/api";
+import { Checkbox } from "../ui";
 import {
   IconAlertTriangle,
   IconChevronDown,
@@ -116,10 +117,10 @@ export function ChapterStoryBrief({
             {chapter.key_decisions.map((card, idx) => (
               <div
                 key={`${card.title}-${idx}`}
-                className="rounded-lg border border-[var(--hw-border)] border-l-2 border-l-[var(--hw-accent)] bg-[var(--hw-subtle)] p-2.5"
+                className="rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-2.5"
               >
-                <div className="text-xs font-semibold text-slate-900">{renderInline(card.title)}</div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-700">{renderInline(card.rationale)}</p>
+                <div className="text-xs font-semibold text-[var(--hw-text)]">{renderInline(card.title)}</div>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--hw-text-secondary)]">{renderInline(card.rationale)}</p>
                 {card.hunk_ids.length > 0 && (
                   <div className="mt-1.5 flex flex-wrap gap-1">
                     {card.hunk_ids.map((hunkId) => {
@@ -155,7 +156,7 @@ export function ChapterStoryBrief({
             {chapter.drift_alerts!.map((alert, idx) => (
               <div
                 key={`${alert.title}-${idx}`}
-                className="rounded-lg border border-amber-200 border-l-2 border-l-amber-500 bg-amber-50/60 p-2.5"
+                className="rounded-lg border border-[var(--hw-warning-border)] bg-[var(--hw-warning-bg)] p-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-amber-950">{alert.title}</span>
@@ -246,17 +247,16 @@ export function ChapterStoryBrief({
                         : "border-[var(--hw-border)] bg-[var(--hw-card)]"
                     }`}
                   >
-                    <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => onToggleVerifiedCheck(q.id)}
-                        className="mt-0.5 rounded border-slate-300"
-                      />
-                      <span className={checked ? "text-slate-500 line-through" : "text-slate-800"}>
-                        {q.question}
-                      </span>
-                    </label>
+                    <Checkbox
+                      checked={checked}
+                      onChange={() => onToggleVerifiedCheck(q.id)}
+                      label={
+                        <span className={checked ? "text-[var(--hw-muted)] line-through" : "text-[var(--hw-text)]"}>
+                          {q.question}
+                        </span>
+                      }
+                      className="min-w-0 flex-1 items-start"
+                    />
                     <div className="flex shrink-0 items-center gap-1.5">
                       {q.risk_area && (
                         <span className="rounded bg-[var(--hw-subtle)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600">

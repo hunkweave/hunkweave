@@ -1,7 +1,7 @@
 import { parseHunkLines } from "../../lib/diff";
 import type { FileEntry } from "../../types/api";
 import type { PreviewFileItem } from "../../types/start";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, InlineAlert, LoadingState } from "../ui";
 
 interface FileDiffModalProps {
   open: boolean;
@@ -86,13 +86,11 @@ export function FileDiffModal({
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-white p-4">
         {loading ? (
-          <div className="text-xs text-slate-500">Loading file diff…</div>
+          <LoadingState label="Loading file diff…" inline />
         ) : error ? (
-          <div role="alert" className="rounded border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-            {error}
-          </div>
+          <InlineAlert tone="danger">{error}</InlineAlert>
         ) : !fileEntry ? (
-          <div className="text-xs text-slate-500">No diff content available.</div>
+          <div className="text-xs text-[var(--hw-muted)]">No diff content available.</div>
         ) : fileEntry.is_binary ? (
           <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
             Binary file modified (+{fileEntry.added_lines} / −{fileEntry.removed_lines}).

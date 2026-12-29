@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReviewNote } from "../../types/api";
 import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ForkContextPreview } from "../../types/start";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, Textarea } from "../ui";
 import { IconCheck } from "../ui/Icons";
 
 export interface AgentPromptModalProps {
@@ -447,11 +447,12 @@ export function AgentPromptModal({
                   </span>
                 )}
               </div>
-              <textarea
+              <Textarea
                 readOnly
+                mono
                 rows={12}
                 value={exportedText}
-                className="w-full rounded border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-900"
+                className="w-full p-3"
               />
               {exportKind === "prompt" && (
                 <p className="text-[11px] text-slate-600">

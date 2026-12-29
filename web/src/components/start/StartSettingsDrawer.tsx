@@ -4,6 +4,7 @@ import { readPref, writePref } from "../../lib/prefs";
 import { useTheme, type ThemePreference } from "../../lib/theme";
 import { AccentPicker } from "../settings/AccentPicker";
 import { BuiltInPromptsModal } from "../settings/BuiltInPromptsModal";
+import { Checkbox, SegmentedControl } from "../ui";
 import { IconCode, IconEye, IconEyeOff, IconFile, IconSliders } from "../ui/Icons";
 import { CliUpdateSection } from "../ui/CliUpdateSection";
 
@@ -73,121 +74,70 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
             </h3>
 
             <div>
-              <div className="mb-1 text-[11px] font-medium text-slate-700">Theme</div>
-              <div
-                role="group"
-                aria-label="Theme"
-                className="grid grid-cols-3 overflow-hidden rounded border border-slate-300 bg-slate-100 p-0.5 text-[11px]"
-              >
-                {(
-                  [
-                    ["auto", "Auto"],
-                    ["light", "Light"],
-                    ["dark", "Dark"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={themePreference === value}
-                    onClick={() => setThemePreference(value as ThemePreference)}
-                    className={`rounded px-2 py-1 font-medium transition ${
-                      themePreference === value
-                        ? "bg-white text-slate-900 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <div className="mb-1 text-[11px] font-medium text-[var(--hw-text-secondary)]">Theme</div>
+              <SegmentedControl
+                ariaLabel="Theme"
+                value={themePreference}
+                onChange={(v) => setThemePreference(v as ThemePreference)}
+                className="grid w-full grid-cols-3"
+                options={[
+                  { value: "auto", label: "Auto" },
+                  { value: "light", label: "Light" },
+                  { value: "dark", label: "Dark" },
+                ]}
+              />
             </div>
 
             <AccentPicker />
 
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span>
-                <span className="block font-medium text-slate-800">File minimap</span>
-                <span className="block text-[11px] text-slate-500">
-                  Show change overview beside diffs
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                aria-label="Show file minimap"
-                checked={minimapEnabled}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setMinimapEnabled(next);
-                  writePref("minimap", next ? "on" : "off");
-                }}
-                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
-              />
-            </label>
+            <Checkbox
+              label="File minimap"
+              description="Show change overview beside diffs"
+              labelPosition="left"
+              aria-label="Show file minimap"
+              checked={minimapEnabled}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setMinimapEnabled(next);
+                writePref("minimap", next ? "on" : "off");
+              }}
+            />
 
             <div>
-              <div className="mb-1 text-[11px] font-medium text-slate-700">Minimap style</div>
-              <div
-                role="group"
-                aria-label="Minimap style"
-                className="grid grid-cols-2 overflow-hidden rounded border border-slate-300 bg-slate-100 p-0.5 text-[11px]"
-              >
-                <button
-                  type="button"
-                  disabled={!minimapEnabled}
-                  aria-pressed={minimapStyle === "ruler"}
-                  onClick={() => {
-                    setMinimapStyle("ruler");
-                    writePref("minimapStyle", "ruler");
-                  }}
-                  className={`rounded px-2 py-1 font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                    minimapStyle === "ruler"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Overview ruler
-                </button>
-                <button
-                  type="button"
-                  disabled={!minimapEnabled}
-                  aria-pressed={minimapStyle === "code"}
-                  onClick={() => {
-                    setMinimapStyle("code");
-                    writePref("minimapStyle", "code");
-                  }}
-                  className={`rounded px-2 py-1 font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                    minimapStyle === "code"
-                      ? "bg-white text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Code minimap
-                </button>
-              </div>
+              <div className="mb-1 text-[11px] font-medium text-[var(--hw-text-secondary)]">Minimap style</div>
+              <SegmentedControl
+                ariaLabel="Minimap style"
+                value={minimapStyle}
+                disabled={!minimapEnabled}
+                onChange={(v) => {
+                  setMinimapStyle(v);
+                  writePref("minimapStyle", v);
+                }}
+                className="grid w-full grid-cols-2"
+                options={[
+                  { value: "ruler", label: "Overview ruler" },
+                  { value: "code", label: "Code minimap" },
+                ]}
+              />
             </div>
 
-            <label className="flex cursor-pointer items-center justify-between gap-2 pt-1">
-              <span>
-                <span className="block font-medium text-slate-800">Full file in Ribbon</span>
-                <span className="block text-[11px] text-slate-500">
-                  {ribbonFullFile
-                    ? "Showing all unchanged lines"
-                    : "Collapsing unchanged sections"}
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                aria-label="Show full file in Ribbon"
-                checked={ribbonFullFile}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setRibbonFullFile(next);
-                  writePref("ribbonFullFile", next ? "on" : "off");
-                }}
-                className="h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
-              />
-            </label>
+            <Checkbox
+              label="Full file in Ribbon"
+              description={
+                ribbonFullFile
+                  ? "Showing all unchanged lines"
+                  : "Collapsing unchanged sections"
+              }
+              labelPosition="left"
+              aria-label="Show full file in Ribbon"
+              checked={ribbonFullFile}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setRibbonFullFile(next);
+                writePref("ribbonFullFile", next ? "on" : "off");
+              }}
+              className="pt-1"
+            />
 
             <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
               <span>
@@ -233,30 +183,25 @@ export function StartSettingsDrawer({ open, onClose }: StartSettingsDrawerProps)
                 Markdown Files
               </h3>
             </div>
-            <label className="flex cursor-pointer items-start justify-between gap-2">
-              <span>
-                <span className="block font-medium text-slate-800">
-                  Preview rendered Markdown
-                </span>
-                <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">
+            <Checkbox
+              label="Preview rendered Markdown"
+              description={
+                <>
                   Render{" "}
-                  <code className="rounded bg-slate-100 px-1 font-mono text-[10px]">.md</code>{" "}
+                  <code className="rounded bg-[var(--hw-subtle)] px-1 font-mono text-[10px]">.md</code>{" "}
                   files as formatted Markdown by default. You can still toggle Source/Preview per
                   file.
-                </span>
-              </span>
-              <input
-                type="checkbox"
-                aria-label="Preview rendered Markdown"
-                checked={markdownPreview}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setMarkdownPreview(next);
-                  writePref("markdownPreview", next ? "on" : "off");
-                }}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-[var(--hw-accent)]"
-              />
-            </label>
+                </>
+              }
+              labelPosition="left"
+              aria-label="Preview rendered Markdown"
+              checked={markdownPreview}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setMarkdownPreview(next);
+                writePref("markdownPreview", next ? "on" : "off");
+              }}
+            />
           </section>
 
           <section className="space-y-2 border-t border-slate-200 pt-4">

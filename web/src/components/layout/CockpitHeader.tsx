@@ -1,6 +1,7 @@
 import logoUrl from "../../assets/logo.png?inline";
 import type { ReviewVersionLink, SessionResponse } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
+import { Button, Spinner } from "../ui";
 import {
   IconCheck,
   IconColumns,
@@ -318,28 +319,29 @@ export function CockpitHeader({
 
         {diffSurface !== "native" && (
         <div
-          className="inline-flex h-7 shrink-0 items-center rounded border border-slate-300 bg-slate-100 p-0.5 text-xs"
+          className="inline-flex h-7 shrink-0 items-center rounded-md border border-[var(--hw-border)] bg-[var(--hw-subtle)] p-0.5 text-xs"
           role="group"
           aria-label="Diff layout"
         >
           {(
             [
-              { mode: "unified", title: "Unified diff view (1)", Icon: IconUnified },
-              { mode: "split", title: "Split side-by-side diff view (2)", Icon: IconSplit },
-              { mode: "ribbon", title: "Connected ribbon split with move links (3)", Icon: IconRibbon },
-              { mode: "clean", title: "Clean reading view with change gutter (4)", Icon: IconReading },
-              { mode: "three_way", title: "3-way diff (Base | Result | HEAD) (5)", Icon: IconThreeWay },
+              { mode: "unified", title: "Unified diff view", shortcut: "1", Icon: IconUnified },
+              { mode: "split", title: "Split side-by-side diff view", shortcut: "2", Icon: IconSplit },
+              { mode: "ribbon", title: "Connected ribbon split with move links", shortcut: "3", Icon: IconRibbon },
+              { mode: "clean", title: "Clean reading view with change gutter", shortcut: "4", Icon: IconReading },
+              { mode: "three_way", title: "3-way diff (Base | Result | HEAD)", shortcut: "5", Icon: IconThreeWay },
             ] as const
-          ).map(({ mode, title: modeTitle, Icon }) => (
+          ).map(({ mode, title: modeTitle, shortcut, Icon }) => (
             <button
               key={mode}
               type="button"
               aria-pressed={viewMode === mode}
               aria-label={mode === "three_way" ? "3-way diff" : mode}
               title={modeTitle}
+              data-hw-shortcut={shortcut}
               onClick={() => onSelectViewMode(mode)}
               className={`inline-flex h-6 w-6 items-center justify-center rounded transition ${
-                viewMode === mode ? "bg-white text-slate-900 shadow-2xs" : "text-slate-600 hover:text-slate-900"
+                viewMode === mode ? "bg-[var(--hw-card)] text-[var(--hw-text)] shadow-2xs" : "text-[var(--hw-text-secondary)] hover:text-[var(--hw-text)]"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -348,16 +350,16 @@ export function CockpitHeader({
         </div>
         )}
 
-        <button
-          type="button"
+        <Button
+          variant="icon"
+          size="sm"
+          loading={refreshing}
           onClick={onRefresh}
-          disabled={refreshing}
           aria-label="Refresh"
           title="Re-collect the diff from git. Nothing is sent to an AI provider."
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-50"
         >
-          <IconRefresh className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-        </button>
+          <IconRefresh className="h-3.5 w-3.5" />
+        </Button>
 
         <button
           type="button"
@@ -421,24 +423,24 @@ export function CockpitHeader({
           aria-label="Settings"
           title={`Settings, Map, Context Health & Shortcuts — ${analysisChip}`}
           onClick={onOpenSettings}
-          className={`relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border transition ${
+          className={`relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition ${
             analysisError
-              ? "border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100"
+              ? "border-[var(--hw-danger-border)] bg-[var(--hw-danger-bg)] text-[var(--hw-danger-text)]"
               : hasActiveFilterOrPreview || analysisRunning
               ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
-              : "border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-700 hover:bg-[var(--hw-subtle)]"
+              : "border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-text-secondary)] hover:bg-[var(--hw-subtle)]"
           }`}
         >
-          <IconSliders className="h-3.5 w-3.5" />
-          {(analysisRunning || analysisError || hasActiveFilterOrPreview) && (
+          {analysisRunning ? (
+            <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
+          ) : (
+            <IconSliders className="h-3.5 w-3.5" />
+          )}
+          {(analysisError || hasActiveFilterOrPreview) && !analysisRunning && (
             <span
               aria-hidden="true"
               className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
-                analysisError
-                  ? "bg-rose-600"
-                  : analysisRunning
-                  ? "animate-pulse bg-[var(--hw-accent)]"
-                  : "bg-[var(--hw-accent)]"
+                analysisError ? "bg-rose-600" : "bg-[var(--hw-accent)]"
               }`}
             />
           )}

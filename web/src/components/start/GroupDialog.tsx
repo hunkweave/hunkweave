@@ -1,5 +1,5 @@
 import type { RepoSummary } from "../../types/start";
-import { Dialog } from "../ui/Dialog";
+import { Button, Checkbox, Dialog, InlineAlert, Input } from "../ui";
 
 export interface GroupDialogProps {
   open: boolean;
@@ -28,59 +28,49 @@ export function GroupDialog({
   return (
     <Dialog open={open} label="New group" onClose={onClose} className="!w-[28rem]">
       <form
-        className="space-y-3 p-4 text-xs"
+        className="space-y-3 p-4 text-xs text-[var(--hw-text)]"
         onSubmit={(e) => {
           e.preventDefault();
           onSave();
         }}
       >
-        <h1 className="text-sm font-semibold text-slate-900">New group</h1>
-        <input
+        <h1 className="text-sm font-semibold text-[var(--hw-text)]">New group</h1>
+        <Input
           aria-label="Group name"
           autoFocus
           value={groupName}
           onChange={(e) => onNameChange(e.target.value)}
           placeholder="e.g. Backend + Web"
-          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+          className="w-full"
         />
-        <ul className="space-y-1">
+        <ul className="space-y-1.5">
           {repos.map((r) => (
             <li key={r.path}>
-              <label className="inline-flex items-center gap-1.5 text-slate-800">
-                <input
-                  type="checkbox"
-                  checked={groupPaths.includes(r.path)}
-                  onChange={(e) =>
-                    onPathsChange(
-                      e.target.checked ? [...groupPaths, r.path] : groupPaths.filter((p) => p !== r.path)
-                    )
-                  }
-                />
-                <span className="font-mono">{r.name}</span>
-              </label>
+              <Checkbox
+                checked={groupPaths.includes(r.path)}
+                label={<span className="font-mono">{r.name}</span>}
+                onChange={(e) =>
+                  onPathsChange(
+                    e.target.checked ? [...groupPaths, r.path] : groupPaths.filter((p) => p !== r.path)
+                  )
+                }
+              />
             </li>
           ))}
         </ul>
-        {groupError && (
-          <p role="alert" className="text-rose-700">
-            {groupError}
-          </p>
-        )}
+        {groupError && <InlineAlert tone="danger">{groupError}</InlineAlert>}
         <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-slate-50"
-          >
+          <Button variant="secondary" size="sm" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
+            variant="primary"
+            size="sm"
             disabled={!groupName.trim() || groupPaths.length === 0}
-            className="rounded bg-[var(--hw-accent)] px-2.5 py-0.5 font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
           >
             Save group
-          </button>
+          </Button>
         </div>
       </form>
     </Dialog>

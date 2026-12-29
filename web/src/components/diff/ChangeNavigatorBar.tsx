@@ -1,6 +1,6 @@
 import { hunkRefLabel, hunkTitle } from "../../lib/diff";
 import type { FileEntry, HunkEntry } from "../../types/api";
-import { IconArrowDown, IconArrowUp, IconCheck, IconComment, IconSparkles } from "../ui/Icons";
+import { IconArrowDown, IconArrowUp, IconCheck, IconComment, IconCpu } from "../ui/Icons";
 
 export interface ChangeNavigatorBarProps {
   hunks: Array<{ hunk: HunkEntry; file: FileEntry }>;
@@ -188,7 +188,7 @@ export function ChangeNavigatorBar({
           }
           className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 text-[11px] font-medium text-[var(--hw-accent-text)] transition hover:bg-[var(--hw-accent-soft)] disabled:cursor-not-allowed disabled:opacity-35"
         >
-          <IconSparkles className="h-3.5 w-3.5" />
+          <IconCpu className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Explain</span>
         </button>
 

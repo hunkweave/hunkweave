@@ -11,6 +11,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { Badge } from "../ui";
 import { useTheme } from "../../lib/theme";
 import type { Chapter, ChapterEdge, RiskLevel } from "../../types/api";
 
@@ -18,16 +19,10 @@ const FIT_OPTIONS = { padding: 0.06, minZoom: 0.6, maxZoom: 1 };
 const NODE_W = 210;
 const NODE_H = 94;
 
-const RISK_STYLES: Record<RiskLevel, string> = {
-  high: "bg-rose-50 text-rose-800 border-rose-200",
-  medium: "bg-amber-50 text-amber-800 border-amber-200",
-  low: "bg-emerald-50 text-emerald-800 border-emerald-200",
-};
-
-const RISK_STRIPE: Record<RiskLevel, string> = {
-  high: "border-l-rose-500",
-  medium: "border-l-amber-500",
-  low: "border-l-emerald-500",
+const RISK_TONE: Record<RiskLevel, "danger" | "warning" | "success"> = {
+  high: "danger",
+  medium: "warning",
+  low: "success",
 };
 
 interface ChapterNodeData extends Record<string, unknown> {
@@ -65,33 +60,27 @@ function ChapterNode({ data }: NodeProps<Node<ChapterNodeData>>) {
         event.stopPropagation();
         onSelect(chapter.id);
       }}
-      className={`w-[210px] rounded-lg border border-l-4 px-3 py-2 text-left shadow-sm transition ${
-        RISK_STRIPE[chapter.risk]
-      } ${
+      className={`w-[210px] rounded-lg border px-3 py-2 text-left transition ${
         active
-          ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] ring-2 ring-[var(--hw-accent)]/25"
+          ? "border-[var(--hw-accent)] bg-[var(--hw-accent-soft)] ring-1 ring-[var(--hw-accent)]"
           : "border-[var(--hw-border-strong)] bg-[var(--hw-card)] hover:border-[var(--hw-accent)]"
       }`}
     >
       <Handle type="target" position={Position.Left} className="!bg-slate-400" />
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] text-slate-500">#{chapter.order}</span>
-        <span
-          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-            RISK_STYLES[chapter.risk]
-          }`}
-        >
+        <span className="font-mono text-[11px] tabular-nums text-[var(--hw-muted)]">#{chapter.order}</span>
+        <Badge tone={RISK_TONE[chapter.risk]} className="uppercase">
           {chapter.risk}
-        </span>
+        </Badge>
       </div>
-      <div className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-slate-900" title={chapter.title}>
+      <div className="mt-1 line-clamp-2 text-xs font-semibold leading-snug text-[var(--hw-text)]" title={chapter.title}>
         {chapter.title}
       </div>
-      <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-600">
-        <span>
+      <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--hw-text-secondary)]">
+        <span className="tabular-nums">
           {reviewedCount}/{totalCount} hunks
         </span>
-        {complete && <span className="font-medium text-emerald-700">Reviewed</span>}
+        {complete && <span className="font-medium text-[var(--hw-success-text)]">Reviewed</span>}
       </div>
       <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--hw-subtle)]">
         <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${pct}%` }} />

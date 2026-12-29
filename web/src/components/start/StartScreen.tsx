@@ -28,8 +28,8 @@ import { PullRequests } from "./PullRequests";
 import { RecentReviews } from "./RecentReviews";
 import { RepoRow, emptyRow, isIncludable, isPending, scopeKey, type RowState } from "./RepoRow";
 import { StartSettingsDrawer } from "./StartSettingsDrawer";
-import { Dialog } from "../ui/Dialog";
-import { IconArrowRight, IconBook, IconCheck, IconClock, IconFolder, IconGitBranch, IconGitPullRequest, IconLock, IconSearch, IconShield, IconSliders, IconSparkles } from "../ui/Icons";
+import { Dialog, Input, LoadingState, Spinner } from "../ui";
+import { IconArrowRight, IconBook, IconCheck, IconClock, IconFolder, IconGitBranch, IconGitPullRequest, IconLayers, IconLock, IconSearch, IconShield, IconSliders } from "../ui/Icons";
 import { CodebaseMapDialog } from "../map/CodebaseMapDialog";
 import { ContextHealthDialog } from "../context/ContextHealthDialog";
 
@@ -856,7 +856,7 @@ export function StartScreen({
             onClick={() => navigate(`/r/${DEMO_REVIEW_ID}`)}
             className="inline-flex h-7 items-center gap-1.5 rounded border border-[var(--hw-accent)]/40 bg-[var(--hw-accent-soft)] px-2.5 text-xs font-medium text-[var(--hw-accent-text)] hover:border-[var(--hw-accent)]"
           >
-            <IconSparkles className="h-3.5 w-3.5" />
+            <IconLayers className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Try Demo</span>
           </button>
 
@@ -894,7 +894,7 @@ export function StartScreen({
           className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-accent-soft)] px-4 py-1.5 text-xs text-[var(--hw-accent-text)]"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span aria-hidden="true" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--hw-accent)]" />
+            <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
             <span className="truncate">
               Open review: <strong className="font-semibold">{openRecentReview.title}</strong>
               {openRecentReview.total != null && (
@@ -1095,17 +1095,15 @@ export function StartScreen({
                 <p className="text-xs text-amber-800">Reviewing pull requests — repository selections are set aside.</p>
               )}
               {repos.length >= 5 && (
-                <div className="relative">
-                  <IconSearch className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="search"
-                    aria-label="Filter repositories"
-                    placeholder={`Filter ${repos.length} repositories…`}
-                    value={repoQuery}
-                    onChange={(e) => setRepoQuery(e.target.value)}
-                    className="w-full rounded-md border border-[var(--hw-border)] bg-[var(--hw-canvas)] py-1 pl-7 pr-2 text-xs text-slate-800 outline-none focus:border-[var(--hw-accent)]"
-                  />
-                </div>
+                <Input
+                  type="search"
+                  aria-label="Filter repositories"
+                  placeholder={`Filter ${repos.length} repositories…`}
+                  value={repoQuery}
+                  onChange={(e) => setRepoQuery(e.target.value)}
+                  startIcon={<IconSearch className="h-3.5 w-3.5" />}
+                  wrapperClassName="w-full"
+                />
               )}
 
               <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto">
@@ -1150,7 +1148,7 @@ export function StartScreen({
                       onClick={() => navigate(`/r/${DEMO_REVIEW_ID}`)}
                       className="inline-flex items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)]"
                     >
-                      <IconSparkles className="h-3.5 w-3.5" />
+                      <IconLayers className="h-3.5 w-3.5" />
                       <span>Try Demo Review</span>
                     </button>
                     <button
@@ -1172,12 +1170,13 @@ export function StartScreen({
                   void addRepo();
                 }}
               >
-                <input
+                <Input
                   aria-label="Repository path"
+                  mono
                   value={newPath}
                   onChange={(e) => setNewPath(e.target.value)}
                   placeholder="/path/to/repository"
-                  className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 placeholder:text-slate-400"
+                  className="flex-1"
                 />
                 <button
                   type="submit"
@@ -1377,7 +1376,7 @@ export function StartScreen({
                 This keeps the open review&apos;s exact diff snapshot. Working-tree changes made since it was collected will not be included.
               </p>
             </div>
-            {forkDialog.loading && <p className="text-sm text-slate-600">Preparing snapshot preview…</p>}
+            {forkDialog.loading && <LoadingState label="Preparing snapshot preview…" inline />}
             {forkDialog.error && <p role="alert" className="text-sm text-rose-700">{forkDialog.error}</p>}
             {forkDialog.preview && (
               <>

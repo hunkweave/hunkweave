@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Input } from "../ui";
 import { IconSearch } from "../ui/Icons";
 
 export type CommandPaletteGroup =
@@ -117,8 +118,9 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
       <div className="flex max-h-[65vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[var(--hw-border-strong)] bg-[var(--hw-card)] text-[var(--hw-text)] shadow-2xl">
         <div className="flex items-center gap-2 border-b border-[var(--hw-border)] px-3.5 py-2.5">
           <IconSearch className="h-4 w-4 shrink-0 text-slate-400" />
-          <input
+          <Input
             ref={inputRef}
+            unstyled
             type="text"
             value={query}
             onChange={(e) => {
@@ -127,7 +129,7 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
             }}
             placeholder="Search files, chapters, diff modes, themes, actions…"
             aria-label="Command palette search"
-            className="w-full bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            className="w-full text-xs"
           />
           <kbd className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
             Esc

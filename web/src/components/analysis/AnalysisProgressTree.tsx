@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AnalysisProgress } from "../../types/api";
+import { Spinner } from "../ui";
 import {
   IconCheckCircle,
   IconChevronLeft,
   IconChevronRight,
   IconClock,
-  IconRefresh,
   IconTerminal,
   IconXCircle,
   IconZap,
@@ -327,7 +327,7 @@ export function TokenUsageBadge({
 function StepStatusIcon({ status }: { status: StepStatus }) {
   switch (status) {
     case "running":
-      return <IconRefresh className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-600" />;
+      return <Spinner size="xs" className="text-[var(--hw-accent-text)]" />;
     case "done":
       return <IconCheckCircle className="h-3.5 w-3.5 shrink-0 text-emerald-600" />;
     case "failed":

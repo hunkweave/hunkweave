@@ -659,3 +659,14 @@ export function IconPin(props: IconProps) {
     </IconBase>
   );
 }
+
+/** Stacked layers icon for Story Analysis / chapters (replaces decorative sparkles). */
+export function IconLayers(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+      <path d="m3 12 9 5 9-5" />
+      <path d="m3 16.5 9 5 9-5" />
+    </IconBase>
+  );
+}

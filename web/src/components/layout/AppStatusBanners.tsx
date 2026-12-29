@@ -9,6 +9,7 @@ import {
   TokenUsageBadge,
   type AnalysisWorkflowState,
 } from "../analysis/AnalysisProgressTree";
+import { HairlineProgress, Spinner } from "../ui";
 import { IconCheck, IconChevronDown, IconChevronRight } from "../ui/Icons";
 
 export interface AppStatusBannersProps {
@@ -113,41 +114,36 @@ export function AppStatusBanners({
             </div>
           )}
           {analysisRunning && (
-            <div className="relative overflow-hidden bg-[var(--hw-accent-soft)] px-4 py-2 text-[var(--hw-accent-text)]">
-              <div
-                aria-hidden="true"
-                className="hw-shimmer-bar pointer-events-none absolute inset-y-0 left-0 w-1/3"
-                style={{
-                  background: "linear-gradient(90deg, transparent, var(--hw-accent), transparent)",
-                  opacity: 0.14,
-                }}
-              />
-              <div role="status" className="relative flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onToggleWorkflowExpanded}
-                  aria-expanded={workflowExpanded}
-                  aria-label={workflowExpanded ? "Collapse workflow steps" : "Expand workflow steps"}
-                  title="Show/hide workflow step tree"
-                  className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
-                >
-                  {workflowExpanded ? (
-                    <IconChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <IconChevronRight className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <span aria-hidden="true" className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--hw-accent)]" />
-                <span className="min-w-0 truncate font-medium">{progressText ?? "Starting story analysis…"}</span>
-                {workflow && <TokenUsageBadge usage={workflow.usage} />}
-                <ElapsedTimer startedAt={workflow?.startedAt ?? null} running={analysisRunning} />
-                <span className="text-slate-600">— the full diff is ready to read below while chapters are written.</span>
-              </div>
-              {workflowExpanded && workflow && (
-                <div className="mt-2">
-                  <AnalysisProgressTree workflow={workflow} />
+            <div className="relative overflow-hidden bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]">
+              <HairlineProgress />
+              <div className="px-4 py-2">
+                <div role="status" className="relative flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleWorkflowExpanded}
+                    aria-expanded={workflowExpanded}
+                    aria-label={workflowExpanded ? "Collapse workflow steps" : "Expand workflow steps"}
+                    title="Show/hide workflow step tree"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
+                  >
+                    {workflowExpanded ? (
+                      <IconChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <IconChevronRight className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
+                  <span className="min-w-0 truncate font-medium">{progressText ?? "Starting story analysis…"}</span>
+                  {workflow && <TokenUsageBadge usage={workflow.usage} />}
+                  <ElapsedTimer startedAt={workflow?.startedAt ?? null} running={analysisRunning} />
+                  <span className="text-[var(--hw-text-secondary)]">— the full diff is ready to read below while chapters are written.</span>
                 </div>
-              )}
+                {workflowExpanded && workflow && (
+                  <div className="mt-2">
+                    <AnalysisProgressTree workflow={workflow} />
+                  </div>
+                )}
+              </div>
             </div>
           )}
           {analysisError && !analysisRunning && (

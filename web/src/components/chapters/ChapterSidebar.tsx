@@ -2,6 +2,7 @@ import { useMemo, useState, type RefObject } from "react";
 import type { Chapter, RiskLevel } from "../../types/api";
 import { FALLBACK_CHAPTER_ID, type ChapterFileGroup } from "../../lib/diff";
 import { buildFileTree, type FileTreeNode } from "../../lib/fileTree";
+import { Input } from "../ui";
 import {
   IconAlertTriangle,
   IconCheck,
@@ -224,28 +225,28 @@ export function ChapterSidebar({
       className="flex h-full min-h-0 flex-col overflow-y-auto border-r border-[var(--hw-border)] bg-[var(--hw-sidebar)] py-2"
     >
       <div className="px-2.5 pb-2">
-        <div className="relative flex items-center">
-          <IconSearch className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-slate-400" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            aria-label="Filter chapters and files"
-            placeholder="Filter chapters & files…"
-            value={filterQuery}
-            onChange={(e) => setFilterQuery(e.target.value)}
-            className="w-full rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] py-1 pl-7 pr-6 text-xs text-[var(--hw-text)] placeholder:text-slate-400 focus:border-[var(--hw-accent)] focus:outline-none"
-          />
-          {filterQuery && (
-            <button
-              type="button"
-              aria-label="Clear sidebar filter"
-              onClick={() => setFilterQuery("")}
-              className="absolute right-1.5 inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 hover:text-slate-700"
-            >
-              <IconX className="h-3 w-3" />
-            </button>
-          )}
-        </div>
+        <Input
+          ref={searchInputRef}
+          type="search"
+          aria-label="Filter chapters and files"
+          placeholder="Filter chapters & files…"
+          value={filterQuery}
+          onChange={(e) => setFilterQuery(e.target.value)}
+          startIcon={<IconSearch className="h-3.5 w-3.5" />}
+          wrapperClassName="w-full"
+          endSlot={
+            filterQuery ? (
+              <button
+                type="button"
+                aria-label="Clear sidebar filter"
+                onClick={() => setFilterQuery("")}
+                className="inline-flex h-4 w-4 items-center justify-center rounded text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+              >
+                <IconX className="h-3 w-3" />
+              </button>
+            ) : undefined
+          }
+        />
       </div>
       <div className="flex items-center justify-between px-3 pb-1.5">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">

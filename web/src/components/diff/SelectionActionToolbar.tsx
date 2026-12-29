@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { IconComment, IconCopy, IconListOrdered, IconSparkles } from "../ui/Icons";
+import { IconComment, IconCopy, IconCpu, IconListOrdered } from "../ui/Icons";
 
 export interface SelectionActionToolbarProps {
   x: number;
@@ -35,7 +35,7 @@ export function SelectionActionToolbar({
         onClick={onExplain}
         className="inline-flex items-center gap-1 rounded-full bg-[var(--hw-accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--hw-accent-btn-text)] transition hover:bg-[var(--hw-accent-hover)]"
       >
-        <IconSparkles className="h-3.5 w-3.5" />
+        <IconCpu className="h-3.5 w-3.5" />
         <span>Explain selection</span>
       </button>
       {onExplainSlides && (

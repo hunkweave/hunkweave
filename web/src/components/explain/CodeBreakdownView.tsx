@@ -4,6 +4,7 @@ import { Markdown } from "../../lib/markdown";
 import { highlightLinesSync } from "../../lib/shiki";
 import { useShikiHighlight } from "../../hooks/useShikiHighlight";
 import { renderPlainTokens } from "../diff/diffCodeRender";
+import { LoadingState } from "../ui";
 import { IconChevronLeft, IconChevronRight } from "../ui/Icons";
 
 export interface CodeBreakdownViewProps {
@@ -127,13 +128,10 @@ export function CodeBreakdownView({
       )}
 
       {loading && !data && (
-        <div className="space-y-2 py-6 text-center text-xs text-slate-600">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[var(--hw-border)] bg-[var(--hw-card)] px-3 py-1.5">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--hw-accent)]" />
-            <span>{loadingLabel ?? "Building Black Box & Step-by-Step Slides…"}</span>
-          </div>
+        <div className="space-y-2 py-6 text-center text-xs text-[var(--hw-muted)]">
+          <LoadingState label={loadingLabel ?? "Building Black Box & Step-by-Step Slides…"} inline />
           {streamingText && (
-            <p className="mx-auto max-w-xl truncate font-mono text-[10.5px] text-slate-400">
+            <p className="mx-auto max-w-xl truncate font-mono text-[10.5px] text-[var(--hw-muted)]">
               {streamingText.slice(-140)}
             </p>
           )}

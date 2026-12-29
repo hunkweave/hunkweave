@@ -2,14 +2,13 @@ import { useEffect, useState } from "react";
 import { Markdown } from "../../lib/markdown";
 import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ContextSyncResponse, RepoContextHealth } from "../../types/api";
-import { Dialog } from "../ui/Dialog";
+import { Badge, Button, Dialog, InlineAlert, LoadingState, PanelHeader, Select } from "../ui";
 import {
   IconAlertTriangle,
   IconBook,
   IconCheck,
   IconCopy,
   IconRefresh,
-  IconSparkles,
   IconX,
 } from "../ui/Icons";
 
@@ -99,72 +98,64 @@ export function ContextHealthDialog({
       onClose={onClose}
       className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[var(--hw-border-strong)] bg-[var(--hw-card)] shadow-2xl"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-5 py-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <IconBook className="h-4 w-4 shrink-0 text-[var(--hw-accent-text)]" />
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-slate-900">
-              Context Health & Organizer{data ? ` · ${data.repo_name}` : ""}
-            </h2>
-            <p className="text-[11px] text-slate-500">
-              Keep AI rules & architecture docs aligned with actual code as your app grows.
-            </p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={fetchHealth}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 text-xs text-slate-700 hover:bg-[var(--hw-subtle)] disabled:opacity-50"
-          >
-            <IconRefresh className="h-3.5 w-3.5" />
-            <span>Rescan</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Close context health"
-            onClick={onClose}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
-          >
-            <IconX className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
+      <PanelHeader
+        icon={<IconBook className="h-4 w-4" />}
+        title={`Context Health & Organizer${data ? ` · ${data.repo_name}` : ""}`}
+        subtitle="Keep AI rules & architecture docs aligned with actual code as your app grows."
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={loading}
+              onClick={fetchHealth}
+              leadingIcon={<IconRefresh className="h-3.5 w-3.5" />}
+            >
+              Rescan
+            </Button>
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Close context health"
+              title="Close"
+              shortcut="Esc"
+              onClick={onClose}
+            >
+              <IconX className="h-4 w-4" />
+            </Button>
+          </>
+        }
+      />
 
       <div className="flex-1 space-y-4 overflow-y-auto bg-[var(--hw-canvas)] p-5">
         {loading && !data && (
-          <div className="py-10 text-center text-xs text-slate-500">Scanning context files and module coverage…</div>
+          <LoadingState label="Scanning context files and module coverage…" className="py-10" />
         )}
-        {error && (
-          <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-            {error}
-          </div>
-        )}
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
         {data && (
           <>
             <div className="grid grid-cols-3 gap-2.5">
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
-                <div className="font-mono text-lg font-bold text-emerald-900">{data.fresh_count}</div>
-                <div className="text-[11px] font-medium text-emerald-800">Fresh docs</div>
+              <div className="rounded-lg border border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] p-3">
+                <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-success-text)]">{data.fresh_count}</div>
+                <div className="text-[11px] font-medium text-[var(--hw-success-text)]">Fresh docs</div>
               </div>
-              <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
-                <div className="font-mono text-lg font-bold text-amber-900">{data.stale_count}</div>
-                <div className="text-[11px] font-medium text-amber-800">Stale (10+ commits)</div>
+              <div className="rounded-lg border border-[var(--hw-warning-border)] bg-[var(--hw-warning-bg)] p-3">
+                <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-warning-text)]">{data.stale_count}</div>
+                <div className="text-[11px] font-medium text-[var(--hw-warning-text)]">Stale (10+ commits)</div>
               </div>
               <div className="rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3">
-                <div className="font-mono text-lg font-bold text-slate-900">{data.missing_module_count}</div>
-                <div className="text-[11px] font-medium text-slate-600">Modules lacking docs</div>
+                <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-text)]">{data.missing_module_count}</div>
+                <div className="text-[11px] font-medium text-[var(--hw-muted)]">Modules lacking docs</div>
               </div>
             </div>
 
             <section className="space-y-2 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3.5">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
                 Discovered Context Files ({data.files.length})
               </h3>
               {data.files.length === 0 ? (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[var(--hw-muted)]">
                   No `AGENTS.md`, `CLAUDE.md`, `README.md`, or `docs/*.md` files found yet.
                 </p>
               ) : (
@@ -172,33 +163,25 @@ export function ContextHealthDialog({
                   {data.files.map((file) => (
                     <li key={file.rel_path} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate font-mono font-medium text-slate-900">
+                        <span className="truncate font-mono font-medium text-[var(--hw-text)]">
                           {file.rel_path}
                         </span>
-                        <span className="rounded bg-[var(--hw-subtle)] px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-600">
-                          {file.kind.replace("_", " ")}
-                        </span>
+                        <Badge tone="neutral">{file.kind.replace("_", " ")}</Badge>
                       </div>
                       <div className="flex items-center gap-2 text-[11px]">
-                        <span className="font-mono text-slate-500">
+                        <span className="font-mono tabular-nums text-[var(--hw-muted)]">
                           {file.commits_since_update === 0
                             ? "up to date"
                             : `${file.commits_since_update} commit${file.commits_since_update === 1 ? "" : "s"} behind`}
                         </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                            file.status === "stale"
-                              ? "border-amber-200 bg-amber-50 text-amber-800"
-                              : "border-emerald-200 bg-emerald-50 text-emerald-800"
-                          }`}
-                        >
+                        <Badge tone={file.status === "stale" ? "warning" : "success"}>
                           {file.status === "stale" ? (
                             <IconAlertTriangle className="h-2.5 w-2.5" />
                           ) : (
                             <IconCheck className="h-2.5 w-2.5" />
                           )}
-                          {file.status}
-                        </span>
+                          <span className="uppercase">{file.status}</span>
+                        </Badge>
                       </div>
                     </li>
                   ))}
@@ -208,23 +191,23 @@ export function ContextHealthDialog({
 
             {data.modules.length > 0 && (
               <section className="space-y-2 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3.5">
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
                   Module Context Coverage
                 </h3>
                 <div className="flex flex-wrap gap-1.5">
                   {data.modules.map((mod) => (
                     <span
                       key={mod.module}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] ${
+                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] ${
                         mod.has_context
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                          : "border-dashed border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] text-slate-600"
+                          ? "border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] text-[var(--hw-success-text)]"
+                          : "border-dashed border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] text-[var(--hw-text-secondary)]"
                       }`}
                     >
                       {mod.has_context ? (
                         <IconCheck className="h-3 w-3" />
                       ) : (
-                        <IconAlertTriangle className="h-3 w-3 text-amber-600" />
+                        <IconAlertTriangle className="h-3 w-3 text-[var(--hw-warning-text)]" />
                       )}
                       <span>{mod.module}</span>
                       {mod.recent_commits > 0 && (
@@ -239,66 +222,64 @@ export function ContextHealthDialog({
         )}
 
         {onSyncContext && (
-          <section className="space-y-3 rounded-lg border border-[var(--hw-border)] border-l-2 border-l-[var(--hw-accent)] bg-[var(--hw-card)] p-4">
+          <section className="space-y-3 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                  <IconSparkles className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--hw-text)]">
+                  <IconBook className="h-3.5 w-3.5 text-[var(--hw-accent-text)]" />
                   <span>Sync Context from This Review</span>
                 </h3>
-                <p className="mt-0.5 text-[11px] text-slate-500">
+                <p className="mt-0.5 text-[11px] text-[var(--hw-muted)]">
                   Draft a crisp patch for your AI rules file while this review is fresh.
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <select
-                  aria-label="Target context file"
+                <Select
+                  size="sm"
+                  ariaLabel="Target context file"
                   value={targetFile}
-                  onChange={(e) => setTargetFile(e.target.value)}
-                  className="rounded-md border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-2 py-1 font-mono text-[11px] text-slate-800"
-                >
-                  {targetOptions.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={syncing}
+                  onChange={setTargetFile}
+                  className="font-mono"
+                  options={targetOptions.map((opt) => ({ value: opt, label: opt }))}
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={syncing}
                   onClick={() => void handleSync()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+                  leadingIcon={<IconRefresh className="h-3.5 w-3.5" />}
                 >
-                  <IconSparkles className="h-3.5 w-3.5" />
-                  <span>{syncing ? "Drafting…" : "Draft update"}</span>
-                </button>
+                  {syncing ? "Drafting…" : "Draft update"}
+                </Button>
               </div>
             </div>
 
-            {syncError && (
-              <div role="alert" className="rounded border border-rose-200 bg-rose-50 p-2 text-xs text-rose-800">
-                {syncError}
-              </div>
-            )}
+            {syncError && <InlineAlert tone="danger">{syncError}</InlineAlert>}
 
             {syncResult && (
               <div className="space-y-2 rounded-md border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-slate-600">
+                  <span className="text-[11px] font-medium text-[var(--hw-text-secondary)]">
                     Suggested update for{" "}
                     <code className="rounded bg-[var(--hw-subtle)] px-1 font-mono">{syncResult.target_file}</code>{" "}
                     · {syncResult.used_ai ? "AI drafted" : "Offline summary draft"}
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    size="xs"
                     onClick={() => void handleCopy()}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-[var(--hw-subtle)]"
+                    leadingIcon={
+                      copied ? (
+                        <IconCheck className="h-3 w-3 text-[var(--hw-success-text)]" />
+                      ) : (
+                        <IconCopy className="h-3 w-3" />
+                      )
+                    }
                   >
-                    {copied ? <IconCheck className="h-3 w-3 text-emerald-600" /> : <IconCopy className="h-3 w-3" />}
-                    <span>{copied ? "Copied" : "Copy Markdown"}</span>
-                  </button>
+                    {copied ? "Copied" : "Copy Markdown"}
+                  </Button>
                 </div>
-                <div className="max-h-72 overflow-y-auto text-xs text-slate-800">
+                <div className="max-h-72 overflow-y-auto text-xs text-[var(--hw-text)]">
                   <Markdown text={syncResult.suggested_markdown} />
                 </div>
               </div>
