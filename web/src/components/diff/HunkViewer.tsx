@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   FileContextResponse,
   FileEntry,
@@ -31,6 +31,13 @@ import type { FunctionExplainRequest } from "../../lib/functionExplain";
 import { CodeIntelPopover } from "./CodeIntelPopover";
 import { PeekDefinitionCard } from "./PeekDefinitionCard";
 import {
+  UsagesPanel,
+  buildUsageItemsFromBlast,
+  buildUsageItemsFromIde,
+  type UsagesFilter,
+} from "./UsagesPanel";
+import type { OpenUsagesArgs } from "../../hooks/useUsagesPanel";
+import {
   buildSplitDiffPairs,
   computeIntralinePairs,
   hunkEndLine,
@@ -54,7 +61,7 @@ import { HunkNotesSection } from "./HunkNotesSection";
 import { RibbonDiffView } from "./RibbonDiffView";
 import { SelectionActionToolbar } from "./SelectionActionToolbar";
 import { ThreeWayDiffView } from "./ThreeWayDiffView";
-import { IconChevronDown, IconChevronRight, IconChevronUp, IconCpu, IconCrosshair, IconExpandAll, IconX } from "../ui/Icons";
+import { IconChevronDown, IconChevronRight, IconChevronUp, IconCpu, IconCrosshair, IconExpandAll } from "../ui/Icons";
 
 export type { DiffViewMode };
 
@@ -92,6 +99,14 @@ export interface HunkViewerProps {
     filePath: string,
     symbol: string
   ) => Promise<SymbolCallSites>;
+  onOpenUsages?: (args: OpenUsagesArgs) => void;
+  inlineUsages?: {
+    repoId: string | null;
+    filePath: string;
+    hunkId: string | null;
+    line: number;
+    node: ReactNode;
+  } | null;
   walkthroughSteps?: WalkthroughStep[];
   activeWalkthroughStepId?: string | null;
   onSelectWalkthroughStep?: (stepId: string) => void;
@@ -150,6 +165,8 @@ export const HunkViewer = memo(function HunkViewer({
   onLoadFileContext,
   onLoadFullDiff,
   onLookupCallSites,
+  onOpenUsages,
+  inlineUsages,
   walkthroughSteps,
   activeWalkthroughStepId = null,
   onSelectWalkthroughStep,
@@ -199,6 +216,9 @@ export const HunkViewer = memo(function HunkViewer({
   const [blastSource, setBlastSource] = useState<"ide" | "server" | null>(null);
   const [blastIdeRefs, setBlastIdeRefs] = useState<IdeReferencesResponse | null>(null);
   const [blastSymbolLabel, setBlastSymbolLabel] = useState<string | null>(null);
+  const [blastFilter, setBlastFilter] = useState<UsagesFilter>("all");
+  const [blastSearch, setBlastSearch] = useState("");
+  const [blastSelectedId, setBlastSelectedId] = useState<string | null>(null);
   const [fullDiffLoading, setFullDiffLoading] = useState(false);
   const [viewerError, setViewerError] = useState<string | null>(null);
   const [intelPopover, setIntelPopover] = useState<{
@@ -595,6 +615,18 @@ export const HunkViewer = memo(function HunkViewer({
 
   const triggerBlastFromSymbol = (line: number, column: number, symbolWord: string) => {
     setIntelPopover(null);
+    if (onOpenUsages) {
+      onOpenUsages({
+        repoId: file.repo_id,
+        repoRoot,
+        filePath: file.rel_path,
+        hunkId: hunk.id,
+        line,
+        column,
+        symbol: symbolWord,
+      });
+      return;
+    }
     setBlastSymbolLabel(symbolWord);
     setBlastOpen(true);
     setBlastLoading(true);
@@ -602,6 +634,9 @@ export const HunkViewer = memo(function HunkViewer({
     setBlastSource(null);
     setBlastData(null);
     setBlastIdeRefs(null);
+    setBlastFilter("all");
+    setBlastSearch("");
+    setBlastSelectedId(null);
     if (repoRoot && onRequestReferences) {
       onRequestReferences(repoRoot, file.rel_path, line, column).then(
         (ideRes) => {
@@ -1051,15 +1086,27 @@ export const HunkViewer = memo(function HunkViewer({
         />
       )}
 
-      {onLookupCallSites && hunk.context_hint && !file.is_sensitive && !isFolded && (
+      {(onOpenUsages || onLookupCallSites) && hunk.context_hint && !file.is_sensitive && !isFolded && (
         <div className="relative flex items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-chrome)]/60 px-3 py-1 text-[11px]">
           <span className="truncate font-mono text-[10px] text-slate-500" title={hunk.context_hint}>
             {hunk.context_hint}
           </span>
           <button
             type="button"
-            aria-expanded={blastOpen}
+            aria-expanded={
+              onOpenUsages
+                ? Boolean(
+                    inlineUsages &&
+                      inlineUsages.filePath === file.rel_path &&
+                      inlineUsages.hunkId === hunk.id
+                  )
+                : blastOpen
+            }
             onClick={() => {
+              if (onOpenUsages && hunk.context_hint) {
+                triggerBlastFromSymbol(hunk.new_start, 1, hunk.context_hint);
+                return;
+              }
               const next = !blastOpen;
               setBlastOpen(next);
               if (next && !blastData && !blastIdeRefs && !blastLoading && hunk.context_hint) {
@@ -1082,128 +1129,62 @@ export const HunkViewer = memo(function HunkViewer({
                       ? ` · ${blastData.outside_diff_count} outside diff`
                       : ""
                   }`
-                : "Blast radius"}
+                : "Usages"}
             </span>
           </button>
         </div>
       )}
 
-      {blastOpen && (
-        <div
-          role="region"
-          data-testid="blast-radius-panel"
-          aria-label="Blast radius call sites"
-          className="border-b border-[var(--hw-border-strong)] bg-[var(--hw-card)]"
-        >
-          <div className="flex items-center justify-between border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-3 py-1.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <IconCrosshair className="h-3.5 w-3.5 shrink-0 text-[var(--hw-accent-text)]" />
-              <span className="truncate font-mono text-[11px] font-semibold text-slate-900">
-                {blastSource === "ide"
+      {inlineUsages &&
+        inlineUsages.filePath === file.rel_path &&
+        (inlineUsages.hunkId === hunk.id ||
+          (!inlineUsages.hunkId &&
+            inlineUsages.repoId === file.repo_id &&
+            hunk.new_start <= inlineUsages.line &&
+            hunkEndLine(hunk) >= inlineUsages.line)) && (
+          <div className="border-b border-[var(--hw-border)] bg-[var(--hw-canvas)] p-2">
+            {inlineUsages.node}
+          </div>
+        )}
+
+      {!onOpenUsages && blastOpen && (() => {
+        const localMatches =
+          blastSource === "ide" && blastIdeRefs
+            ? buildUsageItemsFromIde(blastIdeRefs, [file], file.repo_id)
+            : blastData
+            ? buildUsageItemsFromBlast(blastData, [file], file.repo_id)
+            : [];
+        return (
+          <div className="border-b border-[var(--hw-border)] bg-[var(--hw-canvas)] p-2">
+            <UsagesPanel
+              symbol={
+                blastSource === "ide"
                   ? blastIdeRefs?.symbol || blastSymbolLabel || hunk.context_hint || "Usages"
-                  : blastData?.symbol || blastSymbolLabel || hunk.context_hint || "Usages"}
-              </span>
-              {blastSource === "ide" && (
-                <span className="shrink-0 rounded-full bg-[var(--hw-accent-soft)] px-1.5 py-0 text-[9px] font-semibold uppercase text-[var(--hw-accent-text)]">
-                  IDE semantic
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              aria-label="Close blast radius"
-              onClick={() => setBlastOpen(false)}
-              className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
-            >
-              <IconX className="h-3 w-3" />
-            </button>
+                  : blastData?.symbol || blastSymbolLabel || hunk.context_hint || "Usages"
+              }
+              source={blastSource === "ide" ? "ide" : "ast"}
+              placement="inline"
+              loading={blastLoading}
+              error={blastError}
+              truncated={
+                blastSource === "ide"
+                  ? Boolean(blastIdeRefs?.truncated)
+                  : Boolean(blastData?.truncated)
+              }
+              matches={localMatches}
+              filter={blastFilter}
+              search={blastSearch}
+              selectedId={blastSelectedId ?? localMatches[0]?.id ?? null}
+              onFilterChange={setBlastFilter}
+              onSearchChange={setBlastSearch}
+              onSelectMatch={setBlastSelectedId}
+              onJumpToDiff={onJumpToReviewHunk}
+              onOpenTarget={onOpenDefinitionTarget}
+              onClose={() => setBlastOpen(false)}
+            />
           </div>
-          <div className="max-h-60 space-y-1.5 overflow-y-auto p-2.5 text-[11px]">
-            {blastLoading && <p className="text-slate-500">Scanning repository references…</p>}
-            {blastError && <p className="text-rose-700">{blastError}</p>}
-            {!blastLoading && !blastError && blastSource === "ide" && blastIdeRefs && (
-              <>
-                <div className="flex flex-wrap items-center gap-1.5 pb-1 text-[10px] text-slate-600">
-                  <span className="font-mono font-semibold">{blastIdeRefs.references.length} semantic ref{blastIdeRefs.references.length === 1 ? "" : "s"}</span>
-                  {blastIdeRefs.truncated && <span className="text-slate-400">(capped at 60)</span>}
-                </div>
-                {blastIdeRefs.references.length === 0 ? (
-                  <p className="text-slate-500">No references found in project scope.</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {blastIdeRefs.references.map((ref, idx) => (
-                      <li key={`${ref.absPath}:${ref.line}:${idx}`}>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenDefinitionTarget?.({
-                              repoRelPath: ref.repoRelPath,
-                              absPath: ref.absPath,
-                              line: ref.line,
-                              column: ref.column,
-                            })
-                          }
-                          className="w-full rounded border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-1.5 text-left transition hover:border-[var(--hw-accent)]"
-                        >
-                          <div className="truncate font-mono text-[10px] font-medium text-slate-800">
-                            {ref.repoRelPath || ref.absPath}:{ref.line}
-                          </div>
-                          <code className="mt-0.5 block truncate font-mono text-[10px] text-slate-600">
-                            {ref.snippet}
-                          </code>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-            {!blastLoading && !blastError && blastSource !== "ide" && blastData && (
-              <>
-                <div className="flex flex-wrap items-center gap-1.5 pb-1 text-[10px] text-slate-600">
-                  <span className="font-mono font-semibold">{blastData.total_callers} total</span>
-                  {blastData.outside_diff_count > 0 && (
-                    <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">
-                      {blastData.outside_diff_count} outside diff
-                    </span>
-                  )}
-                  {blastData.truncated && <span className="text-slate-400">(showing first {blastData.callers.length})</span>}
-                </div>
-                {blastData.callers.length === 0 ? (
-                  <p className="text-slate-500">No external callers detected.</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {blastData.callers.map((caller, idx) => (
-                      <li
-                        key={`${caller.rel_path}:${caller.line}:${idx}`}
-                        className="rounded border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-mono text-[10px] font-medium text-slate-800">
-                            {caller.rel_path}:{caller.line}
-                          </span>
-                          <span
-                            className={`shrink-0 rounded px-1 py-0 text-[9px] font-semibold uppercase ${
-                              caller.in_diff
-                                ? "bg-emerald-50 text-emerald-700"
-                                : "bg-amber-50 text-amber-800"
-                            }`}
-                          >
-                            {caller.in_diff ? "In diff" : "Outside diff"}
-                          </span>
-                        </div>
-                        <code className="mt-0.5 block truncate font-mono text-[10px] text-slate-600">
-                          {caller.snippet}
-                        </code>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {viewerError && (
         <div role="alert" className="border-b border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-800">

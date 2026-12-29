@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { HighlighterCore } from "shiki/core";
-import { detectLanguageFromPath } from "../../lib/diff";
+import { detectLanguageFromPath, splitPath } from "../../lib/diff";
 import { parseCliAuthError } from "../../lib/authError";
 import { parseFunctionExplainResponse } from "../../lib/functionExplain";
 import { invokeIdeCodeAction, isIdeHost } from "../../lib/ideBridge";
@@ -20,22 +20,20 @@ import type {
   WalkthroughResponse,
 } from "../../types/api";
 import { ElapsedTimer, TokenUsageBadge } from "../analysis/AnalysisProgressTree";
-import { Input, Spinner, Textarea } from "../ui";
+import { Badge, Button, Input, SegmentedControl, Spinner, Textarea } from "../ui";
 import {
   IconBook,
   IconBookmark,
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
-  IconCode,
   IconComment,
-  IconCpu,
+  IconExternalLink,
   IconFileSummary,
-  IconGitBranch,
-  IconListOrdered,
   IconMaximize,
-  IconTerminal,
-  IconZap,
+  IconPin,
+  IconRefresh,
+  IconX,
 } from "../ui/Icons";
 import type { FileSummaryState } from "../../hooks/useFileSummaries";
 import { renderMermaidSvg } from "../../lib/mermaid";
@@ -75,7 +73,12 @@ export interface AskChatTurn {
 export interface ExplainDrawerProps {
   open: boolean;
   docked?: boolean;
-  activePanel?: "explain" | "summary" | "walkthrough";
+  activePanel?: "explain" | "summary" | "walkthrough" | "usages";
+  pinned?: boolean;
+  onTogglePin?: () => void;
+  usagesCount?: number | null;
+  onSelectUsagesPanel?: () => void;
+  usagesContent?: ReactNode;
   summaryTarget?: { repoId: string | null; filePath: string } | null;
   summaryState?: FileSummaryState | null;
   summaryStartedAt?: number | null;
@@ -158,6 +161,11 @@ export function ExplainDrawer({
   open,
   docked = false,
   activePanel = "explain",
+  pinned = false,
+  onTogglePin,
+  usagesCount = null,
+  onSelectUsagesPanel,
+  usagesContent,
   summaryTarget = null,
   summaryState = null,
   summaryStartedAt = null,
@@ -202,7 +210,7 @@ export function ExplainDrawer({
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [mermaidError, setMermaidError] = useState<string | null>(null);
   const [mermaidZoomOpen, setMermaidZoomOpen] = useState(false);
-  const [snippetExpanded, setSnippetExpanded] = useState(true);
+  const [snippetExpanded, setSnippetExpanded] = useState(false);
   const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
   const [shikiLangTick, setShikiLangTick] = useState(0);
   const [chatInput, setChatInput] = useState("");
@@ -382,6 +390,7 @@ export function ExplainDrawer({
   const activeTab = MODE_TABS.find((t) => t.mode === mode) ?? MODE_TABS[0];
   const isSummaryView = activePanel === "summary" && Boolean(summaryTarget);
   const isWalkthroughView = activePanel === "walkthrough" && Boolean(summaryTarget);
+  const isUsagesView = activePanel === "usages";
   const activeWalkStepId =
     controlledWalkStepId !== undefined ? controlledWalkStepId : internalWalkStepId;
   const walkSteps = walkthroughData?.steps ?? [];
@@ -404,22 +413,6 @@ export function ExplainDrawer({
     }
   };
   const summaryLoading = Boolean(summaryState?.loading);
-  const modeIcon = (tabMode: ExplainUiMode) => {
-    switch (tabMode) {
-      case "auto":
-        return IconCpu;
-      case "slides":
-        return IconListOrdered;
-      case "example":
-        return IconCode;
-      case "diagram":
-        return IconGitBranch;
-      case "interactive_html":
-        return IconTerminal;
-      case "ask":
-        return IconComment;
-    }
-  };
   const hasSavedForMode =
     mode === "ask" ? askTurns.length > 0 : availableModes?.includes(mode) ?? false;
   const isAskStreaming = askTurns.some((t) => t.streaming);
@@ -465,24 +458,33 @@ export function ExplainDrawer({
 
   const latestProgress = progressLogs.length > 0 ? progressLogs[progressLogs.length - 1] : null;
 
+  const activeTargetPath =
+    isSummaryView || isWalkthroughView
+      ? summaryTarget?.filePath ?? selection?.filePath ?? ""
+      : selection?.filePath ?? summaryTarget?.filePath ?? "";
+  const activeFileName = activeTargetPath ? splitPath(activeTargetPath).name : "AI Dock";
+  const activeRangeBadge =
+    !isSummaryView && !isWalkthroughView && !isUsagesView && selection
+      ? `L${selection.startLine}–${selection.endLine}`
+      : null;
   const snippetCard = selection && (
-    <div className="rounded-md border border-slate-200 bg-white">
+    <div className="rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)]">
       <button
         type="button"
         aria-expanded={snippetExpanded}
         onClick={() => setSnippetExpanded((prev) => !prev)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-slate-500 hover:bg-slate-50"
+        className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-[11px] font-medium text-[var(--hw-muted)] transition hover:bg-[var(--hw-subtle)] hover:text-[var(--hw-text)]"
       >
-        <span>
+        <span className="truncate font-mono">
           {snippetExpanded ? "▾" : "▸"} Selected Snippet ({snippetLines.length}{" "}
           {snippetLines.length === 1 ? "line" : "lines"})
         </span>
         {snippetLang !== "text" && (
-          <span className="font-mono text-[10px] lowercase text-slate-400">{snippetLang}</span>
+          <span className="shrink-0 font-mono text-[10px] lowercase opacity-75">{snippetLang}</span>
         )}
       </button>
       {snippetExpanded && (
-        <pre className="max-h-40 overflow-auto border-t border-slate-100 px-3 py-2 font-mono text-xs leading-5 text-slate-800">
+        <pre className="max-h-40 overflow-auto border-t border-[var(--hw-border)] px-3 py-2 font-mono text-xs leading-5 text-[var(--hw-text)]">
           {highlightedSnippet
             ? highlightedSnippet.map((tokens, lineIdx) => (
                 <div key={lineIdx}>
@@ -513,256 +515,293 @@ export function ExplainDrawer({
           : "fixed inset-y-0 right-0 z-40 flex w-full max-w-2xl flex-col border-l border-[var(--hw-border)] bg-[var(--hw-card)] shadow-2xl"
       }
     >
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-4 py-2.5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">
-              {isSummaryView
-                ? "File Summary"
-                : isWalkthroughView
-                ? "Walkthrough"
-                : "Explain Selection"}
-            </h2>
-            {isSummaryView && summaryState?.cached && (
-              <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
-                Cached
-              </span>
-            )}
-            {isWalkthroughView && walkthroughData && (
-              <span className="rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--hw-accent-text)]">
-                {walkthroughData.used_ai ? "AI mapped" : "Section map"}
-              </span>
-            )}
-            {!isSummaryView && !isWalkthroughView && mode !== "ask" && payload?.cached && (
-              <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800">
-                Cached
-              </span>
-            )}
-          </div>
-          {(isSummaryView || isWalkthroughView) && summaryTarget && (
-            <p className="mt-0.5 truncate font-mono text-xs text-slate-500">
-              {summaryTarget.repoId ? `${summaryTarget.repoId}:${summaryTarget.filePath}` : summaryTarget.filePath}
-            </p>
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h2
+            className="truncate font-mono text-xs font-semibold text-[var(--hw-text)]"
+            title={
+              activeTargetPath
+                ? `${activeTargetPath}${activeRangeBadge ? ` (${activeRangeBadge})` : ""}`
+                : undefined
+            }
+          >
+            {activeFileName}
+          </h2>
+          {activeRangeBadge && (
+            <Badge tone="neutral" mono>
+              {activeRangeBadge}
+            </Badge>
           )}
-          {!isSummaryView && !isWalkthroughView && selection && (
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <p className="truncate font-mono text-xs text-slate-500">
-                {selection.repoId}:{selection.filePath} (L{selection.startLine}–L{selection.endLine})
-              </p>
-              {repoRoot && isIdeHost() && (
-                <span className="flex shrink-0 gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      invokeIdeCodeAction(
-                        repoRoot,
-                        selection.filePath,
-                        selection.startLine,
-                        "hover",
-                        selection.symbolName
-                      )
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-100"
-                    title="Show native IDE documentation for this reviewed location"
-                  >
-                    IDE Hover
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      invokeIdeCodeAction(
-                        repoRoot,
-                        selection.filePath,
-                        selection.startLine,
-                        "definition",
-                        selection.symbolName
-                      )
-                    }
-                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-100"
-                    title="Go to the definition in the native IDE"
-                  >
-                    Go to Definition
-                  </button>
-                </span>
-              )}
-            </div>
+          {pinned && <Badge tone="warning">Pinned</Badge>}
+          {((isSummaryView && summaryState?.cached) ||
+            (!isSummaryView && !isWalkthroughView && !isUsagesView && mode !== "ask" && payload?.cached)) && (
+            <Badge tone="success">Cached</Badge>
+          )}
+          {isWalkthroughView && walkthroughData && (
+            <Badge tone="accent">{walkthroughData.used_ai ? "AI mapped" : "Section map"}</Badge>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-100"
-        >
-          Close
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {onDepthChange && (
+            <SegmentedControl<ExplainDepth>
+              size="xs"
+              ariaLabel="Reviewer depth"
+              value={depth}
+              onChange={onDepthChange}
+              options={[
+                {
+                  value: "guided",
+                  label: "Guided",
+                  title: "Guided: explains why patterns exist and highlights pitfalls",
+                },
+                {
+                  value: "senior",
+                  label: "Senior",
+                  title: "Senior: terse invariants, edge cases, concurrency, perf & security",
+                },
+              ]}
+            />
+          )}
+          {onTogglePin && (
+            <Button
+              variant="icon"
+              size="xs"
+              active={pinned}
+              aria-pressed={pinned}
+              aria-label={pinned ? "Unpin AI dock" : "Pin AI dock"}
+              title={pinned ? "Unpin & resume auto-sync with active file" : "Pin AI dock to current file"}
+              onClick={onTogglePin}
+            >
+              <IconPin className="h-3.5 w-3.5" />
+            </Button>
+          )}
+          {!isSummaryView && !isWalkthroughView && !isUsagesView && selection && repoRoot && isIdeHost() && (
+            <>
+              <Button
+                variant="icon"
+                size="xs"
+                aria-label="IDE Hover"
+                title="Show native IDE documentation for this location"
+                onClick={() =>
+                  invokeIdeCodeAction(
+                    repoRoot,
+                    selection.filePath,
+                    selection.startLine,
+                    "hover",
+                    selection.symbolName
+                  )
+                }
+              >
+                <IconBook className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="icon"
+                size="xs"
+                aria-label="Go to Definition"
+                title="Go to definition in the native IDE"
+                onClick={() =>
+                  invokeIdeCodeAction(
+                    repoRoot,
+                    selection.filePath,
+                    selection.startLine,
+                    "definition",
+                    selection.symbolName
+                  )
+                }
+              >
+                <IconExternalLink className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          )}
+          <Button
+            variant="icon"
+            size="xs"
+            aria-label="Close"
+            title="Close AI dock"
+            shortcut="Esc"
+            onClick={onClose}
+          >
+            <IconX className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
 
-      <div className="border-b border-[var(--hw-border)] bg-[var(--hw-card)] px-4 py-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Explanation mode">
-            {summaryTarget && onSelectSummaryPanel && (
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-card)] px-2.5">
+        <div
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto whitespace-nowrap"
+          role="group"
+          aria-label="Explanation mode"
+        >
+          {summaryTarget && onSelectSummaryPanel && (
+            <button
+              type="button"
+              aria-label="File Summary"
+              aria-pressed={isSummaryView}
+              title="File Summary — Concise overview of this file change"
+              onClick={onSelectSummaryPanel}
+              className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
+                isSummaryView
+                  ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
+                  : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+              }`}
+            >
+              <span>Summary</span>
+              {summaryState?.summary && (
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              )}
+            </button>
+          )}
+          {summaryTarget && onSelectWalkthroughPanel && (
+            <button
+              type="button"
+              aria-label="Walkthrough"
+              aria-pressed={isWalkthroughView}
+              title="Walkthrough — Line-mapped step-by-step guide"
+              onClick={onSelectWalkthroughPanel}
+              className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
+                isWalkthroughView
+                  ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
+                  : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+              }`}
+            >
+              <span>Walkthrough</span>
+              {walkthroughData && (
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              )}
+            </button>
+          )}
+          {MODE_TABS.map((tab) => {
+            const active = !isSummaryView && !isWalkthroughView && !isUsagesView && mode === tab.mode;
+            const hasCached =
+              tab.mode === "ask" ? askTurns.length > 0 : availableModes?.includes(tab.mode) ?? false;
+            const shortLabel =
+              tab.mode === "auto"
+                ? "Explain"
+                : tab.mode === "example"
+                ? "Example"
+                : tab.mode === "interactive_html"
+                ? "Widget"
+                : tab.label;
+            return (
               <button
+                key={tab.mode}
                 type="button"
-                aria-label="File Summary"
-                aria-pressed={isSummaryView}
-                title="File Summary — Concise overview of this file change"
-                onClick={onSelectSummaryPanel}
-                className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition ${
-                  isSummaryView
-                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
-                    : "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-600 hover:bg-[var(--hw-card)] hover:text-slate-900"
+                aria-label={tab.label}
+                aria-pressed={active}
+                title={`${tab.label} — ${tab.help}`}
+                onClick={() => onModeChange(tab.mode)}
+                className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
+                  active
+                    ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
+                    : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
                 }`}
               >
-                <IconFileSummary className="h-4 w-4" />
-                {summaryState?.summary && (
-                  <span
-                    aria-hidden="true"
-                    className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
-                      isSummaryView ? "bg-[var(--hw-accent-btn-text)]" : "bg-emerald-500"
-                    }`}
-                  />
+                <span>{shortLabel}</span>
+                {hasCached && (
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 )}
               </button>
-            )}
-            {summaryTarget && onSelectWalkthroughPanel && (
-              <button
-                type="button"
-                aria-label="Walkthrough"
-                aria-pressed={isWalkthroughView}
-                title="Walkthrough — Line-mapped step-by-step guide (Diff or Full file)"
-                onClick={onSelectWalkthroughPanel}
-                className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition ${
-                  isWalkthroughView
-                    ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
-                    : "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-600 hover:bg-[var(--hw-card)] hover:text-slate-900"
-                }`}
-              >
-                <IconListOrdered className="h-4 w-4" />
-                {walkthroughData && (
-                  <span
-                    aria-hidden="true"
-                    className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
-                      isWalkthroughView ? "bg-[var(--hw-accent-btn-text)]" : "bg-emerald-500"
-                    }`}
-                  />
-                )}
-              </button>
-            )}
-            {MODE_TABS.map((tab) => {
-              const active = !isSummaryView && !isWalkthroughView && mode === tab.mode;
-              const hasCached =
-                tab.mode === "ask" ? askTurns.length > 0 : availableModes?.includes(tab.mode) ?? false;
-              const TabIcon = modeIcon(tab.mode);
-              return (
-                <button
-                  key={tab.mode}
-                  type="button"
-                  aria-label={tab.label}
-                  aria-pressed={active}
-                  title={`${tab.label} — ${tab.help}`}
-                  onClick={() => onModeChange(tab.mode)}
-                  className={`relative inline-flex h-8 w-8 items-center justify-center rounded-md border transition ${
-                    active
-                      ? "border-[var(--hw-accent)] bg-[var(--hw-accent)] text-[var(--hw-accent-btn-text)] shadow-2xs"
-                      : "border-[var(--hw-border)] bg-[var(--hw-subtle)] text-slate-600 hover:bg-[var(--hw-card)] hover:text-slate-900"
-                  }`}
-                >
-                  <TabIcon className="h-4 w-4" />
-                  {hasCached && (
-                    <span
-                      aria-hidden="true"
-                      className={`absolute right-1 top-1 h-1.5 w-1.5 rounded-full ${
-                        active ? "bg-[var(--hw-accent-btn-text)]" : "bg-emerald-500"
-                      }`}
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+            );
+          })}
+          {usagesContent && onSelectUsagesPanel && (
+            <button
+              type="button"
+              aria-label="Usages"
+              aria-pressed={isUsagesView}
+              title="Docked symbol usages & references"
+              onClick={onSelectUsagesPanel}
+              className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
+                isUsagesView
+                  ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
+                  : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+              }`}
+            >
+              <span>Usages{usagesCount !== null ? ` (${usagesCount})` : ""}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
           {isSummaryView && onRegenerateSummary ? (
-            <button
-              type="button"
-              disabled={summaryLoading}
-              onClick={onRegenerateSummary}
-              className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
-            >
-              {summaryLoading
-                ? "Summarizing…"
-                : summaryState?.summary
-                ? "Regenerate"
-                : "Summarize file"}
-            </button>
+            summaryState?.summary ? (
+              <Button
+                variant="icon"
+                size="xs"
+                loading={summaryLoading}
+                aria-label="Regenerate"
+                title="Regenerate file summary"
+                onClick={onRegenerateSummary}
+              >
+                <IconRefresh className="h-3 w-3" />
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="xs"
+                loading={summaryLoading}
+                onClick={onRegenerateSummary}
+              >
+                {summaryLoading ? "Summarizing…" : "Summarize"}
+              </Button>
+            )
           ) : isWalkthroughView && onRunWalkthrough ? (
-            <button
-              type="button"
-              disabled={walkthroughLoading}
-              onClick={() => onRunWalkthrough(walkthroughScope)}
-              className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
-            >
-              {walkthroughLoading ? "Mapping…" : walkthroughData ? "Refresh" : "Generate"}
-            </button>
+            walkthroughData ? (
+              <Button
+                variant="icon"
+                size="xs"
+                loading={walkthroughLoading}
+                aria-label="Refresh"
+                title="Refresh walkthrough"
+                onClick={() => onRunWalkthrough(walkthroughScope)}
+              >
+                <IconRefresh className="h-3 w-3" />
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="xs"
+                loading={walkthroughLoading}
+                onClick={() => onRunWalkthrough(walkthroughScope)}
+              >
+                {walkthroughLoading ? "Mapping…" : "Generate"}
+              </Button>
+            )
           ) : (
-            !isSummaryView && !isWalkthroughView && mode !== "ask" && onRunExplain && (
-              <button
-                type="button"
-                disabled={!selection || loading}
+            !isSummaryView &&
+            !isWalkthroughView &&
+            !isUsagesView &&
+            mode !== "ask" &&
+            onRunExplain &&
+            (payload && (hasSavedForMode || isCurrentModePayload) ? (
+              <Button
+                variant="icon"
+                size="xs"
+                loading={loading}
+                disabled={!selection}
+                aria-label={runButtonLabel}
+                title={runButtonLabel}
                 onClick={triggerPrimaryRun}
-                className="rounded-md bg-[var(--hw-accent)] px-3 py-1 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-50"
+              >
+                <IconRefresh className="h-3 w-3" />
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="xs"
+                loading={loading}
+                disabled={!selection}
+                onClick={triggerPrimaryRun}
               >
                 {runButtonLabel}
-              </button>
-            )
-          )}
-        </div>
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-slate-500">
-            {isSummaryView
-              ? "Concise Markdown overview of this file change."
-              : isWalkthroughView
-              ? "Synced step-by-step guide mapped to line numbers."
-              : `${activeTab.label}: ${activeTab.help}`}
-          </p>
-          {onDepthChange && (
-            <div
-              role="group"
-              aria-label="Reviewer depth"
-              className="inline-flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--hw-border)] bg-[var(--hw-subtle)] p-0.5 text-[10px] font-medium"
-            >
-              <button
-                type="button"
-                aria-pressed={depth === "guided"}
-                title="Guided (Junior-friendly): explains why patterns exist and highlights pitfalls"
-                onClick={() => onDepthChange("guided")}
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
-                  depth === "guided"
-                    ? "bg-[var(--hw-card)] text-[var(--hw-accent-text)] shadow-2xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <IconBook className="h-3 w-3" />
-                <span>Guided</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={depth === "senior"}
-                title="Senior (Terse): invariants, edge cases, concurrency, perf & security only"
-                onClick={() => onDepthChange("senior")}
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
-                  depth === "senior"
-                    ? "bg-[var(--hw-card)] text-[var(--hw-accent-text)] shadow-2xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <IconZap className="h-3 w-3" />
-                <span>Senior</span>
-              </button>
-            </div>
+              </Button>
+            ))
           )}
         </div>
       </div>
 
-      {isWalkthroughView ? (
+      {isUsagesView && usagesContent ? (
+        <div className="flex min-h-0 flex-1 flex-col bg-[var(--hw-canvas)]">{usagesContent}</div>
+      ) : isWalkthroughView ? (
         <div className="flex min-h-0 flex-1 flex-col bg-[var(--hw-canvas)]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-card)] px-3 py-2 text-[11px]">
             {onWalkthroughScopeChange && (
@@ -991,44 +1030,18 @@ export function ExplainDrawer({
           )}
         </div>
       ) : mode === "ask" ? (
-        <div className="flex min-h-0 flex-1 flex-col bg-slate-50/50">
-          {(askTotals || askSessionActive) && (
-            <div
-              data-testid="ask-session-bar"
-              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-1.5 text-[11px] text-slate-600"
-            >
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-slate-700">Total tokens</span>
-                {askTotals ? (
-                  <TokenUsageBadge testId="ask-total-token-usage" usage={askTotals} />
-                ) : (
-                  <span className="font-mono text-slate-400">—</span>
-                )}
-              </div>
-              {askSessionActive && (
-                <span
-                  data-testid="ask-session-active"
-                  title="Continuing the same CLI session until Clear or provider/model change"
-                  className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800"
-                >
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  Session active
-                </span>
-              )}
-            </div>
-          )}
-          <div className="shrink-0 px-4 pt-3">{snippetCard}</div>
-
+        <div className="flex min-h-0 flex-1 flex-col bg-[var(--hw-canvas)]">
           <div
             ref={chatScrollRef}
             data-testid="ask-chat-thread"
-            className="flex-1 space-y-3 overflow-y-auto px-4 py-3"
+            className="flex-1 space-y-2.5 overflow-y-auto p-3"
           >
+            {snippetCard}
             {askTurns.length === 0 && (
-              <div className="rounded-md border border-slate-200 bg-white p-4 text-xs text-slate-600">
+              <div className="rounded-lg border border-dashed border-[var(--hw-border-strong)] bg-[var(--hw-card)] p-3 text-xs text-[var(--hw-muted)]">
                 Ask anything about this code — e.g.{" "}
-                <span className="italic text-slate-800">"explain this regex anchor by anchor"</span> or{" "}
-                <span className="italic text-slate-800">"what edge cases can fail here?"</span>. Responses stream live with token counts.
+                <span className="italic text-[var(--hw-text)]">"explain this regex anchor by anchor"</span> or{" "}
+                <span className="italic text-[var(--hw-text)]">"what edge cases can fail here?"</span>. Responses stream live with token counts.
               </div>
             )}
 
@@ -1130,16 +1143,16 @@ export function ExplainDrawer({
               e.preventDefault();
               submitChatMessage();
             }}
-            className="shrink-0 border-t border-slate-200 bg-white p-3"
+            className="shrink-0 border-t border-[var(--hw-border)] bg-[var(--hw-chrome)] px-2.5 py-2"
           >
-            {onSendAskMessage && selection && !isAskStreaming && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
+            {onSendAskMessage && selection && !isAskStreaming && askTurns.length === 0 && (
+              <div className="mb-1.5 flex flex-wrap gap-1">
                 {SMART_REVIEW_PROMPTS.map((promptText) => (
                   <button
                     key={promptText}
                     type="button"
                     onClick={() => onSendAskMessage(promptText)}
-                    className="inline-flex items-center gap-1 rounded-full border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-slate-700 transition hover:border-[var(--hw-accent)] hover:bg-[var(--hw-accent-soft)] hover:text-[var(--hw-accent-text)]"
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--hw-text-secondary)] transition hover:border-[var(--hw-accent)] hover:bg-[var(--hw-accent-soft)] hover:text-[var(--hw-accent-text)]"
                   >
                     <IconComment className="h-3 w-3" />
                     <span>{promptText}</span>
@@ -1147,9 +1160,9 @@ export function ExplainDrawer({
                 ))}
               </div>
             )}
-            <div className="flex items-end gap-2">
+            <div className="flex items-center gap-1.5">
               <Textarea
-                rows={2}
+                rows={1}
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1158,43 +1171,60 @@ export function ExplainDrawer({
                     submitChatMessage();
                   }
                 }}
-                placeholder="Message AI about this snippet… (Enter to send, Shift+Enter for newline)"
+                placeholder="Ask AI about this code… (Enter to send)"
                 aria-label="Chat message"
-                className="min-h-[2.75rem] flex-1 resize-none px-3 py-2"
+                className="min-h-[30px] max-h-24 flex-1 resize-y px-2.5 py-1.5"
               />
-              <div className="flex shrink-0 flex-col gap-1">
-                {isAskStreaming && onStopAskChat ? (
-                  <button
-                    type="button"
-                    onClick={onStopAskChat}
-                    className="rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
-                  >
-                    Stop
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    disabled={!selection || !chatInput.trim() || isAskStreaming}
-                    className="rounded-md bg-[var(--hw-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--hw-accent-btn-text)] hover:bg-[var(--hw-accent-hover)] disabled:opacity-40"
-                  >
-                    Send
-                  </button>
-                )}
-                {askTurns.length > 0 && !isAskStreaming && onClearAskChat && (
-                  <button
-                    type="button"
-                    onClick={onClearAskChat}
-                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
+              {isAskStreaming && onStopAskChat ? (
+                <Button variant="danger" size="sm" onClick={onStopAskChat}>
+                  Stop
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={!selection || !chatInput.trim() || isAskStreaming}
+                >
+                  Send
+                </Button>
+              )}
+              {askTurns.length > 0 && !isAskStreaming && onClearAskChat && (
+                <Button variant="secondary" size="sm" onClick={onClearAskChat}>
+                  Clear
+                </Button>
+              )}
             </div>
           </form>
+          <div
+            data-testid="ask-session-bar"
+            className="flex h-[26px] shrink-0 items-center justify-between gap-2 border-t border-[var(--hw-border)] bg-[var(--hw-subtle)] px-3 font-mono text-[10.5px] text-[var(--hw-muted)]"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              {askSessionActive ? (
+                <span
+                  data-testid="ask-session-active"
+                  title="Continuing the same CLI session until Clear or provider/model change"
+                  className="inline-flex items-center gap-1 text-[var(--hw-success-text)]"
+                >
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  Session active
+                </span>
+              ) : (
+                <span>{pinned ? "Pinned" : "Auto-sync ON"}</span>
+              )}
+            </div>
+            <div className="shrink-0">
+              {askTotals ? (
+                <TokenUsageBadge testId="ask-total-token-usage" usage={askTotals} />
+              ) : (
+                <span>—</span>
+              )}
+            </div>
+          </div>
         </div>
       ) : (
-        <div className="flex-1 space-y-4 overflow-y-auto bg-slate-50/50 p-4">
+        <div className="flex-1 space-y-3 overflow-y-auto bg-[var(--hw-canvas)] p-3">
           {snippetCard}
 
           {!loading && !error && !payload && (

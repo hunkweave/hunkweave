@@ -9,8 +9,9 @@ import {
   TokenUsageBadge,
   type AnalysisWorkflowState,
 } from "../analysis/AnalysisProgressTree";
-import { HairlineProgress, Spinner } from "../ui";
-import { IconCheck, IconChevronDown, IconChevronRight } from "../ui/Icons";
+import type { SessionDeltaSummary } from "../../lib/versionDiff";
+import { Button, HairlineProgress, Spinner } from "../ui";
+import { IconCheck, IconChevronDown, IconChevronRight, IconX } from "../ui/Icons";
 
 export interface AppStatusBannersProps {
   closedByServer: boolean;
@@ -35,6 +36,11 @@ export interface AppStatusBannersProps {
   workingTreeChanged?: boolean;
   refreshing?: boolean;
   onRefresh?: () => void;
+  unresolvedNotesCount?: number;
+  verifyingFixes?: boolean;
+  onVerifyFixes?: () => void;
+  refreshDelta?: SessionDeltaSummary | null;
+  onDismissRefreshDelta?: () => void;
 }
 
 /** Status/error banners for live analysis progress, errors, missing plans, changed notes, and file watcher updates. */
@@ -61,6 +67,11 @@ export function AppStatusBanners({
   workingTreeChanged = false,
   refreshing = false,
   onRefresh,
+  unresolvedNotesCount = 0,
+  verifyingFixes = false,
+  onVerifyFixes,
+  refreshDelta = null,
+  onDismissRefreshDelta,
 }: AppStatusBannersProps) {
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const analysisAuthError = parseCliAuthError(analysisError);
@@ -76,7 +87,13 @@ export function AppStatusBanners({
   };
 
   const showBannerStrip =
-    closedByServer || workingTreeChanged || analysisRunning || analysisError || actionError || !plan;
+    closedByServer ||
+    workingTreeChanged ||
+    Boolean(refreshDelta) ||
+    analysisRunning ||
+    analysisError ||
+    actionError ||
+    !plan;
 
   return (
     <>
@@ -98,19 +115,80 @@ export function AppStatusBanners({
             <div
               role="status"
               data-testid="working-tree-changed-banner"
-              className="flex items-center gap-3 bg-amber-50/90 px-4 py-1.5 text-amber-900"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hw-warning-border)] bg-[var(--hw-warning-bg)] px-4 py-1.5 text-[var(--hw-warning-text)]"
             >
               <span className="min-w-0 flex-1">
-                Working tree changed on disk since this diff was collected.
+                <strong>Working tree changed on disk</strong>
+                {unresolvedNotesCount > 0
+                  ? ` — ${unresolvedNotesCount} unresolved note${unresolvedNotesCount === 1 ? "" : "s"}. Create a verification version to keep comparison history, or refresh in place.`
+                  : " since this diff was collected."}
               </span>
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={refreshing}
-                className="rounded border border-amber-300 bg-white px-2.5 py-0.5 font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
-              >
-                {refreshing ? "Refreshing…" : "Refresh diff"}
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onVerifyFixes && unresolvedNotesCount > 0 && (
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    loading={verifyingFixes}
+                    disabled={refreshing}
+                    onClick={onVerifyFixes}
+                  >
+                    {verifyingFixes ? "Creating v2…" : "Verify fixes (New version)"}
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  loading={refreshing}
+                  disabled={verifyingFixes}
+                  onClick={onRefresh}
+                >
+                  {refreshing ? "Refreshing…" : "Refresh diff"}
+                </Button>
+              </div>
+            </div>
+          )}
+          {!workingTreeChanged && refreshDelta && (
+            <div
+              role="status"
+              data-testid="refresh-delta-banner"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] px-4 py-1.5 text-[var(--hw-success-text)]"
+            >
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <strong>Refreshed diff:</strong>
+                {refreshDelta.changedFiles === 0 ? (
+                  <span>No code changes detected since previous snapshot.</span>
+                ) : (
+                  <span className="font-mono tabular-nums">
+                    {refreshDelta.changedFiles} file{refreshDelta.changedFiles === 1 ? "" : "s"} ·{" "}
+                    {refreshDelta.modifiedHunks} modified, {refreshDelta.addedHunks} added,{" "}
+                    {refreshDelta.removedHunks} removed hunk
+                    {refreshDelta.modifiedHunks + refreshDelta.addedHunks + refreshDelta.removedHunks === 1
+                      ? ""
+                      : "s"}
+                    {refreshDelta.impactedNotesCount > 0
+                      ? ` · ${refreshDelta.impactedNotesCount} note${refreshDelta.impactedNotesCount === 1 ? "" : "s"} impacted`
+                      : ""}
+                  </span>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {refreshDelta.impactedNotesCount > 0 && (
+                  <Button variant="secondary" size="xs" onClick={onOpenNotes}>
+                    Review notes
+                  </Button>
+                )}
+                {onDismissRefreshDelta && (
+                  <Button
+                    variant="icon"
+                    size="xs"
+                    aria-label="Dismiss refresh summary"
+                    title="Dismiss"
+                    onClick={onDismissRefreshDelta}
+                  >
+                    <IconX className="h-3 w-3" />
+                  </Button>
+                )}
+              </div>
             </div>
           )}
           {analysisRunning && (

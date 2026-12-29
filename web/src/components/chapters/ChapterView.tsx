@@ -59,6 +59,7 @@ function isLiveWorkingTreeRange(rangeLabel: string): boolean {
 }
 import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReviewContext";
 import type { FunctionExplainRequest } from "../../lib/functionExplain";
+import type { OpenUsagesArgs } from "../../hooks/useUsagesPanel";
 
 export interface ChapterViewProps {
   reviewId?: string;
@@ -126,6 +127,14 @@ export interface ChapterViewProps {
     filePath: string,
     symbol: string
   ) => Promise<SymbolCallSites>;
+  onOpenUsages?: (args: OpenUsagesArgs) => void;
+  inlineUsages?: {
+    repoId: string | null;
+    filePath: string;
+    hunkId: string | null;
+    line: number;
+    node: ReactNode;
+  } | null;
   walkthroughTarget?: { repoId: string; filePath: string } | null;
   walkthroughSteps?: WalkthroughStep[];
   activeWalkthroughStepId?: string | null;
@@ -836,6 +845,8 @@ export function ChapterView(props: ChapterViewProps) {
                       onOpenDefinitionTarget={props.onOpenDefinitionTarget}
                       onOpenIdeLocation={props.onOpenIdeLocation}
                       onLookupCallSites={props.onLookupCallSites}
+                      onOpenUsages={props.onOpenUsages}
+                      inlineUsages={props.inlineUsages}
                       resolveSymbolContext={props.resolveSymbolContext}
                       onJumpToReviewHunk={props.onJumpToReviewHunk}
                       onMicroExplain={props.onMicroExplain}
@@ -902,6 +913,8 @@ export function ChapterView(props: ChapterViewProps) {
                             onLoadFileContext={props.onLoadFileContext}
                             onLoadFullDiff={props.onLoadFullDiff}
                             onLookupCallSites={props.onLookupCallSites}
+                            onOpenUsages={props.onOpenUsages}
+                            inlineUsages={props.inlineUsages}
                             walkthroughSteps={
                               props.walkthroughTarget &&
                               props.walkthroughTarget.repoId === file.repo_id &&

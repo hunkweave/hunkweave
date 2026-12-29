@@ -1,7 +1,7 @@
 import logoUrl from "../../assets/logo.png?inline";
 import type { ReviewVersionLink, SessionResponse } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
-import { Button, Spinner } from "../ui";
+import { Button, Select, Spinner } from "../ui";
 import {
   IconCheck,
   IconColumns,
@@ -20,6 +20,7 @@ import {
 } from "../ui/Icons";
 
 export interface CockpitHeaderProps {
+  currentReviewId?: string;
   title: string;
   repos: SessionResponse["ledger"]["repos"];
   sidebarOpen: boolean;
@@ -69,6 +70,7 @@ export interface CockpitHeaderProps {
 
 /** Compact single-row navigation bar, coverage progress, diff layout toggles, map toggle, and settings drawer trigger. */
 export function CockpitHeader({
+  currentReviewId = "current",
   title,
   repos,
   sidebarOpen,
@@ -213,51 +215,63 @@ export function CockpitHeader({
             <IconX className="h-3 w-3" />
           </button>
         )}
-        {verificationParent && (
-          <button
-            type="button"
-            onClick={() => navigateReview(verificationParent.review_id)}
-            className="shrink-0 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
-            title={`Open original review: ${verificationParent.title}`}
-          >
-            View original
-          </button>
-        )}
-        {verificationVersions.map((version, idx) => {
-          const suffix = verificationVersions.length > 1 ? ` ${idx + 1}` : "";
+        {(verificationParent || verificationVersions.length > 0) && (() => {
+          const versionOptions = verificationParent
+            ? [
+                {
+                  value: verificationParent.review_id,
+                  label: "v1 · Original",
+                  detail: verificationParent.title,
+                },
+                {
+                  value: currentReviewId,
+                  label: "v2 · Verification (current)",
+                  detail: title,
+                },
+              ]
+            : [
+                {
+                  value: currentReviewId,
+                  label: "v1 · Original (current)",
+                  detail: title,
+                },
+                ...verificationVersions.map((v, idx) => ({
+                  value: v.review_id,
+                  label: `v${idx + 2} · Verification${verificationVersions.length > 1 ? ` ${idx + 1}` : ""}`,
+                  detail: v.title,
+                })),
+              ];
+          const compareTargetId = verificationParent
+            ? verificationParent.review_id
+            : verificationVersions[verificationVersions.length - 1]?.review_id;
           return (
-            <span key={version.review_id} className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={() => navigateReview(version.review_id)}
-                className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
-                title={`Open verification review: ${version.title}`}
-              >
-                {`View verification${suffix}`}
-              </button>
-              {onCompareVersion && (
-                <button
-                  type="button"
-                  onClick={() => onCompareVersion(version.review_id)}
-                  className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
-                  title={`Compare with verification review: ${version.title}`}
+            <div className="flex shrink-0 items-center gap-1.5 pl-1">
+              <Select
+                size="xs"
+                ariaLabel="Review version"
+                value={currentReviewId}
+                options={versionOptions}
+                onChange={(nextId) => {
+                  if (nextId !== currentReviewId) navigateReview(nextId);
+                }}
+              />
+              {onCompareVersion && compareTargetId && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  aria-label={verificationParent ? "Compare original" : "Compare"}
+                  title="Compare versions with inline before/after diffs"
+                  onClick={() => onCompareVersion(compareTargetId)}
+                  className="border-[var(--hw-accent)]/40 bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)] hover:border-[var(--hw-accent)]"
                 >
-                  {`Compare${suffix}`}
-                </button>
+                  {verificationParent
+                    ? "Compare v1 → v2"
+                    : `Compare${verificationVersions.length > 1 ? ` v${verificationVersions.length + 1}` : ""}`}
+                </Button>
               )}
-            </span>
+            </div>
           );
-        })}
-        {verificationParent && onCompareVersion && (
-          <button
-            type="button"
-            onClick={() => onCompareVersion(verificationParent.review_id)}
-            className="shrink-0 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
-            title={`Compare with original review: ${verificationParent.title}`}
-          >
-            Compare original
-          </button>
-        )}
+        })()}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">

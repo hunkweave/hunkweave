@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   buildContinuousFileRows,
   buildFileMinimapModel,
@@ -25,10 +25,16 @@ import type { MicroExplainFn, SymbolReviewContext } from "../../lib/symbolReview
 import { resolveCodeTokenAtPoint } from "../../lib/codeHitTest";
 import { copyTextToClipboard } from "../../lib/clipboard";
 import type { ExplainSelectionContext } from "../explain/ExplainDrawer";
-import { IconCrosshair, IconX } from "../ui/Icons";
 import { CodeIntelPopover } from "./CodeIntelPopover";
 import { HunkNotesSection } from "./HunkNotesSection";
 import { PeekDefinitionCard } from "./PeekDefinitionCard";
+import {
+  UsagesPanel,
+  buildUsageItemsFromBlast,
+  buildUsageItemsFromIde,
+  type UsagesFilter,
+} from "./UsagesPanel";
+import type { OpenUsagesArgs } from "../../hooks/useUsagesPanel";
 import { RibbonDiffView, type RibbonHunkMarker } from "./RibbonDiffView";
 import { SelectionActionToolbar } from "./SelectionActionToolbar";
 import { lineOfNode, useNearViewport } from "./diffCodeRender";
@@ -70,6 +76,14 @@ export interface FileRibbonDiffViewProps {
   onOpenDefinitionTarget?: (target: IdeDefinitionTarget) => void;
   onOpenIdeLocation?: (repoRoot: string, relPath: string, line: number, col?: number) => void;
   onLookupCallSites?: (repoId: string, filePath: string, symbol: string) => Promise<SymbolCallSites>;
+  onOpenUsages?: (args: OpenUsagesArgs) => void;
+  inlineUsages?: {
+    repoId: string | null;
+    filePath: string;
+    hunkId: string | null;
+    line: number;
+    node: ReactNode;
+  } | null;
   resolveSymbolContext?: (hover: IdeHoverResponse | null, symbolWord: string) => SymbolReviewContext | null;
   onJumpToReviewHunk?: (hunkId: string) => void;
   onMicroExplain?: MicroExplainFn;
@@ -123,6 +137,8 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   onOpenDefinitionTarget,
   onOpenIdeLocation,
   onLookupCallSites,
+  onOpenUsages,
+  inlineUsages,
   resolveSymbolContext,
   onJumpToReviewHunk,
   onMicroExplain,
@@ -168,6 +184,9 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
   const [blastSymbolLabel, setBlastSymbolLabel] = useState<string | null>(null);
   const [blastIdeRefs, setBlastIdeRefs] = useState<IdeReferencesResponse | null>(null);
   const [blastServerData, setBlastServerData] = useState<SymbolCallSites | null>(null);
+  const [blastFilter, setBlastFilter] = useState<UsagesFilter>("all");
+  const [blastSearch, setBlastSearch] = useState("");
+  const [blastSelectedId, setBlastSelectedId] = useState<string | null>(null);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverSeqRef = useRef(0);
@@ -271,11 +290,27 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
 
   const triggerBlast = (line: number, column: number, word: string) => {
     setIntelPopover(null);
+    if (onOpenUsages) {
+      const ownerHunk = hunks.find((h) => h.new_start <= line && hunkEndLine(h) >= line) ?? null;
+      onOpenUsages({
+        repoId: file.repo_id,
+        repoRoot,
+        filePath: file.rel_path,
+        hunkId: ownerHunk?.id ?? null,
+        line,
+        column,
+        symbol: word,
+      });
+      return;
+    }
     setBlastSymbolLabel(word);
     setBlastOpen(true);
     setBlastLoading(true);
     setBlastIdeRefs(null);
     setBlastServerData(null);
+    setBlastFilter("all");
+    setBlastSearch("");
+    setBlastSelectedId(null);
     if (repoRoot && onRequestReferences) {
       onRequestReferences(repoRoot, file.rel_path, line, column).then(
         (res) => {
@@ -659,78 +694,47 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
             </div>
           )}
 
-          {blastOpen && (
-            <div
-              role="region"
-              data-testid="blast-radius-panel"
-              aria-label="Blast radius call sites"
-              className="border-t border-[var(--hw-border-strong)] bg-[var(--hw-card)]"
-            >
-              <div className="flex items-center justify-between border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-3 py-1.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <IconCrosshair className="h-3.5 w-3.5 shrink-0 text-[var(--hw-accent-text)]" />
-                  <span className="truncate font-mono text-[11px] font-semibold text-slate-900">
-                    {blastIdeRefs?.symbol || blastServerData?.symbol || blastSymbolLabel || "Usages"}
-                  </span>
-                  {blastIdeRefs && (
-                    <span className="shrink-0 rounded-full bg-[var(--hw-accent-soft)] px-1.5 py-0 text-[9px] font-semibold uppercase text-[var(--hw-accent-text)]">
-                      IDE semantic
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  aria-label="Close blast radius"
-                  onClick={() => setBlastOpen(false)}
-                  className="inline-flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
-                >
-                  <IconX className="h-3 w-3" />
-                </button>
+          {inlineUsages &&
+            inlineUsages.filePath === file.rel_path &&
+            (inlineUsages.repoId === null || inlineUsages.repoId === file.repo_id) && (
+              <div className="border-t border-[var(--hw-border)] bg-[var(--hw-canvas)] p-2">
+                {inlineUsages.node}
               </div>
-              <div className="max-h-56 space-y-1.5 overflow-y-auto p-2.5 text-[11px]">
-                {blastLoading && <p className="text-slate-500">Scanning repository references…</p>}
-                {!blastLoading && blastIdeRefs && (
-                  blastIdeRefs.references.length === 0 ? (
-                    <p className="text-slate-500">No references found in project scope.</p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {blastIdeRefs.references.map((ref, idx) => (
-                        <li key={`${ref.absPath}:${ref.line}:${idx}`}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenDefinitionTarget?.({
-                                repoRelPath: ref.repoRelPath,
-                                absPath: ref.absPath,
-                                line: ref.line,
-                                column: ref.column,
-                              })
-                            }
-                            className="w-full rounded border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-1.5 text-left transition hover:border-[var(--hw-accent)]"
-                          >
-                            <div className="truncate font-mono text-[10px] font-medium text-slate-800">
-                              {ref.repoRelPath || ref.absPath}:{ref.line}
-                            </div>
-                            <code className="mt-0.5 block truncate font-mono text-[10px] text-slate-600">{ref.snippet}</code>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )
-                )}
-                {!blastLoading && !blastIdeRefs && blastServerData && (
-                  <ul className="space-y-1">
-                    {blastServerData.callers.map((c, idx) => (
-                      <li key={`${c.rel_path}:${c.line}:${idx}`} className="rounded border border-[var(--hw-border)] bg-[var(--hw-canvas)] p-1.5">
-                        <div className="truncate font-mono text-[10px] font-medium text-slate-800">{c.rel_path}:{c.line}</div>
-                        <code className="mt-0.5 block truncate font-mono text-[10px] text-slate-600">{c.snippet}</code>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+            )}
+
+          {!onOpenUsages && blastOpen && (() => {
+            const localMatches = blastIdeRefs
+              ? buildUsageItemsFromIde(blastIdeRefs, [file], file.repo_id)
+              : blastServerData
+              ? buildUsageItemsFromBlast(blastServerData, [file], file.repo_id)
+              : [];
+            return (
+              <div className="border-t border-[var(--hw-border)] bg-[var(--hw-canvas)] p-2">
+                <UsagesPanel
+                  symbol={blastIdeRefs?.symbol || blastServerData?.symbol || blastSymbolLabel || "Usages"}
+                  source={blastIdeRefs ? "ide" : "ast"}
+                  placement="inline"
+                  loading={blastLoading}
+                  error={null}
+                  truncated={
+                    blastIdeRefs
+                      ? Boolean(blastIdeRefs.truncated)
+                      : Boolean(blastServerData?.truncated)
+                  }
+                  matches={localMatches}
+                  filter={blastFilter}
+                  search={blastSearch}
+                  selectedId={blastSelectedId ?? localMatches[0]?.id ?? null}
+                  onFilterChange={setBlastFilter}
+                  onSearchChange={setBlastSearch}
+                  onSelectMatch={setBlastSelectedId}
+                  onJumpToDiff={onJumpToReviewHunk}
+                  onOpenTarget={onOpenDefinitionTarget}
+                  onClose={() => setBlastOpen(false)}
+                />
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {intelPopover && (
             <CodeIntelPopover

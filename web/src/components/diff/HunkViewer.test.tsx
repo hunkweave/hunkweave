@@ -858,11 +858,11 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Blast radius" }));
+    fireEvent.click(screen.getByRole("button", { name: "Usages" }));
     expect(await screen.findByText("IDE semantic")).toBeInTheDocument();
     expect(onLookupCallSites).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: /src\/routes\.rs:42/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Open in IDE" }));
     expect(onOpenDefinitionTarget).toHaveBeenCalledWith({
       repoRelPath: "src/routes.rs",
       absPath: "/repo/src/routes.rs",
@@ -953,7 +953,7 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
         await Promise.resolve();
       });
       expect(screen.getByTestId("blast-radius-panel")).toBeInTheDocument();
-      expect(screen.getByText("src/main.rs:88")).toBeInTheDocument();
+      expect(screen.getAllByText("src/main.rs:88").length).toBeGreaterThanOrEqual(1);
 
       document.caretRangeFromPoint = origCaret;
     } finally {

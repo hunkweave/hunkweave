@@ -750,19 +750,19 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
           json: async () => ({ ...changedNote, resolved }),
         });
       }
-      return Promise.resolve({ ok: true, json: async () => verification });
+      return Promise.resolve({ ok: true, json: async () => structuredClone(verification) });
     });
     vi.stubGlobal("fetch", fetchMock);
     const onNavigateReview = vi.fn();
     const api = makeMockApi(source);
     render(<App api={api} onNavigateReview={onNavigateReview} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "View verification" }));
+    fireEvent.click(await screen.findByRole("combobox", { name: "Review version" }));
+    fireEvent.click(await screen.findByRole("option", { name: /v2 · Verification/i }));
     expect(onNavigateReview).toHaveBeenCalledWith("rv-verification");
     fireEvent.click(screen.getByRole("button", { name: "Compare" }));
 
     expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
-    expect(screen.getByText("1 added · 1 removed · 3 unchanged")).toBeTruthy();
     const updatedNote = screen.getByText("Updated · src/auth.rs:22").closest("li");
     expect(updatedNote).toHaveTextContent("Original: Original note text");
     expect(updatedNote).toHaveTextContent("Verification: Verification note text");
@@ -771,17 +771,18 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     expect(updatedNote).toHaveTextContent("Original severity: blocker");
     expect(updatedNote).toHaveTextContent("Verification severity: low");
     expect(screen.getAllByText("Matched by hunk ID")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("tab", { name: /Changed Code/i }));
     const hunkChanges = screen.getByRole("region", { name: "Hunk changes" });
-    fireEvent.click(within(hunkChanges).getAllByText("Preview hunk")[0]);
-    expect(within(hunkChanges).getByText("+added_line();")).toBeInTheDocument();
-    fireEvent.click(within(hunkChanges).getAllByText("Preview hunk")[1]);
-    expect(within(hunkChanges).getByText("-removed_line();")).toBeInTheDocument();
+    expect(hunkChanges).toHaveTextContent("1 modified · 0 added · 0 removed · 3 unchanged");
+    expect(within(hunkChanges).getByText("added_line();")).toBeInTheDocument();
+    expect(within(hunkChanges).getByText("removed_line();")).toBeInTheDocument();
     fireEvent.click(within(hunkChanges).getByRole("button", { name: "Open in verification" }));
     expect(onNavigateReview).toHaveBeenLastCalledWith("rv-verification", "h-new");
     expect(screen.queryByRole("dialog", { name: "Verification comparison" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Compare" }));
     expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: /Changed Code/i }));
     fireEvent.click(within(screen.getByRole("region", { name: "Hunk changes" })).getByRole("button", { name: "Open in original" }));
     expect(onNavigateReview).toHaveBeenLastCalledWith("rv-verification", "h-new");
     expect(screen.queryByRole("dialog", { name: "Verification comparison" })).not.toBeInTheDocument();
@@ -860,7 +861,8 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     render(<App api={api} onNavigateReview={onNavigateReview} />);
 
     await screen.findByTestId("coverage-counter");
-    fireEvent.click(screen.getByRole("button", { name: "View original" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Review version" }));
+    fireEvent.click(await screen.findByRole("option", { name: /v1 · Original/i }));
     expect(onNavigateReview).toHaveBeenCalledWith(source.review_id);
     fireEvent.click(screen.getByRole("button", { name: "Compare original" }));
     expect(await screen.findByRole("dialog", { name: "Verification comparison" })).toBeTruthy();
@@ -869,6 +871,7 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
       expect(api.updateNote).toHaveBeenCalledWith("note-changed-1", { resolved: true });
       expect(screen.getByText("Verified")).toBeTruthy();
     });
+    fireEvent.click(screen.getByRole("tab", { name: /Changed Code/i }));
     fireEvent.click(within(screen.getByRole("region", { name: "Hunk changes" })).getByRole("button", { name: "Open in original" }));
 
     expect(onNavigateReview).toHaveBeenCalledWith(source.review_id, "h-removed");
@@ -2162,5 +2165,131 @@ describe("App per-review session", () => {
 
     fireEvent.click(within(alert).getByRole("button", { name: "Switch provider" }));
     expect(await screen.findByTestId("settings-drawer")).toBeInTheDocument();
+  });
+
+  it("shows refresh delta summary after Refresh diff and Verify fixes CTA when unresolved notes exist", async () => {
+    const initial = makeFixtureSession();
+    const refreshed = structuredClone(initial);
+    refreshed.revision = initial.revision + 1;
+    refreshed.ledger.files[0].hunks[0] = {
+      ...refreshed.ledger.files[0].hunks[0],
+      content_hash: "ch-after-fix",
+      lines: [" fn verify(tok: &str) -> bool {", "+    !tok.is_empty()", " }"],
+    };
+    const watchReview = vi.fn().mockResolvedValue({ revision: initial.revision, changed: true });
+    const api = { ...makeMockApi(initial), watchReview };
+    vi.mocked(api.getSession)
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValue(refreshed);
+    vi.mocked(api.previewVerificationVersion).mockResolvedValue({
+      preview: {
+        repos: [],
+        send: { files: 1, hunks: 1, lines: 1, approx_tokens: 10 },
+        commit_subjects: 0,
+        spec_names: [],
+        pr_specs: 0,
+        fingerprint: "fp-verify-1",
+      },
+      title: "Verification",
+      strategy: "none",
+    } as never);
+    vi.mocked(api.startVerificationVersion).mockResolvedValue({ review_id: "rv-next-2" });
+    const onNavigateReview = vi.fn();
+
+    render(<App api={api} onNavigateReview={onNavigateReview} />);
+    await screen.findByTestId("coverage-counter");
+    fireEvent(window, new Event("focus"));
+
+    const banner = await screen.findByTestId("working-tree-changed-banner");
+    expect(within(banner).getByRole("button", { name: /Verify fixes/i })).toBeInTheDocument();
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Refresh diff" }));
+    const deltaBanner = await screen.findByTestId("refresh-delta-banner");
+    expect(deltaBanner).toHaveTextContent(/1 modified/i);
+    fireEvent.click(within(deltaBanner).getByRole("button", { name: /Dismiss/i }));
+    await waitFor(() => expect(screen.queryByTestId("refresh-delta-banner")).toBeNull());
+
+    // Trigger changed banner again with refreshed revision and start verification directly
+    watchReview.mockResolvedValue({ revision: refreshed.revision, changed: true });
+    fireEvent(window, new Event("focus"));
+    const banner2 = await screen.findByTestId("working-tree-changed-banner");
+    fireEvent.click(within(banner2).getByRole("button", { name: /Verify fixes/i }));
+    await waitFor(() => {
+      expect(api.startVerificationVersion).toHaveBeenCalledWith("fp-verify-1");
+      expect(onNavigateReview).toHaveBeenCalledWith("rv-next-2");
+    });
+  });
+
+  it("auto-syncs AI Dock target when switching files in Focus Mode and honors Pin", async () => {
+    const base = makeFixtureSession();
+    const api = makeMockApi(base);
+    render(<App api={api} />);
+    await screen.findByTestId("coverage-counter");
+
+    // Open AI Dock (Summary tab defaults to first file: auth.rs)
+    fireEvent.click(screen.getByRole("button", { name: "Toggle AI dock" }));
+    const dockHeader = await screen.findByRole("button", { name: "Pin AI dock" });
+    expect(dockHeader).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "auth.rs" })).toBeInTheDocument();
+
+    // Enter Focus Mode and step to next file (routes.rs)
+    fireEvent.click(screen.getByTestId("focus-review-toggle"));
+    await screen.findByTestId("focus-review-view");
+    fireEvent.click(screen.getByTestId("focus-next-any"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "routes.rs" })).toBeInTheDocument();
+    });
+
+    // Pin dock to routes.rs and navigate back -> stays on routes.rs
+    fireEvent.click(screen.getByRole("button", { name: "Pin AI dock" }));
+    expect(await screen.findByText("Pinned")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("focus-prev-any"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "routes.rs" })).toBeInTheDocument();
+    });
+
+    // Unpin resumes syncing to current file (auth.rs)
+    fireEvent.click(screen.getByRole("button", { name: "Unpin AI dock" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "auth.rs" })).toBeInTheDocument();
+    });
+  });
+
+  it("transitions Hybrid Usages smoothly across inline, right AI dock, and bottom drawer", async () => {
+    const base = makeFixtureSession();
+    const getCallSites = vi.fn().mockResolvedValue({
+      symbol: "verify",
+      total_callers: 2,
+      outside_diff_count: 1,
+      truncated: false,
+      callers: [
+        { rel_path: "src/auth.rs", line: 12, in_diff: true, snippet: "verify(tok)" },
+        { rel_path: "src/routes.rs", line: 44, in_diff: false, snippet: "verify(req)" },
+      ],
+    });
+    const api = { ...makeMockApi(base), getCallSites };
+
+    render(<App api={api} />);
+    await screen.findByTestId("coverage-counter");
+
+    // Open Usages inline from first hunk
+    fireEvent.click(screen.getAllByRole("button", { name: "Usages" })[0]);
+    const inlinePanel = await screen.findByTestId("blast-radius-panel");
+    expect(inlinePanel).toBeInTheDocument();
+
+    // Pop out to right AI dock tab
+    fireEvent.click(within(inlinePanel).getByRole("button", { name: "Dock usages right" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Usages", pressed: true })).toBeInTheDocument();
+    });
+
+    // Switch to bottom drawer
+    fireEvent.click(screen.getByRole("button", { name: "Dock usages bottom" }));
+    expect(await screen.findByTestId("bottom-usages-drawer")).toBeInTheDocument();
+
+    // Snap back inline
+    fireEvent.click(within(screen.getByTestId("bottom-usages-drawer")).getByRole("button", { name: "Inline" }));
+    await waitFor(() => expect(screen.queryByTestId("bottom-usages-drawer")).toBeNull());
+    expect(screen.getByTestId("blast-radius-panel")).toBeInTheDocument();
   });
 });

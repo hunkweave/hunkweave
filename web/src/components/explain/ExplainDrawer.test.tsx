@@ -356,8 +356,10 @@ describe("ExplainDrawer security and resize invariants", () => {
     expect(screen.queryByLabelText("Explain provider")).toBeNull();
     expect(screen.queryByLabelText("Model")).toBeNull();
 
-    // Selected snippet starts expanded and toggles closed/open.
+    // Selected snippet starts collapsed in Wave 4 compact layout and toggles open/closed.
     const snippetToggle = screen.getByRole("button", { name: /Selected Snippet \(1 line\)/i });
+    expect(snippetToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(snippetToggle);
     expect(snippetToggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(snippetToggle);
     expect(snippetToggle).toHaveAttribute("aria-expanded", "false");
@@ -579,5 +581,41 @@ describe("ExplainDrawer security and resize invariants", () => {
     expect(screen.getByTestId("function-explain-markdown")).toHaveTextContent(
       "Plain fallback explanation."
     );
+  });
+
+  it("supports Pin AI dock toggle and docked Usages tab", () => {
+    const onTogglePin = vi.fn();
+    const onSelectUsagesPanel = vi.fn();
+
+    render(
+      <ExplainDrawer
+        open={true}
+        docked={true}
+        activePanel="usages"
+        pinned={true}
+        onTogglePin={onTogglePin}
+        usagesCount={7}
+        onSelectUsagesPanel={onSelectUsagesPanel}
+        usagesContent={<div data-testid="docked-usages-body">Usages content</div>}
+        selection={baseSelection}
+        mode="auto"
+        loading={false}
+        error={null}
+        payload={null}
+        onModeChange={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("Pinned")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Unpin AI dock" }));
+    expect(onTogglePin).toHaveBeenCalledTimes(1);
+
+    const usagesTab = screen.getByRole("button", { name: "Usages" });
+    expect(usagesTab).toHaveAttribute("aria-pressed", "true");
+    expect(usagesTab).toHaveTextContent("Usages (7)");
+    expect(screen.getByTestId("docked-usages-body")).toBeInTheDocument();
+    fireEvent.click(usagesTab);
+    expect(onSelectUsagesPanel).toHaveBeenCalledTimes(1);
   });
 });

@@ -38,6 +38,7 @@ import { ChapterView } from "./components/chapters/ChapterView";
 import type { DiffViewMode } from "./components/diff/HunkViewer";
 import { CodeIntelPopover } from "./components/diff/CodeIntelPopover";
 import { PeekDefinitionCard } from "./components/diff/PeekDefinitionCard";
+import { UsagesPanel } from "./components/diff/UsagesPanel";
 import { renderCodeContent } from "./components/diff/diffCodeRender";
 import { resolveCodeTokenAtPoint } from "./lib/codeHitTest";
 import {
@@ -50,6 +51,7 @@ import type { ViewSettings } from "./components/layout/SettingsDrawer";
 import { Dialog, Disclosure } from "./components/ui";
 import type { CommandPaletteItem } from "./components/layout/CommandPalette";
 import { buildPrReviewDigest } from "./lib/prDigest";
+import { computeSessionDelta, type SessionDeltaSummary } from "./lib/versionDiff";
 import { readPref, writePref } from "./lib/prefs";
 import { highlightLinesSync } from "./lib/shiki";
 import { useShikiHighlight } from "./hooks/useShikiHighlight";
@@ -97,6 +99,7 @@ import { useAnalysisStream, formatProgressLabel, runTargetLabel } from "./hooks/
 import { useCodeIntelligence } from "./hooks/useCodeIntelligence";
 import { useExplainAndChat } from "./hooks/useExplainAndChat";
 import { useFileSummaries } from "./hooks/useFileSummaries";
+import { useUsagesPanel, type OpenUsagesArgs } from "./hooks/useUsagesPanel";
 import {
   computeHiddenLines,
   countFoldedVisibleLines,
@@ -213,7 +216,17 @@ export function App({
     const raw = Number(readPref("aiDockWidth") ?? "430");
     return Number.isFinite(raw) ? Math.min(680, Math.max(280, Math.round(raw))) : 430;
   });
-  const [manualDockTab, setManualDockTab] = useState<"summary" | "walkthrough" | null>(null);
+  const [manualDockTab, setManualDockTab] = useState<"summary" | "walkthrough" | "usages" | null>(null);
+  const [dockPinned, setDockPinned] = useState(false);
+  const [dockPinnedTarget, setDockPinnedTarget] = useState<{
+    repoId: string;
+    filePath: string;
+  } | null>(null);
+  const prevActiveFileKeyRef = useRef<string | null>(null);
+  const prevSessionRef = useRef<SessionResponse | null>(null);
+  prevSessionRef.current = session;
+  const [refreshDelta, setRefreshDelta] = useState<SessionDeltaSummary | null>(null);
+  const [verifyingFixes, setVerifyingFixes] = useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
   const [walkthroughScope, setWalkthroughScope] = useState<"full" | "diff">("full");
   const [walkthroughCache, setWalkthroughCache] = useState<Record<string, WalkthroughResponse>>({});
@@ -316,6 +329,7 @@ export function App({
     askSessionActive,
     syncRuntimeFromSession,
     openExplain,
+    syncExplainSelection,
     runExplain,
     closeExplain,
     sendAskMessage,
@@ -356,6 +370,19 @@ export function App({
     requestDefinition: requestIdeDefinition,
     requestReferences: requestIdeReferences,
   } = useCodeIntelligence({ api, revision: session?.revision ?? 0 });
+
+  const usages = useUsagesPanel({
+    api,
+    ledgerFiles: session?.ledger.files ?? [],
+    ideReferencesSupported: ideCapabilities.references,
+    requestIdeReferences,
+  });
+  const handleOpenUsages = useCallback(
+    (args: OpenUsagesArgs) => {
+      void usages.openUsages(args);
+    },
+    [usages.openUsages]
+  );
 
   const openIdeLocation = useCallback(
     (repoRoot: string, relPath: string, line: number, col?: number) => {
@@ -475,11 +502,11 @@ export function App({
   const loadSeqRef = useRef(0);
   const sessionLoadedRef = useRef(false);
   const reloadErrorRef = useRef<string | null>(null);
-  const loadSession = useCallback(async () => {
+  const loadSession = useCallback(async (): Promise<SessionResponse | null> => {
     const seq = ++loadSeqRef.current;
     try {
       const resp = await api.getSession();
-      if (seq !== loadSeqRef.current) return;
+      if (seq !== loadSeqRef.current) return null;
       applySession(resp);
       sessionLoadedRef.current = true;
       setWorkingTreeChanged(false);
@@ -489,17 +516,21 @@ export function App({
       const reloadError = reloadErrorRef.current;
       reloadErrorRef.current = null;
       if (reloadError !== null) setActionError((prev) => (prev === reloadError ? null : prev));
+      return resp;
     } catch (err) {
-      if (seq !== loadSeqRef.current) return;
+      if (seq !== loadSeqRef.current) return null;
       const message = err instanceof Error ? err.message : "Failed to load session";
       // Once the cockpit is up, a failed background reload must not replace it.
       if (sessionLoadedRef.current) {
         reloadErrorRef.current = message;
         setActionError(message);
       } else setLoadError(message);
+      return null;
     }
   }, [api, applySession]);
-  loadSessionRef.current = loadSession;
+  loadSessionRef.current = async () => {
+    await loadSession();
+  };
 
   useEffect(() => {
     void loadSession();
@@ -514,9 +545,15 @@ export function App({
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     setActionError(null);
+    const prev = prevSessionRef.current;
     try {
       await api.refreshReview();
-      await loadSession();
+      const next = await loadSession();
+      if (prev && next && prev.review_id === next.review_id) {
+        setRefreshDelta(computeSessionDelta(prev, next));
+      } else {
+        setRefreshDelta(null);
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to refresh the review");
     } finally {
@@ -662,6 +699,62 @@ export function App({
     [focusItems, reviewedHashes]
   );
   const activeFileKey = activeFile ? fileKey(activeFile.repo_id, activeFile.rel_path) : null;
+
+  // NR-008: Keep AI Dock synced to the active open file unless explicitly pinned.
+  useEffect(() => {
+    if (prevActiveFileKeyRef.current === null) {
+      prevActiveFileKeyRef.current = activeFileKey;
+      return;
+    }
+    if (prevActiveFileKeyRef.current === activeFileKey) return;
+    prevActiveFileKeyRef.current = activeFileKey;
+    if (dockPinned || !activeFile) return;
+    clearActiveSummary();
+    setActiveWalkthroughStepId(null);
+    setWalkthroughError(null);
+    const activeMatch = activeHunkId ? ledgerIndex.hunksById.get(activeHunkId) : undefined;
+    const matchHunk =
+      activeMatch &&
+      activeMatch.file.repo_id === activeFile.repo_id &&
+      activeMatch.file.rel_path === activeFile.rel_path
+        ? activeMatch.hunk
+        : activeFile.hunks[0] ?? null;
+    if (matchHunk) {
+      syncExplainSelection({
+        repoId: activeFile.repo_id,
+        filePath: activeFile.rel_path,
+        contentHash: matchHunk.content_hash,
+        startLine: matchHunk.new_start,
+        endLine: hunkEndLine(matchHunk),
+        selectedText: matchHunk.lines.join("\n"),
+        chapterSummary: activeChapter?.summary || null,
+        symbolName: matchHunk.context_hint ?? null,
+      });
+    }
+  }, [
+    activeChapter?.summary,
+    activeFile,
+    activeFileKey,
+    activeHunkId,
+    clearActiveSummary,
+    dockPinned,
+    ledgerIndex.hunksById,
+    syncExplainSelection,
+  ]);
+
+  // NR-006: Keep right-dock tab synced when Hybrid Usages auto-docks or switches placement.
+  const prevUsagesPlacementRef = useRef(usages.placement);
+  useEffect(() => {
+    if (usages.open && usages.placement === "right" && prevUsagesPlacementRef.current !== "right") {
+      setWalkthroughOpen(false);
+      setExplainOpen(false);
+      closeSummaryDrawer();
+      setManualDockTab("usages");
+    } else if ((!usages.open || usages.placement !== "right") && manualDockTab === "usages") {
+      setManualDockTab(null);
+    }
+    prevUsagesPlacementRef.current = usages.placement;
+  }, [closeSummaryDrawer, manualDockTab, setExplainOpen, usages.open, usages.placement]);
   const focusCurrentIndex = useMemo(() => {
     if (focusItems.length === 0) return -1;
     if (activeHunkId) {
@@ -1292,7 +1385,10 @@ export function App({
       else if (walkthroughOpen) setWalkthroughOpen(false);
       else if (activeSummaryFile) closeSummaryDrawer();
       else if (explainOpen) closeExplain();
-      else if (manualDockTab !== null) setManualDockTab(null);
+      else if (manualDockTab === "usages") {
+        usages.closeUsages();
+        setManualDockTab(null);
+      } else if (manualDockTab !== null) setManualDockTab(null);
       return;
     }
     if (
@@ -1549,6 +1645,21 @@ export function App({
     if (onNavigateReview) onNavigateReview(review_id);
     else window.location.assign(`/r/${encodeURIComponent(review_id)}`);
   };
+
+  const handleQuickStartVerification = useCallback(async () => {
+    setVerifyingFixes(true);
+    setActionError(null);
+    try {
+      const preview = await api.previewVerificationVersion();
+      await startVerificationVersion(preview.preview.fingerprint);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to start verification version"
+      );
+    } finally {
+      setVerifyingFixes(false);
+    }
+  }, [api, onNavigateReview]);
 
   const closeComparison = () => {
     comparisonRequestIdRef.current += 1;
@@ -1988,6 +2099,7 @@ export function App({
               }
             : undefined
         }
+        currentReviewId={session.review_id}
         verificationParent={session.verification_parent}
         verificationVersions={session.verification_versions}
         onNavigateReview={onNavigateReview}
@@ -2105,6 +2217,11 @@ export function App({
         workingTreeChanged={workingTreeChanged}
         refreshing={refreshing}
         onRefresh={() => void handleRefresh()}
+        unresolvedNotesCount={unresolvedCount}
+        verifyingFixes={verifyingFixes}
+        onVerifyFixes={() => void handleQuickStartVerification()}
+        refreshDelta={refreshDelta}
+        onDismissRefreshDelta={() => setRefreshDelta(null)}
       />
 
       {systemMapOpen && plan && (
@@ -2202,26 +2319,70 @@ export function App({
         {(() => {
           const isDockOpen =
             explainOpen || activeSummaryFile !== null || walkthroughOpen || manualDockTab !== null;
-          const dockTarget = activeSummaryFile
-            ? { repoId: activeSummaryFile.repoId, filePath: activeSummaryFile.relPath }
-            : activeFile
-            ? { repoId: activeFile.repo_id, filePath: activeFile.rel_path }
-            : explainSelection
-            ? { repoId: explainSelection.repoId, filePath: explainSelection.filePath }
-            : null;
+          const dockTarget =
+            dockPinned && dockPinnedTarget
+              ? dockPinnedTarget
+              : activeSummaryFile
+              ? { repoId: activeSummaryFile.repoId, filePath: activeSummaryFile.relPath }
+              : activeFile
+              ? { repoId: activeFile.repo_id, filePath: activeFile.rel_path }
+              : explainSelection
+              ? { repoId: explainSelection.repoId, filePath: explainSelection.filePath }
+              : null;
           const wtKey = dockTarget
             ? `${dockTarget.repoId}:${dockTarget.filePath}:${walkthroughScope}:${explainDepth}`
             : "";
           const wtData = wtKey ? walkthroughCache[wtKey] ?? null : null;
-          const activePanel: "explain" | "summary" | "walkthrough" = walkthroughOpen
-            ? "walkthrough"
-            : manualDockTab === "walkthrough" && !explainOpen && activeSummaryFile === null
-            ? "walkthrough"
-            : manualDockTab === "summary" && !explainOpen && activeSummaryFile === null
-            ? "summary"
-            : activeSummaryFile !== null && !explainOpen
-            ? "summary"
-            : "explain";
+          const activePanel: "explain" | "summary" | "walkthrough" | "usages" =
+            manualDockTab === "usages" && usages.open
+              ? "usages"
+              : walkthroughOpen
+              ? "walkthrough"
+              : manualDockTab === "walkthrough" && !explainOpen && activeSummaryFile === null
+              ? "walkthrough"
+              : manualDockTab === "summary" && !explainOpen && activeSummaryFile === null
+              ? "summary"
+              : activeSummaryFile !== null && !explainOpen
+              ? "summary"
+              : "explain";
+          const usagesNode = usages.open ? (
+            <UsagesPanel
+              symbol={usages.symbol}
+              source={usages.source}
+              placement={usages.placement}
+              loading={usages.loading}
+              error={usages.error}
+              truncated={usages.truncated}
+              matches={usages.matches}
+              filter={usages.filter}
+              search={usages.search}
+              selectedId={usages.selectedId}
+              onFilterChange={usages.setFilter}
+              onSearchChange={usages.setSearch}
+              onSelectMatch={usages.setSelectedId}
+              onPlacementChange={usages.setPlacement}
+              onJumpToDiff={(hunkId) => selectHunk(hunkId, true)}
+              onOpenTarget={(target) =>
+                openDefinitionTarget({
+                  repoRelPath: target.repoRelPath ?? undefined,
+                  absPath: target.absPath,
+                  line: target.line,
+                  column: target.column,
+                })
+              }
+              onClose={usages.closeUsages}
+            />
+          ) : null;
+          const inlineUsagesProp =
+            usages.open && usages.placement === "inline" && usages.anchor && usagesNode
+              ? {
+                  repoId: usages.anchor.repoId,
+                  filePath: usages.anchor.filePath,
+                  hunkId: usages.anchor.hunkId,
+                  line: usages.anchor.line,
+                  node: usagesNode,
+                }
+              : null;
           const effectiveWalkStepId =
             activeWalkthroughStepId &&
             wtData?.steps.some((s) => s.id === activeWalkthroughStepId)
@@ -2320,6 +2481,37 @@ export function App({
               open={true}
               docked={true}
               activePanel={activePanel}
+              pinned={dockPinned}
+              onTogglePin={() => {
+                if (dockPinned) {
+                  setDockPinned(false);
+                  setDockPinnedTarget(null);
+                  if (activeFile) {
+                    clearActiveSummary();
+                    setActiveWalkthroughStepId(null);
+                    setWalkthroughError(null);
+                  }
+                } else if (dockTarget?.repoId) {
+                  setDockPinned(true);
+                  setDockPinnedTarget({
+                    repoId: dockTarget.repoId,
+                    filePath: dockTarget.filePath,
+                  });
+                }
+              }}
+              usagesCount={usages.open ? usages.matches.length : null}
+              onSelectUsagesPanel={
+                usages.open
+                  ? () => {
+                      setWalkthroughOpen(false);
+                      setExplainOpen(false);
+                      closeSummaryDrawer();
+                      usages.setPlacement("right");
+                      setManualDockTab("usages");
+                    }
+                  : undefined
+              }
+              usagesContent={usages.open && usages.placement === "right" ? usagesNode : undefined}
               summaryTarget={dockTarget}
               summaryState={dockSummaryState}
               summaryStartedAt={fileSummaryStartedAt}
@@ -2450,6 +2642,7 @@ export function App({
                   : undefined
               }
               onClose={() => {
+                if (activePanel === "usages") usages.closeUsages();
                 setManualDockTab(null);
                 setWalkthroughOpen(false);
                 closeSummaryDrawer();
@@ -3002,6 +3195,17 @@ export function App({
                                   </td>
                                 </tr>
                               ) : null,
+                              usages.open &&
+                              usages.placement === "inline" &&
+                              usages.anchor?.filePath === wtData.file_path &&
+                              usages.anchor?.line === lineNum &&
+                              usagesNode ? (
+                                <tr key={`usg-${lineNum}`} data-testid="inline-usages-row">
+                                  <td colSpan={walkColSpan} className="max-w-0 bg-[var(--hw-canvas)] px-3 py-1">
+                                    {usagesNode}
+                                  </td>
+                                </tr>
+                              ) : null,
                               foldRange && isFoldCollapsed ? (
                                 <tr key={`wf-${lineNum}`} className="bg-[var(--hw-subtle)]/60">
                                   <td colSpan={walkColSpan} className="px-3 py-0.5">
@@ -3097,21 +3301,17 @@ export function App({
                           }
                         }}
                         onFindUsages={() => {
-                          const { repoRoot: rRoot, filePath, line, column } = walkIntelPopover;
+                          const { repoId, repoRoot: rRoot, filePath, line, column, word } = walkIntelPopover;
                           setWalkIntelPopover(null);
-                          if (rRoot && ideCapabilities.references) {
-                            requestIdeReferences(rRoot, filePath, line, column).then((res) => {
-                              const first = res?.references[0];
-                              if (first) {
-                                openDefinitionTarget({
-                                  repoRelPath: first.repoRelPath,
-                                  absPath: first.absPath,
-                                  line: first.line,
-                                  column: first.column,
-                                });
-                              }
-                            });
-                          }
+                          void usages.openUsages({
+                            repoId,
+                            repoRoot: rRoot,
+                            filePath,
+                            hunkId: null,
+                            line,
+                            column,
+                            symbol: word,
+                          });
                         }}
                         onExplain={() => {
                           const { repoId, filePath, line, word, lineText } = walkIntelPopover;
@@ -3288,6 +3488,8 @@ export function App({
                     onLoadFileContext={handleLoadFileContext}
                     onLoadFullDiff={handleLoadFullDiff}
                     onLookupCallSites={handleLookupCallSites}
+                    onOpenUsages={handleOpenUsages}
+                    inlineUsages={inlineUsagesProp}
                     walkthroughTarget={
                       isDockOpen && activePanel === "walkthrough" && wtData && wtData.steps.length > 0
                         ? dockTarget
@@ -3330,6 +3532,14 @@ export function App({
                     }}
                     onOpenSettings={() => setSettingsOpen(true)}
                   />
+                )}
+                {usages.open && usages.placement === "bottom" && usagesNode && (
+                  <div
+                    data-testid="bottom-usages-drawer"
+                    className="shrink-0 border-t border-[var(--hw-border-strong)] bg-[var(--hw-card)] p-2 shadow-sm"
+                  >
+                    {usagesNode}
+                  </div>
                 )}
               </div>
 

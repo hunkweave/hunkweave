@@ -82,6 +82,23 @@ export function useExplainAndChat({
     [onBeforeOpenExplain]
   );
 
+  /** Updates the active file/snippet context for auto-sync without closing or hijacking the dock tab. */
+  const syncExplainSelection = useCallback((ctx: ExplainSelectionContext) => {
+    setExplainSelection((prev) => {
+      if (prev && prev.repoId === ctx.repoId && prev.filePath === ctx.filePath) {
+        return prev;
+      }
+      explainSeqRef.current += 1;
+      explainAbortRef.current?.abort();
+      setExplainLoading(false);
+      setExplainError(null);
+      setExplainProgressLogs([]);
+      setExplainStreamingText("");
+      setExplainStartedAt(null);
+      return ctx;
+    });
+  }, []);
+
   const runExplain = useCallback(
     async (ctx: ExplainSelectionContext, mode: ExplainUiMode, opts?: ExplainRunOptions) => {
       const seq = ++explainSeqRef.current;
@@ -447,6 +464,7 @@ export function useExplainAndChat({
     askSessionActive,
     syncRuntimeFromSession,
     openExplain,
+    syncExplainSelection,
     runExplain,
     closeExplain,
     sendAskMessage,
