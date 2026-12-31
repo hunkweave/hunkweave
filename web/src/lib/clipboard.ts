@@ -27,7 +27,7 @@ function copyViaExecCommand(text: string): boolean {
 /**
  * Copies `text` to the system clipboard.
  * Inside VS Code or JetBrains, routes through the host IDE clipboard manager first so
- * non-secure embedded origins (e.g. JCEF `http://hunkweave.local/`) copy reliably.
+ * non-secure embedded origins (e.g. JCEF `http://revbook.local/`) copy reliably.
  */
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (isIdeHost()) {

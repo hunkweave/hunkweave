@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 
 /** Displays active review hunk progress in the VS Code status bar. */
-export class HunkweaveStatusBar implements vscode.Disposable {
+export class RevBookStatusBar implements vscode.Disposable {
   private readonly item: vscode.StatusBarItem;
 
   constructor() {
@@ -9,8 +9,8 @@ export class HunkweaveStatusBar implements vscode.Disposable {
       vscode.StatusBarAlignment.Left,
       50
     );
-    this.item.command = "hunkweave.openStart";
-    this.item.tooltip = "Open Hunkweave Review Cockpit";
+    this.item.command = "revbook.openStart";
+    this.item.tooltip = "Open RevBook Review Cockpit";
   }
 
   updateProgress(reviewed: number, total: number, reviewId?: string): void {
@@ -19,14 +19,14 @@ export class HunkweaveStatusBar implements vscode.Disposable {
       return;
     }
     const icon = reviewed >= total ? "$(pass-filled)" : "$(book)";
-    this.item.text = `${icon} Hunkweave: ${reviewed}/${total} hunks`;
+    this.item.text = `${icon} RevBook: ${reviewed}/${total} hunks`;
     this.item.command = reviewId
       ? {
-          command: "hunkweave.openReview",
+          command: "revbook.openReview",
           title: "Open Review",
           arguments: [reviewId],
         }
-      : "hunkweave.openStart";
+      : "revbook.openStart";
     this.item.show();
   }
 

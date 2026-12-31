@@ -36,9 +36,9 @@ export interface IdeReviewNoteMarker {
 declare global {
   interface Window {
     acquireVsCodeApi?: () => VsCodeApi;
-    __HUNKWEAVE_JETBRAINS_POST__?: (json: string) => void;
-    __HUNKWEAVE_INITIAL_PATH__?: string;
-    __HUNKWEAVE_INITIAL_THEME__?: IdeThemeKind;
+    __REVBOOK_JETBRAINS_POST__?: (json: string) => void;
+    __REVBOOK_INITIAL_PATH__?: string;
+    __REVBOOK_INITIAL_THEME__?: IdeThemeKind;
   }
 }
 
@@ -299,7 +299,7 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
     if (origin && origin !== "null") {
       const sameOrigin = window.location?.origin && origin === window.location.origin;
       const isAllowedIdeOrigin =
-        origin === "http://hunkweave.local" || origin.startsWith("vscode-webview://");
+        origin === "http://revbook.local" || origin.startsWith("vscode-webview://");
       if (!sameOrigin && !isAllowedIdeOrigin) {
         return;
       }
@@ -572,8 +572,8 @@ function getVsCodeApi(): VsCodeApi | null {
 
   if (typeof window.acquireVsCodeApi === "function") {
     cachedVsCodeApi = window.acquireVsCodeApi();
-  } else if (typeof window.__HUNKWEAVE_JETBRAINS_POST__ === "function") {
-    const jbPost = window.__HUNKWEAVE_JETBRAINS_POST__;
+  } else if (typeof window.__REVBOOK_JETBRAINS_POST__ === "function") {
+    const jbPost = window.__REVBOOK_JETBRAINS_POST__;
     cachedVsCodeApi = {
       postMessage: (message: unknown) => {
         jbPost(JSON.stringify(message));
@@ -633,7 +633,7 @@ export function isIdeHost(): boolean {
 /** Initial route path injected by the IDE host webview wrapper, if any. */
 export function getInitialIdePath(): string | null {
   if (typeof window === "undefined") return null;
-  const raw = window.__HUNKWEAVE_INITIAL_PATH__;
+  const raw = window.__REVBOOK_INITIAL_PATH__;
   return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
 }
 
@@ -650,7 +650,7 @@ export function subscribeIdeNavigate(handler: (path: string) => void): () => voi
 /** Initial color theme injected by the IDE host webview wrapper, if any. */
 export function getInitialIdeTheme(): IdeThemeKind | null {
   if (typeof window === "undefined") return null;
-  const raw = window.__HUNKWEAVE_INITIAL_THEME__;
+  const raw = window.__REVBOOK_INITIAL_THEME__;
   return raw === "light" || raw === "dark" ? raw : null;
 }
 

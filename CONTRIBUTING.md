@@ -1,6 +1,6 @@
-# Contributing to hunkweave
+# Contributing to revbook
 
-Thank you for your interest in contributing to `hunkweave`!
+Thank you for your interest in contributing to `revbook`!
 
 ## Development Setup
 
@@ -19,7 +19,7 @@ Thank you for your interest in contributing to `hunkweave`!
    gradle -p editors/jetbrains test
    cargo clippy --workspace --all-targets -- -D warnings
    cargo test --workspace
-   cargo test -p hunkweave-server --features schemars --test schema
+   cargo test -p revbook-server --features schemars --test schema
    ```
 
 ## Headless IDE / Server Work
@@ -27,7 +27,7 @@ Thank you for your interest in contributing to `hunkweave`!
 If you are working only on the Rust server or CLI API without rebuilding `web/dist`, you can check the headless server build with:
 
 ```bash
-cargo check -p hunkweave-server --no-default-features
+cargo check -p revbook-server --no-default-features
 ```
 
 ## Pull Request Checklist
@@ -45,7 +45,7 @@ cargo check -p hunkweave-server --no-default-features
    - Refresh **What's New in X.Y.Z** in [`editors/vscode/README.md`](./editors/vscode/README.md) and [`editors/jetbrains/README.md`](./editors/jetbrains/README.md) (and `<description>` in `editors/jetbrains/src/main/resources/META-INF/plugin.xml` when major features are added).
 2. Bump `X.Y.Z` across `Cargo.toml` (run `cargo check` to update `Cargo.lock`), `web/package.json`, `editors/vscode/package.json`, and `editors/jetbrains/gradle.properties`.
 3. Regenerate the API schema if wire types changed:
-   `cargo run -p hunkweave-cli -- schema --out schemas/hunkweave-api.schema.json`.
+   `cargo run -p revbook-cli -- schema --out schemas/revbook-api.schema.json`.
 4. Merge to `main`, then tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 5. `.github/workflows/release.yml` builds all platform CLI binaries with SHA-256 checksums, publishes the GitHub Release, and publishes the VS Code / Open VSX `.vsix` packages and JetBrains Marketplace `.zip`.
    Run the workflow manually (`workflow_dispatch`) to dry-run the builds without releasing.

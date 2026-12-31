@@ -359,7 +359,7 @@ export function ChapterView(props: ChapterViewProps) {
   const [storyBriefOpen, setStoryBriefOpen] = useState(true);
   const [focusStoryBriefOpen, setFocusStoryBriefOpen] = useState(false);
   const [checksOpen, setChecksOpen] = useState(true);
-  const checkStorageKey = `hunkweave:verifiedChecks:${props.reviewId ?? "default"}:${chapter?.id ?? ""}`;
+  const checkStorageKey = `revbook:verifiedChecks:${props.reviewId ?? "default"}:${chapter?.id ?? ""}`;
   const [verifiedChecks, setVerifiedChecks] = useState<Set<string>>(() => {
     try {
       const raw = window.localStorage.getItem(checkStorageKey);

@@ -1,0 +1,11 @@
+<idea-plugin>
+    <actions>
+        <action id="Revbook.ReviewStagedChanges"
+                class="dev.revbook.jetbrains.ReviewStagedChangesAction"
+                text="Review Staged Changes with RevBook"
+                description="Open an optional RevBook review of Git staged changes without blocking the commit">
+            <add-to-group group-id="ChangesViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="Git.Stage.Tree.Menu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import readline from "node:readline";
 import { promisify } from "node:util";
 import * as vscode from "vscode";
-import { resolveHunkweaveBinary, type BinarySource } from "./binary.js";
+import { resolveRevBookBinary, type BinarySource } from "./binary.js";
 import {
   expectedCliVersionForExtension,
   isServerOlderThan,
@@ -35,10 +35,10 @@ export interface CliUpgradeResult {
 }
 
 /**
- * Manages the `hunkweave serve --headless --json --exit-on-stdin-eof` child process
+ * Manages the `revbook serve --headless --json --exit-on-stdin-eof` child process
  * and proxies authenticated HTTP and SSE requests using the launch `Bearer` token.
  */
-export class HunkweaveServerManager implements vscode.Disposable {
+export class RevBookServerManager implements vscode.Disposable {
   private child: ChildProcessWithoutNullStreams | null = null;
   private startPromise: Promise<HeadlessHandshake> | null = null;
   private state: ServerState = { status: "stopped" };
@@ -66,10 +66,10 @@ export class HunkweaveServerManager implements vscode.Disposable {
 
   async ensureRunning(): Promise<HeadlessHandshake> {
     if (this.disposed) {
-      throw new Error("Hunkweave extension is shutting down");
+      throw new Error("RevBook extension is shutting down");
     }
     if (this.manuallyStopped) {
-      throw new Error("Hunkweave server was stopped. Start it from the Hunkweave Server view.");
+      throw new Error("RevBook server was stopped. Start it from the RevBook Server view.");
     }
     if (this.state.status === "running") {
       return this.state.handshake;
@@ -116,21 +116,21 @@ export class HunkweaveServerManager implements vscode.Disposable {
     return this.ensureRunning();
   }
 
-  /** Checks whether a newer CLI release exists via `hunkweave upgrade --check --json`. */
+  /** Checks whether a newer CLI release exists via `revbook upgrade --check --json`. */
   checkForCliUpdates(): Promise<CliUpgradeResult> {
     return this.execCliUpgrade(true);
   }
 
-  /** Upgrades the resolved CLI binary in place via `hunkweave upgrade --json`. */
+  /** Upgrades the resolved CLI binary in place via `revbook upgrade --json`. */
   upgradeCli(): Promise<CliUpgradeResult> {
     return this.execCliUpgrade(false);
   }
 
   private async execCliUpgrade(checkOnly: boolean): Promise<CliUpgradeResult> {
     const configuredPath = vscode.workspace
-      .getConfiguration("hunkweave")
+      .getConfiguration("revbook")
       .get<string>("binaryPath");
-    const resolved = resolveHunkweaveBinary({
+    const resolved = resolveRevBookBinary({
       configuredPath,
       extensionPath: this.extensionPath,
     });
@@ -146,7 +146,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
       return JSON.parse(stdout.trim()) as CliUpgradeResult;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        const friendly = `Could not find "${resolved.command}". Set \`hunkweave.binaryPath\` or install hunkweave on PATH, then retry the upgrade.`;
+        const friendly = `Could not find "${resolved.command}". Set \`revbook.binaryPath\` or install revbook on PATH, then retry the upgrade.`;
         this.output.appendLine(`[upgrade] failed: ${friendly}`);
         throw new Error(friendly);
       }
@@ -157,7 +157,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
         (err instanceof Error ? err.message : String(err));
       if (detail.includes("unexpected argument '--json'")) {
         const friendly =
-          "The installed hunkweave CLI is older than this extension and does not support `--json`. Run `hunkweave upgrade` in your terminal or set `hunkweave.binaryPath` to your newer binary.";
+          "The installed revbook CLI is older than this extension and does not support `--json`. Run `revbook upgrade` in your terminal or set `revbook.binaryPath` to your newer binary.";
         this.output.appendLine(`[upgrade] failed: ${friendly}`);
         throw new Error(friendly);
       }
@@ -168,14 +168,14 @@ export class HunkweaveServerManager implements vscode.Disposable {
 
   private async spawnServer(): Promise<HeadlessHandshake> {
     const configuredPath = vscode.workspace
-      .getConfiguration("hunkweave")
+      .getConfiguration("revbook")
       .get<string>("binaryPath");
-    const resolved = resolveHunkweaveBinary({
+    const resolved = resolveRevBookBinary({
       configuredPath,
       extensionPath: this.extensionPath,
     });
     if (this.manuallyStopped || this.disposed) {
-      throw new Error("Hunkweave server was stopped while starting");
+      throw new Error("RevBook server was stopped while starting");
     }
 
     this.output.appendLine(
@@ -212,7 +212,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
         settled = true;
         rl.close();
         void this.stopProcess();
-        const errMsg = "Timed out waiting for hunkweave sidecar handshake";
+        const errMsg = "Timed out waiting for revbook sidecar handshake";
         this.setState({ status: "stopped", error: errMsg });
         reject(new Error(errMsg));
       }, 15_000);
@@ -229,7 +229,7 @@ export class HunkweaveServerManager implements vscode.Disposable {
           clearTimeout(timer);
           rl.close();
           void this.stopProcess();
-          reject(new Error("Hunkweave server was stopped while starting"));
+          reject(new Error("RevBook server was stopped while starting"));
           return;
         }
         settled = true;
@@ -253,8 +253,8 @@ export class HunkweaveServerManager implements vscode.Disposable {
         rl.close();
         const hint =
           (err as NodeJS.ErrnoException).code === "ENOENT"
-            ? `Could not find "${resolved.command}". Set \`hunkweave.binaryPath\` or install hunkweave on PATH.`
-            : `Failed to start hunkweave sidecar: ${err.message}`;
+            ? `Could not find "${resolved.command}". Set \`revbook.binaryPath\` or install revbook on PATH.`
+            : `Failed to start revbook sidecar: ${err.message}`;
         this.output.appendLine(`[error] ${hint}`);
         this.setState({ status: "stopped", error: hint });
         reject(new Error(hint));
@@ -266,14 +266,14 @@ export class HunkweaveServerManager implements vscode.Disposable {
           this.child = null;
         }
         const tail = stderrLines.slice(-3).join(" | ");
-        const msg = `hunkweave sidecar exited (code=${code ?? "null"}, signal=${signal ?? "null"})${tail ? `: ${tail}` : ""}`;
+        const msg = `revbook sidecar exited (code=${code ?? "null"}, signal=${signal ?? "null"})${tail ? `: ${tail}` : ""}`;
         this.output.appendLine(`[sidecar] ${msg}`);
         if (!settled) {
           settled = true;
           clearTimeout(timer);
           const error = this.manuallyStopped ? undefined : msg;
           this.setState({ status: "stopped", error });
-          reject(new Error(error ?? "Hunkweave server was stopped"));
+          reject(new Error(error ?? "RevBook server was stopped"));
         } else {
           this.setState({
             status: "stopped",
@@ -298,16 +298,16 @@ export class HunkweaveServerManager implements vscode.Disposable {
 
     this.warnedVersionDrift = true;
     const message = apiMismatch
-      ? `Hunkweave CLI (${handshake.server_version}) reported API v${handshake.api_version}, expected v1. Upgrade your binary.`
-      : `Hunkweave CLI ${handshake.server_version} (${source}) is older than expected ${expected}. Run \`hunkweave upgrade\` to avoid missing features.`;
+      ? `RevBook CLI (${handshake.server_version}) reported API v${handshake.api_version}, expected v1. Upgrade your binary.`
+      : `RevBook CLI ${handshake.server_version} (${source}) is older than expected ${expected}. Run \`revbook upgrade\` to avoid missing features.`;
     this.output.appendLine(`[warn] ${message}`);
     void vscode.window
       .showWarningMessage(message, "Upgrade CLI", "Copy upgrade command")
       .then((choice) => {
         if (choice === "Upgrade CLI") {
-          void vscode.commands.executeCommand("hunkweave.upgradeCli");
+          void vscode.commands.executeCommand("revbook.upgradeCli");
         } else if (choice === "Copy upgrade command") {
-          void vscode.env.clipboard.writeText("hunkweave upgrade");
+          void vscode.env.clipboard.writeText("revbook upgrade");
         }
       });
   }

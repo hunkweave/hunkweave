@@ -22,7 +22,7 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   wrapperClassName?: string;
 }
 
-/** Shared Hunkweave text/search input primitive styled with `--hw-input-bg` and hairline borders. */
+/** Shared RevBook text/search input primitive styled with `--hw-input-bg` and hairline borders. */
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   {
     size = "sm",
@@ -79,7 +79,7 @@ export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
   mono?: boolean;
 }
 
-/** Shared Hunkweave textarea primitive matching `Input` surface and focus styling. */
+/** Shared RevBook textarea primitive matching `Input` surface and focus styling. */
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
   { mono = false, className = "", ...props },
   ref

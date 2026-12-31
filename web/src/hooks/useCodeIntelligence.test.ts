@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCodeIntelligence } from "./useCodeIntelligence";
-import type { HunkweaveApi } from "../lib/api";
+import type { RevBookApi } from "../lib/api";
 import { resetIdeBridgeForTests } from "../lib/ideBridge";
 
 describe("useCodeIntelligence", () => {
@@ -24,7 +24,7 @@ describe("useCodeIntelligence", () => {
 
     const api = {
       getFileFolding,
-    } as unknown as HunkweaveApi;
+    } as unknown as RevBookApi;
 
     const { result, rerender } = renderHook(
       ({ revision }: { revision: number }) => useCodeIntelligence({ api, revision }),
@@ -115,7 +115,7 @@ describe("useCodeIntelligence", () => {
 
     const api = {
       getFileFolding: vi.fn().mockResolvedValue({ ranges: [], source: "ast" }),
-    } as unknown as HunkweaveApi;
+    } as unknown as RevBookApi;
 
     const { result } = renderHook(() => useCodeIntelligence({ api, revision: 1 }));
     await act(async () => {

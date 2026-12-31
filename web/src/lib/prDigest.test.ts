@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createDemoHunkweaveApi } from "./demoReview";
+import { createDemoRevBookApi } from "./demoReview";
 import { buildPrReviewDigest } from "./prDigest";
 
 describe("buildPrReviewDigest", () => {
   it("formats coverage, chapter risk tags, verification checklist, and open notes", async () => {
-    const api = createDemoHunkweaveApi();
+    const api = createDemoRevBookApi();
     const session = await api.getSession();
     const md = buildPrReviewDigest({
       title: session.title,
@@ -21,6 +21,6 @@ describe("buildPrReviewDigest", () => {
     expect(md).toContain("- [ ] Does a huge negative `cost` leave `tokens` unchanged?");
     expect(md).toContain("#### Open Notes");
     expect(md).toContain("`src/rate_limiter.rs:33` [suggestion]");
-    expect(md).toContain("Generated with [Hunkweave]");
+    expect(md).toContain("Generated with [RevBook]");
   });
 });

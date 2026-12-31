@@ -16,12 +16,12 @@ export interface ResolveBinaryOptions {
 }
 
 /**
- * Resolves the `hunkweave` CLI executable in priority order:
- * 1. Explicit `hunkweave.binaryPath` setting (throws if non-empty and missing)
- * 2. Bundled binary in `<extensionPath>/bin/hunkweave(.exe)`
- * 3. `hunkweave` on `PATH`
+ * Resolves the `revbook` CLI executable in priority order:
+ * 1. Explicit `revbook.binaryPath` setting (throws if non-empty and missing)
+ * 2. Bundled binary in `<extensionPath>/bin/revbook(.exe)`
+ * 3. `revbook` on `PATH`
  */
-export function resolveHunkweaveBinary(opts: ResolveBinaryOptions): ResolvedBinary {
+export function resolveRevBookBinary(opts: ResolveBinaryOptions): ResolvedBinary {
   const exists =
     opts.existsSync ??
     ((candidate: string) => {
@@ -32,12 +32,12 @@ export function resolveHunkweaveBinary(opts: ResolveBinaryOptions): ResolvedBina
       }
     });
   const platform = opts.platform ?? process.platform;
-  const binaryName = platform === "win32" ? "hunkweave.exe" : "hunkweave";
+  const binaryName = platform === "win32" ? "revbook.exe" : "revbook";
 
   const custom = opts.configuredPath?.trim();
   if (custom) {
     if (!exists(custom)) {
-      throw new Error(`Configured hunkweave.binaryPath does not exist: ${custom}`);
+      throw new Error(`Configured revbook.binaryPath does not exist: ${custom}`);
     }
     return { command: custom, source: "custom" };
   }

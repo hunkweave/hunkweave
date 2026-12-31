@@ -49,10 +49,10 @@ describe("rewriteWebviewHtml", () => {
     expect(out).not.toMatch(/script-src[^;]*'unsafe-inline'/);
     const nonceMatch = /script-src[^;]*'nonce-([^']+)'/.exec(out);
     expect(nonceMatch).not.toBeNull();
-    expect(out).toContain(`<script nonce="${nonceMatch![1]}">window.__HUNKWEAVE_INITIAL_PATH__`);
-    expect(out).toContain(`<script nonce="${nonceMatch![1]}">window.__HUNKWEAVE_INITIAL_THEME__`);
+    expect(out).toContain(`<script nonce="${nonceMatch![1]}">window.__REVBOOK_INITIAL_PATH__`);
+    expect(out).toContain(`<script nonce="${nonceMatch![1]}">window.__REVBOOK_INITIAL_THEME__`);
     expect(out).toContain("\\u003c/script>");
-    expect(out).toContain('window.__HUNKWEAVE_INITIAL_THEME__ = "dark"');
+    expect(out).toContain('window.__REVBOOK_INITIAL_THEME__ = "dark"');
   });
 });
 

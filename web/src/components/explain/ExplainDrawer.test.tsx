@@ -128,7 +128,7 @@ describe("ExplainDrawer security and resize invariants", () => {
     fireEvent(
       window,
       new MessageEvent("message", {
-        data: { type: "hunkweave-explain-resize", height: 500 },
+        data: { type: "revbook-explain-resize", height: 500 },
         source: window,
       })
     );
@@ -138,7 +138,7 @@ describe("ExplainDrawer security and resize invariants", () => {
     fireEvent(
       window,
       new MessageEvent("message", {
-        data: { type: "hunkweave-explain-resize", height: 600 },
+        data: { type: "revbook-explain-resize", height: 600 },
         source: null,
       })
     );
@@ -148,7 +148,7 @@ describe("ExplainDrawer security and resize invariants", () => {
     fireEvent(
       window,
       new MessageEvent("message", {
-        data: { type: "hunkweave-explain-resize", height: Number.NaN },
+        data: { type: "revbook-explain-resize", height: Number.NaN },
         source: fakeIframeWindow,
       })
     );
@@ -158,7 +158,7 @@ describe("ExplainDrawer security and resize invariants", () => {
     fireEvent(
       window,
       new MessageEvent("message", {
-        data: { type: "hunkweave-explain-resize", height: 24 },
+        data: { type: "revbook-explain-resize", height: 24 },
         source: fakeIframeWindow,
       })
     );
@@ -168,7 +168,7 @@ describe("ExplainDrawer security and resize invariants", () => {
     fireEvent(
       window,
       new MessageEvent("message", {
-        data: { type: "hunkweave-explain-resize", height: 4000 },
+        data: { type: "revbook-explain-resize", height: 4000 },
         source: fakeIframeWindow,
       })
     );
@@ -178,7 +178,7 @@ describe("ExplainDrawer security and resize invariants", () => {
     fireEvent(
       window,
       new MessageEvent("message", {
-        data: { type: "hunkweave-explain-resize", height: 420 },
+        data: { type: "revbook-explain-resize", height: 420 },
         source: fakeIframeWindow,
       })
     );

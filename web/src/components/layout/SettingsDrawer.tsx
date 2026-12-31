@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import type { HunkweaveApi } from "../../lib/api";
+import type { RevBookApi } from "../../lib/api";
 import type { MinimapStyle } from "../../lib/diff";
 import { parseExcludeInput } from "../../lib/exclude";
 import { useTheme, type ThemePreference } from "../../lib/theme";
@@ -70,7 +70,7 @@ export interface SettingsDrawerProps {
   onRuntimeModelChange: (model: string) => void;
   runtimeEffort?: string;
   onRuntimeEffortChange?: (effort: string | null) => void;
-  fetchModels: HunkweaveApi["getProviderModels"];
+  fetchModels: RevBookApi["getProviderModels"];
   activityLogRef: RefObject<HTMLDivElement | null>;
   strategy: string;
   onStrategyChange: (strategy: string) => void;
@@ -291,8 +291,8 @@ export function SettingsDrawer({
                 </div>
                 <p className="mt-1 text-[10.5px] text-slate-500">
                   {diffSurface === "native"
-                    ? "Embeds IntelliJ's native diff editor beside Hunkweave's Chapters & AI dock."
-                    : "Uses Hunkweave's multi-file chapter diff with folding, hover docs, and inline peek."}
+                    ? "Embeds IntelliJ's native diff editor beside RevBook's Chapters & AI dock."
+                    : "Uses RevBook's multi-file chapter diff with folding, hover docs, and inline peek."}
                 </p>
               </div>
             )}

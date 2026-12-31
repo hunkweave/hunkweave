@@ -9,7 +9,7 @@ plugins {
 }
 
 val pluginVersion: String by project
-group = "dev.hunkweave"
+group = "dev.revbook"
 version = pluginVersion
 
 repositories {
@@ -80,12 +80,12 @@ tasks.processResources {
 
 val generatePluginMetadata by tasks.registering {
     val versionValue = pluginVersion
-    val outputDir = layout.buildDirectory.dir("generated/resources/hunkweave")
+    val outputDir = layout.buildDirectory.dir("generated/resources/revbook")
     inputs.property("pluginVersion", versionValue)
     outputs.dir(outputDir)
 
     doLast {
-        val outFile = outputDir.get().file("hunkweave-plugin.properties").asFile
+        val outFile = outputDir.get().file("revbook-plugin.properties").asFile
         outFile.parentFile.mkdirs()
         outFile.writeText("version=$versionValue\n")
     }
@@ -163,8 +163,8 @@ fun changelogSectionHtml(changelogFile: java.io.File, version: String): String {
 
 intellijPlatform {
     pluginConfiguration {
-        id = "dev.hunkweave.jetbrains"
-        name = "Hunkweave"
+        id = "dev.revbook.jetbrains"
+        name = "RevBook"
         version = pluginVersion
         changeNotes = provider {
             changelogSectionHtml(

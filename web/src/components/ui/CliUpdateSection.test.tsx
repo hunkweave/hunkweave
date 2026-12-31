@@ -26,8 +26,8 @@ describe("CliUpdateSection", () => {
       update_available: false,
       upgraded: false,
       supported: true,
-      binary_path: "/usr/local/bin/hunkweave",
-      message: "hunkweave is up to date (v0.1.0).",
+      binary_path: "/usr/local/bin/revbook",
+      message: "revbook is up to date (v0.1.0).",
     });
 
     render(<CliUpdateSection open />);
@@ -49,7 +49,7 @@ describe("CliUpdateSection", () => {
       update_available: true,
       upgraded: false,
       supported: true,
-      binary_path: "/usr/local/bin/hunkweave",
+      binary_path: "/usr/local/bin/revbook",
       message: "Update available: v0.1.0 -> v0.1.1",
     });
     const upgradeSpy = vi.spyOn(api, "runCliUpgrade").mockResolvedValue({
@@ -58,8 +58,8 @@ describe("CliUpdateSection", () => {
       update_available: false,
       upgraded: true,
       supported: true,
-      binary_path: "/usr/local/bin/hunkweave",
-      message: "Upgraded hunkweave from v0.1.0 to v0.1.1 (/usr/local/bin/hunkweave).",
+      binary_path: "/usr/local/bin/revbook",
+      message: "Upgraded revbook from v0.1.0 to v0.1.1 (/usr/local/bin/revbook).",
     });
 
     render(<CliUpdateSection open />);
@@ -74,7 +74,7 @@ describe("CliUpdateSection", () => {
     await waitFor(() => {
       expect(upgradeSpy).toHaveBeenCalledWith({ prerelease: false });
       expect(
-        screen.getByText("Upgraded hunkweave from v0.1.0 to v0.1.1 (/usr/local/bin/hunkweave).")
+        screen.getByText("Upgraded revbook from v0.1.0 to v0.1.1 (/usr/local/bin/revbook).")
       ).toBeInTheDocument();
     });
   });

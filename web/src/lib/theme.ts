@@ -20,8 +20,8 @@ export const ACCENT_OPTIONS: readonly AccentOption[] = [
   { id: "graphite", label: "Graphite Ink", swatchLight: "#18181b", swatchDark: "#f4f4f5" },
 ] as const;
 
-const THEME_STORAGE_KEY = "hunkweave:theme";
-const ACCENT_STORAGE_KEY = "hunkweave:accent";
+const THEME_STORAGE_KEY = "revbook:theme";
+const ACCENT_STORAGE_KEY = "revbook:accent";
 
 let currentPreference: ThemePreference = readStoredPreference();
 let currentAccent: AccentPreference = readStoredAccent();

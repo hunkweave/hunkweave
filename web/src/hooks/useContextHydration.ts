@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ExplainSelectionContext } from "../components/explain/ExplainDrawer";
-import type { HunkweaveApi } from "../lib/api";
+import type { RevBookApi } from "../lib/api";
 import type { HydratedContextItem } from "../types/api";
 import type { IdeCapabilitiesResponse, IdeDefinitionResponse } from "../types/ideIntel";
 
@@ -91,7 +91,7 @@ function defToHydratedItem(
 }
 
 export interface UseContextHydrationArgs {
-  api: HunkweaveApi;
+  api: RevBookApi;
   selection: ExplainSelectionContext | null;
   repoRoot: string | null;
   ideCapabilities: IdeCapabilitiesResponse;

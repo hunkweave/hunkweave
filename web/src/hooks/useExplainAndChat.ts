@@ -4,7 +4,7 @@ import type {
   ExplainRunOptions,
   ExplainSelectionContext,
 } from "../components/explain/ExplainDrawer";
-import type { HunkweaveApi } from "../lib/api";
+import type { RevBookApi } from "../lib/api";
 import { buildFunctionExplainPrompt } from "../lib/functionExplain";
 import type {
   ExplainDepth,
@@ -20,7 +20,7 @@ export function explainSelectionKey(ctx: ExplainSelectionContext): string {
 }
 
 export interface UseExplainAndChatArgs {
-  api: HunkweaveApi;
+  api: RevBookApi;
   depth?: ExplainDepth;
   onBeforeOpenExplain: () => void;
 }

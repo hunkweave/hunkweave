@@ -12,7 +12,7 @@ import {
   Switch,
 } from "./index";
 
-describe("Hunkweave UI primitives", () => {
+describe("RevBook UI primitives", () => {
   it("Button renders loading spinner and disables interaction", () => {
     const onClick = vi.fn();
     render(

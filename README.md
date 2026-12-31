@@ -1,15 +1,15 @@
-# hunkweave
+# revbook
 
-[![CI](https://github.com/hunkweave/hunkweave/actions/workflows/ci.yml/badge.svg)](https://github.com/hunkweave/hunkweave/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/hunkweave/hunkweave)](https://github.com/hunkweave/hunkweave/releases)
+[![CI](https://github.com/revbook-dev/revbook/actions/workflows/ci.yml/badge.svg)](https://github.com/revbook-dev/revbook/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/revbook-dev/revbook)](https://github.com/revbook-dev/revbook/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](./LICENSE-MIT)
-[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/hunkweave.hunkweave?label=VS%20Code)](https://marketplace.visualstudio.com/items?itemName=hunkweave.hunkweave)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/revbook.revbook?label=VS%20Code)](https://marketplace.visualstudio.com/items?itemName=revbook.revbook)
 
 Story-driven local code review across single or multi-repository diffs, pull requests, and design specs.
 
-Modern AI tools write code faster than ever — the real bottleneck is **understanding and reviewing it**. `hunkweave` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, guards sensitive files from ever leaving your machine, and weaves the review into ordered chapters, native code intelligence, and multi-view dependency maps in a single-binary local cockpit.
+Modern AI tools write code faster than ever — the real bottleneck is **understanding and reviewing it**. `revbook` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, guards sensitive files from ever leaving your machine, and weaves the review into ordered chapters, native code intelligence, and multi-view dependency maps in a single-binary local cockpit.
 
-[![Watch the Hunkweave 0.3.0 Tour](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+[![Watch the RevBook 0.3.0 Tour](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
 
 *Watch the [3-minute walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU) — or explore individual feature demos in the [Feature Guide](./docs/FEATURES.md).*
 
@@ -28,7 +28,7 @@ See the full [Feature Guide](./docs/FEATURES.md) for how each feature fits into 
   - `digest-ai` (default): Language-agnostic diff analysis (single-pass synthesis for compact diffs; parallel map batches for large diffs).
   - `ast-hybrid`: Extracts Rust/TypeScript/JavaScript symbols & imports locally via `tree-sitter` for verified static dependency edges.
   - `none`: Instant zero-token offline grouping by repository and file role.
-- **Official IDE extensions & headless mode**: **VS Code / Cursor / Windsurf** extension and **JetBrains IDE** plugin backed by `hunkweave serve --headless --json --exit-on-stdin-eof` and `/api/v1/health`.
+- **Official IDE extensions & headless mode**: **VS Code / Cursor / Windsurf** extension and **JetBrains IDE** plugin backed by `revbook serve --headless --json --exit-on-stdin-eof` and `/api/v1/health`.
 
 ## Prerequisites
 
@@ -36,32 +36,32 @@ See the full [Feature Guide](./docs/FEATURES.md) for how each feature fits into 
 - **Node.js** `>= 20` and **pnpm** (to build the web UI embedded in the binary)
 - **Git**
 - Optional AI CLI providers (for `digest-ai` / `ast-hybrid` / Explain): `claude`, `codex`, `agy`, or GitHub `copilot`
-- Optional PR metadata CLIs (for `hunkweave pr`): `gh` or `glab`
+- Optional PR metadata CLIs (for `revbook pr`): `gh` or `glab`
 
 ## Install
 
 Prebuilt binaries (Linux x86_64/aarch64 glibc & static musl, macOS Intel/Apple Silicon, Windows x86_64)
-are attached to each [GitHub Release](https://github.com/hunkweave/hunkweave/releases) together with `.sha256` checksums.
+are attached to each [GitHub Release](https://github.com/revbook-dev/revbook/releases) together with `.sha256` checksums.
 
 ```bash
 # Quick install on Linux & macOS (downloads & verifies the latest GitHub Release)
-curl -fsSL https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/revbook-dev/revbook/main/scripts/install.sh | sh
 
 # Upgrade an existing installation in place (Linux, macOS & Windows)
-hunkweave upgrade
+revbook upgrade
 ```
 
 ```powershell
 # Quick install on Windows (PowerShell)
-irm https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/revbook-dev/revbook/main/scripts/install.ps1 | iex
 ```
 
 **IDE Extensions:**
-- **VS Code / Cursor / Windsurf**: Install from [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=hunkweave.hunkweave) (includes bundled platform binaries where available).
-- **JetBrains IDEs**: Install `Hunkweave` (`dev.hunkweave.jetbrains`) from JetBrains Marketplace or download the plugin `.zip` from [GitHub Releases](https://github.com/hunkweave/hunkweave/releases).
+- **VS Code / Cursor / Windsurf**: Install from [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=revbook.revbook) (includes bundled platform binaries where available).
+- **JetBrains IDEs**: Install `RevBook` (`dev.revbook.jetbrains`) from JetBrains Marketplace or download the plugin `.zip` from [GitHub Releases](https://github.com/revbook-dev/revbook/releases).
 
-Releases also ship `hunkweave-api.schema.json`, the JSON Schema for IDE-client wire types
-(also available via `hunkweave schema`).
+Releases also ship `revbook-api.schema.json`, the JSON Schema for IDE-client wire types
+(also available via `revbook schema`).
 
 ## Build From Source
 
@@ -71,34 +71,34 @@ pnpm --dir web install --frozen-lockfile
 pnpm --dir web build
 
 # 2. Build the release binary
-cargo build --release -p hunkweave-cli
+cargo build --release -p revbook-cli
 
-# Binary is ready at ./target/release/hunkweave
+# Binary is ready at ./target/release/revbook
 ```
 
 ## Usage
 
 ```bash
 # Launch the Start screen (pick repos, PRs, branches, exclude patterns)
-hunkweave
+revbook
 
 # Review working tree or branch range
-hunkweave --working-tree
-hunkweave main..HEAD --spec ./DESIGN.md
+revbook --working-tree
+revbook main..HEAD --spec ./DESIGN.md
 
 # Multi-repo review with exclusions and offline grouping
-hunkweave ./api:main..HEAD ./web:main..HEAD --exclude '*.snap' --strategy none -y
+revbook ./api:main..HEAD ./web:main..HEAD --exclude '*.snap' --strategy none -y
 
 # Review GitHub PRs or GitLab MRs locally
-hunkweave pr https://github.com/org/repo/pull/42
+revbook pr https://github.com/org/repo/pull/42
 
 # Headless JSON handshake mode for IDE extensions
-hunkweave serve --headless --json --exit-on-stdin-eof
+revbook serve --headless --json --exit-on-stdin-eof
 ```
 
 ## Configuration
 
-Optional TOML configuration lives at `$XDG_CONFIG_HOME/hunkweave/config.toml` (or `~/.config/hunkweave/config.toml`):
+Optional TOML configuration lives at `$XDG_CONFIG_HOME/revbook/config.toml` (or `~/.config/revbook/config.toml`):
 
 ```toml
 default_strategy = "digest-ai"
@@ -109,30 +109,30 @@ bulk_line_threshold = 1500
 custom_sensitive_globs = ["**/secrets/**"]
 ```
 
-You can also place a `.gitignore`-syntax `.hunkweaveignore` file at the root of any repository.
+You can also place a `.gitignore`-syntax `.revbookignore` file at the root of any repository.
 
 ## Workspace Layout
 
 | Crate | Purpose |
 | --- | --- |
-| `hunkweave-core` | Git diff collection, secret guard, bulk/generated noise detection, SQLite store, verifier, `lol_html` sanitizer |
-| `hunkweave-ast` | `tree-sitter` symbol, static dependency graph, and code-folding extraction |
-| `hunkweave-ai` | `claude` / `codex` / `agy` / GitHub `copilot` CLI passthrough adapters, `digest-ai` & `ast-hybrid` analyzers, customizable prompt catalog (`prompts.rs`), Explain generator |
-| `hunkweave-server` | Loopback-only Axum HTTP/SSE server, CSRF/auth middleware, embedded UI (`embed-ui` feature) |
-| `hunkweave-cli` | CLI binary (`hunkweave`, `pr`, `bench`, `serve`, `schema`, `upgrade`) |
+| `revbook-core` | Git diff collection, secret guard, bulk/generated noise detection, SQLite store, verifier, `lol_html` sanitizer |
+| `revbook-ast` | `tree-sitter` symbol, static dependency graph, and code-folding extraction |
+| `revbook-ai` | `claude` / `codex` / `agy` / GitHub `copilot` CLI passthrough adapters, `digest-ai` & `ast-hybrid` analyzers, customizable prompt catalog (`prompts.rs`), Explain generator |
+| `revbook-server` | Loopback-only Axum HTTP/SSE server, CSRF/auth middleware, embedded UI (`embed-ui` feature) |
+| `revbook-cli` | CLI binary (`revbook`, `pr`, `bench`, `serve`, `schema`, `upgrade`) |
 | `web/` | React 19 + TypeScript + Vite + Tailwind web cockpit |
 
 ## Troubleshooting & FAQ
 
 - **Do I need an AI CLI or API key?** No. Unified, Split, Connected Ribbon, Clean Reading, and 3-Way diffs, Review Notes, Walkthrough UI, the Demo Review sandbox, and Offline AST grouping (`--strategy none`) work locally with zero AI setup.
-- **JetBrains says JCEF is unavailable:** Hunkweave's embedded cockpit requires a JetBrains Boot Runtime (JBR) compiled with JCEF. Run `Help | Find Action | Choose Boot Java Runtime for the IDE`, pick a JBR with JCEF, and restart.
-- **IDE warns about CLI version drift:** Run `hunkweave upgrade` in your terminal (or use the in-app **Upgrade** button in the IDE sidebar/settings). On Windows, stop any running sidecar first — the IDE plugins do this automatically before upgrading.
-- **Custom CLI binary path:** If `hunkweave` is not on your IDE's `PATH`, set `hunkweave.binaryPath` (VS Code) or `Settings -> Tools -> Hunkweave -> Binary path` (JetBrains).
+- **JetBrains says JCEF is unavailable:** RevBook's embedded cockpit requires a JetBrains Boot Runtime (JBR) compiled with JCEF. Run `Help | Find Action | Choose Boot Java Runtime for the IDE`, pick a JBR with JCEF, and restart.
+- **IDE warns about CLI version drift:** Run `revbook upgrade` in your terminal (or use the in-app **Upgrade** button in the IDE sidebar/settings). On Windows, stop any running sidecar first — the IDE plugins do this automatically before upgrading.
+- **Custom CLI binary path:** If `revbook` is not on your IDE's `PATH`, set `revbook.binaryPath` (VS Code) or `Settings -> Tools -> RevBook -> Binary path` (JetBrains).
 
 ## Documentation
 
-- [Feature Guide](./docs/FEATURES.md) — Workflow-by-workflow guide to every Hunkweave feature and how it helps you review code.
-- [Configuration & CLI Reference](./docs/CONFIGURATION.md) — `config.toml`, `.hunkweaveignore`, Secret Guard, editor URI templates, and CLI subcommands.
+- [Feature Guide](./docs/FEATURES.md) — Workflow-by-workflow guide to every RevBook feature and how it helps you review code.
+- [Configuration & CLI Reference](./docs/CONFIGURATION.md) — `config.toml`, `.revbookignore`, Secret Guard, editor URI templates, and CLI subcommands.
 - [Architecture Overview](./docs/ARCHITECTURE.md) — Workspace crate layout, data flow, 100% hunk coverage verifier, and local HTTP/SSE API.
 - [Changelog](./CHANGELOG.md) — Release-by-release history of what's new.
 

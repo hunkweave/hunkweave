@@ -1,6 +1,6 @@
-# Hunkweave Design System
+# RevBook Design System
 
-Hunkweave is a precision editorial code-review workbench. Every screen should feel calm, crisp, and IDE-native in both Light and Dark themes across all 5 accent palettes (`cobalt`, `teal`, `royal`, `copper`, `graphite`).
+RevBook is a precision editorial code-review workbench. Every screen should feel calm, crisp, and IDE-native in both Light and Dark themes across all 5 accent palettes (`cobalt`, `teal`, `royal`, `copper`, `graphite`).
 
 ## 1. Surface & Border Tokens (`web/src/index.css`)
 

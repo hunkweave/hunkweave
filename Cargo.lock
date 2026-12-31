@@ -682,100 +682,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
-name = "hunkweave-ai"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "blake3",
- "futures",
- "hunkweave-ast",
- "hunkweave-core",
- "libc",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
-]
-
-[[package]]
-name = "hunkweave-ast"
-version = "0.3.0"
-dependencies = [
- "hunkweave-core",
- "serde",
- "tempfile",
- "tree-sitter",
- "tree-sitter-javascript",
- "tree-sitter-rust",
- "tree-sitter-typescript",
-]
-
-[[package]]
-name = "hunkweave-cli"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "clap",
- "hunkweave-ai",
- "hunkweave-core",
- "hunkweave-server",
- "open",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "hunkweave-core"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "blake3",
- "futures",
- "globset",
- "ignore",
- "lol_html",
- "rusqlite",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
- "toml",
-]
-
-[[package]]
-name = "hunkweave-server"
-version = "0.3.0"
-dependencies = [
- "async-trait",
- "axum",
- "blake3",
- "futures",
- "hunkweave-ai",
- "hunkweave-ast",
- "hunkweave-core",
- "mime_guess",
- "rand",
- "reqwest",
- "rusqlite",
- "rust-embed",
- "schemars",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-stream",
-]
-
-[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1338,6 +1244,100 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "revbook-ai"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "blake3",
+ "futures",
+ "libc",
+ "revbook-ast",
+ "revbook-core",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "revbook-ast"
+version = "0.3.0"
+dependencies = [
+ "revbook-core",
+ "serde",
+ "tempfile",
+ "tree-sitter",
+ "tree-sitter-javascript",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
+name = "revbook-cli"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "clap",
+ "open",
+ "reqwest",
+ "revbook-ai",
+ "revbook-core",
+ "revbook-server",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "revbook-core"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "blake3",
+ "futures",
+ "globset",
+ "ignore",
+ "lol_html",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+]
+
+[[package]]
+name = "revbook-server"
+version = "0.3.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "blake3",
+ "futures",
+ "mime_guess",
+ "rand",
+ "reqwest",
+ "revbook-ai",
+ "revbook-ast",
+ "revbook-core",
+ "rusqlite",
+ "rust-embed",
+ "schemars",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]

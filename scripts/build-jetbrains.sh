@@ -38,7 +38,7 @@ else
   exit 1
 fi
 
-ZIP_PATH="$(ls -t "$JB_DIR"/build/distributions/hunkweave-jetbrains-*.zip 2>/dev/null | head -n 1 || true)"
+ZIP_PATH="$(ls -t "$JB_DIR"/build/distributions/revbook-jetbrains-*.zip 2>/dev/null | head -n 1 || true)"
 if [ -n "$ZIP_PATH" ]; then
   echo ""
   echo "Built JetBrains plugin ZIP:"

@@ -1,11 +1,11 @@
 # Feature Guide
 
-Modern AI tools generate code faster than ever — the bottleneck is now **reading, understanding, and trusting every change**. **hunkweave** helps developers review diffs thoroughly, understand unfamiliar code without getting lost, and stay aware of how their codebase evolves — all locally on your machine.
+Modern AI tools generate code faster than ever — the bottleneck is now **reading, understanding, and trusting every change**. **revbook** helps developers review diffs thoroughly, understand unfamiliar code without getting lost, and stay aware of how their codebase evolves — all locally on your machine.
 
 > **Looking for setup flags or config keys?** See [Configuration & CLI Reference](./CONFIGURATION.md).
 > **Want to see what changed in each version?** See the [Changelog](../CHANGELOG.md).
 
-**Watch the full 3-minute walkthrough:** [Hunkweave v0.3.0 Tour on YouTube](https://youtu.be/q1IPtE_tTWU)
+**Watch the full 3-minute walkthrough:** [RevBook v0.3.0 Tour on YouTube](https://youtu.be/q1IPtE_tTWU)
 
 ---
 
@@ -17,7 +17,7 @@ Modern AI tools generate code faster than ever — the bottleneck is now **readi
 - **Sticky Real-Code File Minimap & Overview Ruler**: Keep your place in long files with a sticky per-file minimap showing real code alongside a compact overview ruler across all diff modes.
 - **Automatic Noise Folding**: Lockfiles, generated files, and oversized bulk diffs are folded automatically so you stay focused on meaningful logic.
 - **Include / Exclude Filters & Ignore Whitespace (`-w`)**: Filter files interactively inside a review (including `!negation` rules and per-file `Only` / `Exclude` controls), and toggle whitespace-only diff filtering on demand.
-- **Live Working-Tree Change Detection**: Hunkweave watches disk changes and shows a subtle refresh banner whenever reviewed files are updated while you work.
+- **Live Working-Tree Change Detection**: RevBook watches disk changes and shows a subtle refresh banner whenever reviewed files are updated while you work.
 
 ### Demo: The Story First (System Map, Decisions, Drift Alerts & Checkpoints)
 
@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/decb1ca6-f308-48a7-a141-96a1f5e0508f
 
 ## 2. Native IDE Code Intelligence
 
-Inside VS Code and JetBrains IDEs, Hunkweave bridges directly into your IDE's language analyzer so reviewing diffs feels native:
+Inside VS Code and JetBrains IDEs, RevBook bridges directly into your IDE's language analyzer so reviewing diffs feels native:
 
 - **Hover Documentation**: Hover over any symbol in any diff mode to view formatted documentation, type signatures, clickable external docs links, and direct source links.
 - **Syntax-Highlighted Peek Definition**: Inspect definitions inline without losing your place in the diff.
@@ -52,7 +52,7 @@ Everything in Sections 1 and 2 works **100% offline with zero AI setup** (`--str
 - **Line-Mapped Full-File Walkthrough**: Open a syntax-highlighted walkthrough synced side by side with code lines — useful for understanding entire files, not just diffs.
 - **Unified Resizable AI Dock**: One docked, resizable panel for **File Summary**, **Walkthrough**, **Explain Selection** (Markdown, Mermaid diagrams, and sandboxed interactive visuals), and context-aware **Ask** chat powered by warm CLI sessions.
 - **Customizable Built-in Prompts**: View, override, or reset any built-in AI prompt directly from **Settings** (or via `[prompts]` in `config.toml`) to match your team's style and depth preference.
-- **Fail-Fast CLI Login Detection**: If an AI CLI needs authentication, Hunkweave stops immediately and shows an actionable banner with a copyable login command, provider switch, and retry.
+- **Fail-Fast CLI Login Detection**: If an AI CLI needs authentication, RevBook stops immediately and shows an actionable banner with a copyable login command, provider switch, and retry.
 
 ### Demo: When Code Gets Dense (AI Dock, Walkthrough, Slides & Built-in Prompts)
 
@@ -62,7 +62,7 @@ https://github.com/user-attachments/assets/10852df9-4427-48a6-9baa-0dd6518217c9
 
 ## 4. Staying Aware of Your Codebase
 
-As projects grow and multiple AI changes land, it's easy to lose the big picture. Hunkweave helps you keep mental models up to date:
+As projects grow and multiple AI changes land, it's easy to lose the big picture. RevBook helps you keep mental models up to date:
 
 - **Multi-View System Map & Live Workflow DAG**: Explore changes across **Story Flow**, **Architecture Graph** (with Focus Selected filtering), **Swimlanes**, and **Dependency Table**, while tracking analysis progress stage by stage in an interactive workflow graph.
 - **Living Codebase Map**: Visualize module heat and dependency relationships across your repository.
@@ -108,7 +108,7 @@ https://github.com/user-attachments/assets/0573fd68-aaee-40da-98e5-ce9e20fea5f1
 
 ## Further Reading
 
-- [Configuration & CLI Reference](./CONFIGURATION.md) — `config.toml`, `.hunkweaveignore`, Secret Guard, editor URIs, and CLI subcommands.
+- [Configuration & CLI Reference](./CONFIGURATION.md) — `config.toml`, `.revbookignore`, Secret Guard, editor URIs, and CLI subcommands.
 - [Architecture Overview](./ARCHITECTURE.md) — Workspace crate layout, data flow, 100% hunk coverage verifier, and local HTTP/SSE API.
 - [Changelog](../CHANGELOG.md) — Release-by-release history of what's new.
 - [Security Policy](../SECURITY.md) — Threat model, sandboxing, and reporting vulnerabilities.

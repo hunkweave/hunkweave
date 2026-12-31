@@ -1,5 +1,5 @@
 name: Bug report
-description: File a bug report for hunkweave CLI, server, or web cockpit
+description: File a bug report for revbook CLI, server, or web cockpit
 labels: ["bug"]
 body:
   - type: markdown
@@ -20,7 +20,7 @@ body:
       label: Steps to reproduce
       description: Commands, flags, or UI interactions that reproduce the issue.
       placeholder: |
-        1. Run `hunkweave ...`
+        1. Run `revbook ...`
         2. Open ...
         3. Observe ...
     validations:
@@ -35,9 +35,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: hunkweave version
-      description: Output of `hunkweave --version` (or git commit SHA if built from source).
-      placeholder: "e.g. hunkweave 0.3.0"
+      label: revbook version
+      description: Output of `revbook --version` (or git commit SHA if built from source).
+      placeholder: "e.g. revbook 0.3.0"
     validations:
       required: true
   - type: dropdown

@@ -1,12 +1,12 @@
 import * as vscode from "vscode";
 import { CockpitPanelManager } from "./cockpitPanel.js";
-import { HunkweaveServerManager } from "./server.js";
+import { RevBookServerManager } from "./server.js";
 import {
   ActionsTreeProvider,
   ReviewsTreeProvider,
   ServerTreeProvider,
 } from "./sidebar.js";
-import { HunkweaveStatusBar } from "./statusBar.js";
+import { RevBookStatusBar } from "./statusBar.js";
 
 type QuickScope =
   | { kind: "working_tree" }
@@ -31,14 +31,14 @@ interface RecentReviewContextTarget {
   open: boolean;
 }
 
-let activeServer: HunkweaveServerManager | null = null;
+let activeServer: RevBookServerManager | null = null;
 
 export function activate(context: vscode.ExtensionContext): void {
-  const output = vscode.window.createOutputChannel("Hunkweave");
+  const output = vscode.window.createOutputChannel("RevBook");
   const extVersion = (context.extension.packageJSON as { version?: string } | undefined)?.version;
-  const server = new HunkweaveServerManager(context.extensionPath, output, extVersion);
+  const server = new RevBookServerManager(context.extensionPath, output, extVersion);
   activeServer = server;
-  const statusBar = new HunkweaveStatusBar();
+  const statusBar = new RevBookStatusBar();
 
   const actionsProvider = new ActionsTreeProvider();
   const reviewsProvider = new ReviewsTreeProvider(server);
@@ -54,7 +54,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   const syncReviewOpenContext = (): void => {
-    void vscode.commands.executeCommand("setContext", "hunkweave.reviewOpen", cockpit.hasOpenReview());
+    void vscode.commands.executeCommand("setContext", "revbook.reviewOpen", cockpit.hasOpenReview());
   };
   cockpit.onDidChangeOpenReviews(syncReviewOpenContext);
 
@@ -68,22 +68,22 @@ export function activate(context: vscode.ExtensionContext): void {
     server,
     statusBar,
     cockpit,
-    vscode.window.registerWebviewPanelSerializer("hunkweave.cockpit", {
+    vscode.window.registerWebviewPanelSerializer("revbook.cockpit", {
       deserializeWebviewPanel: (panel, state) => cockpit.revivePanel(panel, state),
     }),
-    vscode.window.registerTreeDataProvider("hunkweave.actions", actionsProvider),
-    vscode.window.registerTreeDataProvider("hunkweave.reviews", reviewsProvider),
-    vscode.window.registerTreeDataProvider("hunkweave.server", serverProvider),
-    vscode.commands.registerCommand("hunkweave.openStart", async () => {
+    vscode.window.registerTreeDataProvider("revbook.actions", actionsProvider),
+    vscode.window.registerTreeDataProvider("revbook.reviews", reviewsProvider),
+    vscode.window.registerTreeDataProvider("revbook.server", serverProvider),
+    vscode.commands.registerCommand("revbook.openStart", async () => {
       await runWithErrorBanner(() => cockpit.open("/"));
     }),
-    vscode.commands.registerCommand("hunkweave.addFileContext", async (resource?: vscode.Uri) => {
+    vscode.commands.registerCommand("revbook.addFileContext", async (resource?: vscode.Uri) => {
       await runWithErrorBanner(() => addFileContext(server, cockpit, resource));
     }),
-    vscode.commands.registerCommand("hunkweave.addSelectionContext", async () => {
+    vscode.commands.registerCommand("revbook.addSelectionContext", async () => {
       await runWithErrorBanner(() => addSelectionContext(server, cockpit));
     }),
-    vscode.commands.registerCommand("hunkweave.openReview", async (reviewId?: string) => {
+    vscode.commands.registerCommand("revbook.openReview", async (reviewId?: string) => {
       if (!reviewId) {
         await runWithErrorBanner(async () => {
           const response = await server.apiRequest("/api/recent");
@@ -109,7 +109,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 reviewId: r.id as string | null,
               })),
             ],
-            { title: "Hunkweave: Open Review", placeHolder: "Choose a recent review or open Start Screen" }
+            { title: "RevBook: Open Review", placeHolder: "Choose a recent review or open Start Screen" }
           );
           if (!picked) return;
           if (!picked.reviewId) {
@@ -125,7 +125,7 @@ export function activate(context: vscode.ExtensionContext): void {
       );
     }),
     vscode.commands.registerCommand(
-      "hunkweave.openNote",
+      "revbook.openNote",
       async (
         reviewId?: string,
         noteId?: string,
@@ -138,19 +138,19 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       }
     ),
-    vscode.commands.registerCommand("hunkweave.reviewWorkingTree", async () => {
+    vscode.commands.registerCommand("revbook.reviewWorkingTree", async () => {
       await runWithErrorBanner(() =>
         startWorkspaceReview(server, cockpit, reviewsProvider, { kind: "working_tree" })
       );
     }),
-    vscode.commands.registerCommand("hunkweave.reviewStaged", async () => {
+    vscode.commands.registerCommand("revbook.reviewStaged", async () => {
       await runWithErrorBanner(() =>
         startWorkspaceReview(server, cockpit, reviewsProvider, { kind: "staged" })
       );
     }),
-    vscode.commands.registerCommand("hunkweave.reviewBranchRange", async () => {
+    vscode.commands.registerCommand("revbook.reviewBranchRange", async () => {
       const range = await vscode.window.showInputBox({
-        title: "Hunkweave: Branch / Commit Range",
+        title: "RevBook: Branch / Commit Range",
         prompt: "Enter a Git range to review across the workspace",
         value: "main..HEAD",
         placeHolder: "main..HEAD",
@@ -164,9 +164,9 @@ export function activate(context: vscode.ExtensionContext): void {
         })
       );
     }),
-    vscode.commands.registerCommand("hunkweave.reviewPr", async () => {
+    vscode.commands.registerCommand("revbook.reviewPr", async () => {
       const prTarget = await vscode.window.showInputBox({
-        title: "Hunkweave: Review Pull Request / Merge Request",
+        title: "RevBook: Review Pull Request / Merge Request",
         prompt: "Enter a GitHub PR / GitLab MR URL or PR number (e.g. 42)",
         placeHolder: "https://github.com/org/repo/pull/42 or 42",
         validateInput: (val) => (val.trim() ? null : "PR URL or number is required"),
@@ -176,35 +176,35 @@ export function activate(context: vscode.ExtensionContext): void {
         startPrReview(server, cockpit, reviewsProvider, prTarget.trim())
       );
     }),
-    vscode.commands.registerCommand("hunkweave.refreshSidebar", () => {
+    vscode.commands.registerCommand("revbook.refreshSidebar", () => {
       reviewsProvider.refresh();
       serverProvider.refresh();
     }),
-    vscode.commands.registerCommand("hunkweave.restartServer", async () => {
+    vscode.commands.registerCommand("revbook.restartServer", async () => {
       await runWithErrorBanner(async () => {
         await server.restart();
         reviewsProvider.refresh();
-        void vscode.window.showInformationMessage("Hunkweave sidecar server restarted.");
+        void vscode.window.showInformationMessage("RevBook sidecar server restarted.");
       });
     }),
-    vscode.commands.registerCommand("hunkweave.startServer", async () => {
+    vscode.commands.registerCommand("revbook.startServer", async () => {
       await runWithErrorBanner(async () => {
         await server.start();
         reviewsProvider.refresh();
-        void vscode.window.showInformationMessage("Hunkweave sidecar server started.");
+        void vscode.window.showInformationMessage("RevBook sidecar server started.");
       });
     }),
-    vscode.commands.registerCommand("hunkweave.stopServer", async () => {
+    vscode.commands.registerCommand("revbook.stopServer", async () => {
       await server.stop();
       reviewsProvider.refresh();
-      void vscode.window.showInformationMessage("Hunkweave sidecar server stopped.");
+      void vscode.window.showInformationMessage("RevBook sidecar server stopped.");
     }),
-    vscode.commands.registerCommand("hunkweave.upgradeCli", async () => {
+    vscode.commands.registerCommand("revbook.upgradeCli", async () => {
       await runWithErrorBanner(async () => {
         const checkResult = await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
-            title: "Checking for Hunkweave CLI updates...",
+            title: "Checking for RevBook CLI updates...",
             cancellable: false,
           },
           () => server.checkForCliUpdates()
@@ -220,7 +220,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }
 
         const choice = await vscode.window.showInformationMessage(
-          `Hunkweave CLI update available: v${checkResult.current_version} → v${checkResult.latest_version}`,
+          `RevBook CLI update available: v${checkResult.current_version} → v${checkResult.latest_version}`,
           "Upgrade Now"
         );
         if (choice !== "Upgrade Now") return;
@@ -229,11 +229,11 @@ export function activate(context: vscode.ExtensionContext): void {
         const upgradeResult = await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
-            title: `Upgrading Hunkweave CLI to v${checkResult.latest_version}...`,
+            title: `Upgrading RevBook CLI to v${checkResult.latest_version}...`,
             cancellable: false,
           },
           async () => {
-            // Stop the running sidecar first so Windows does not lock hunkweave.exe during upgrade.
+            // Stop the running sidecar first so Windows does not lock revbook.exe during upgrade.
             if (wasRunning) {
               await server.stop();
             }
@@ -256,16 +256,16 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       });
     }),
-    vscode.commands.registerCommand("hunkweave.showLogs", () => {
+    vscode.commands.registerCommand("revbook.showLogs", () => {
       output.show(true);
     }),
-    vscode.commands.registerCommand("hunkweave.explainSelection", () =>
+    vscode.commands.registerCommand("revbook.explainSelection", () =>
       dispatchEditorAction(cockpit, "explain")
     ),
-    vscode.commands.registerCommand("hunkweave.addReviewNote", () =>
+    vscode.commands.registerCommand("revbook.addReviewNote", () =>
       dispatchEditorAction(cockpit, "note")
     ),
-    vscode.commands.registerCommand("hunkweave.walkthroughFile", () =>
+    vscode.commands.registerCommand("revbook.walkthroughFile", () =>
       dispatchEditorAction(cockpit, "walkthrough")
     )
   );
@@ -303,18 +303,18 @@ async function dispatchEditorAction(
     selectedText,
   });
   if (!sent) {
-    void vscode.window.showInformationMessage("Open a Hunkweave review tab first.");
+    void vscode.window.showInformationMessage("Open a RevBook review tab first.");
   }
 }
 
 async function addFileContext(
-  server: HunkweaveServerManager,
+  server: RevBookServerManager,
   cockpit: CockpitPanelManager,
   resource?: vscode.Uri
 ): Promise<void> {
   const uri = resource ?? vscode.window.activeTextEditor?.document.uri;
   if (!uri) {
-    void vscode.window.showWarningMessage("Open a file before adding it as Hunkweave context.");
+    void vscode.window.showWarningMessage("Open a file before adding it as RevBook context.");
     return;
   }
   const source = await vscode.window.showQuickPick(
@@ -322,7 +322,7 @@ async function addFileContext(
       { label: "Saved file", description: "Read from disk; excludes unsaved editor changes" },
       { label: "Current buffer", description: "Includes unsaved editor changes" },
     ],
-    { title: "Hunkweave: Add File as Context", placeHolder: "Choose which file contents to include" }
+    { title: "RevBook: Add File as Context", placeHolder: "Choose which file contents to include" }
   );
   if (!source) return;
 
@@ -343,12 +343,12 @@ async function addFileContext(
 }
 
 async function addSelectionContext(
-  server: HunkweaveServerManager,
+  server: RevBookServerManager,
   cockpit: CockpitPanelManager
 ): Promise<void> {
   const editor = vscode.window.activeTextEditor;
   if (!editor || editor.selection.isEmpty) {
-    void vscode.window.showWarningMessage("Select some code before adding Hunkweave context.");
+    void vscode.window.showWarningMessage("Select some code before adding RevBook context.");
     return;
   }
   const content = editor.document.getText(editor.selection);
@@ -364,7 +364,7 @@ async function addSelectionContext(
 }
 
 async function addContextToChosenTarget(
-  server: HunkweaveServerManager,
+  server: RevBookServerManager,
   cockpit: CockpitPanelManager,
   item: { name: string; content: string }
 ): Promise<void> {
@@ -373,19 +373,19 @@ async function addContextToChosenTarget(
       { label: "New review", description: "Add to the Start Screen context", targetType: "new" as const },
       { label: "Existing review…", description: "Preview a separate context version", targetType: "existing" as const },
     ],
-    { title: "Hunkweave: Choose Context Destination", placeHolder: "Choose where to add this context" }
+    { title: "RevBook: Choose Context Destination", placeHolder: "Choose where to add this context" }
   );
   if (!destination) return;
   if (destination.targetType === "new") {
     await cockpit.addContextToNewReview(item);
-    void vscode.window.showInformationMessage(`Added ${item.name} to the Hunkweave Start Screen context.`);
+    void vscode.window.showInformationMessage(`Added ${item.name} to the RevBook Start Screen context.`);
     return;
   }
 
   const response = await server.apiRequest("/api/recent");
-  if (!response.ok) throw new Error(`Could not load recent Hunkweave reviews (HTTP ${response.status}).`);
+  if (!response.ok) throw new Error(`Could not load recent RevBook reviews (HTTP ${response.status}).`);
   const recent = JSON.parse(response.bodyText) as RecentReviewContextTarget[];
-  if (!Array.isArray(recent)) throw new Error("Hunkweave returned an invalid recent review list.");
+  if (!Array.isArray(recent)) throw new Error("RevBook returned an invalid recent review list.");
   const openReviews = recent.filter((review) => review.open);
   if (openReviews.length === 0) {
     void vscode.window.showInformationMessage("There are no open reviews to add context to.");
@@ -397,7 +397,7 @@ async function addContextToChosenTarget(
       description: review.id,
       reviewId: review.id,
     })),
-    { title: "Hunkweave: Choose Review", placeHolder: "A separate review version will be created" }
+    { title: "RevBook: Choose Review", placeHolder: "A separate review version will be created" }
   );
   if (!selected) return;
   await cockpit.addContextToReview(selected.reviewId, item);
@@ -414,10 +414,10 @@ export async function deactivate(): Promise<void> {
 }
 
 async function resolveStartAnalysisDefaults(
-  server: HunkweaveServerManager
+  server: RevBookServerManager
 ): Promise<{ strategy: string; provider: string | null; model: string | null }> {
   const configured = vscode.workspace
-    .getConfiguration("hunkweave")
+    .getConfiguration("revbook")
     .get<string>("defaultStrategy");
 
   const ctxRes = await server.apiRequest("/api/start/context");
@@ -443,7 +443,7 @@ function getWorkspacePaths(): string[] {
 }
 
 async function startReviewWithPreview(
-  server: HunkweaveServerManager,
+  server: RevBookServerManager,
   cockpit: CockpitPanelManager,
   reviewsProvider: ReviewsTreeProvider,
   repos: Array<{ path: string; scope: unknown }>,
@@ -490,7 +490,7 @@ async function startReviewWithPreview(
 }
 
 async function startWorkspaceReview(
-  server: HunkweaveServerManager,
+  server: RevBookServerManager,
   cockpit: CockpitPanelManager,
   reviewsProvider: ReviewsTreeProvider,
   scope: QuickScope
@@ -498,7 +498,7 @@ async function startWorkspaceReview(
   const folders = getWorkspacePaths();
   if (folders.length === 0) {
     void vscode.window.showWarningMessage(
-      "No workspace folder is open — opening Hunkweave Start Screen instead."
+      "No workspace folder is open — opening RevBook Start Screen instead."
     );
     await cockpit.open("/");
     return;
@@ -507,7 +507,7 @@ async function startWorkspaceReview(
   await vscode.window.withProgress(
     {
       location: vscode.ProgressLocation.Notification,
-      title: "Starting Hunkweave review...",
+      title: "Starting RevBook review...",
       cancellable: false,
     },
     async () => {
@@ -526,7 +526,7 @@ async function startWorkspaceReview(
 }
 
 async function startPrReview(
-  server: HunkweaveServerManager,
+  server: RevBookServerManager,
   cockpit: CockpitPanelManager,
   reviewsProvider: ReviewsTreeProvider,
   prTarget: string
@@ -572,11 +572,11 @@ async function runWithErrorBanner(fn: () => Promise<void>): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const action = await vscode.window.showErrorMessage(
-      `Hunkweave: ${message}`,
+      `RevBook: ${message}`,
       "Show Logs"
     );
     if (action === "Show Logs") {
-      await vscode.commands.executeCommand("hunkweave.showLogs");
+      await vscode.commands.executeCommand("revbook.showLogs");
     }
   }
 }

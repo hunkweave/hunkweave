@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { HunkweaveApi } from "../lib/api";
+import type { RevBookApi } from "../lib/api";
 import type { FileEntry } from "../types/api";
 import type { IdeReferencesResponse } from "../types/ideIntel";
 import {
@@ -29,7 +29,7 @@ export interface OpenUsagesArgs {
 }
 
 export interface UseUsagesPanelArgs {
-  api: HunkweaveApi;
+  api: RevBookApi;
   ledgerFiles: FileEntry[];
   ideReferencesSupported: boolean;
   requestIdeReferences: (

@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # Prints the Homebrew formula for a release tag using the .sha256 files in a dist directory.
-# Usage: scripts/render-homebrew-formula.sh v0.1.0 dist > Formula/hunkweave.rb
+# Usage: scripts/render-homebrew-formula.sh v0.1.0 dist > Formula/revbook.rb
 set -euo pipefail
 
 tag="${1:?usage: $0 <tag> <dist-dir>}"
 dist="${2:?usage: $0 <tag> <dist-dir>}"
 version="${tag#v}"
-repo="https://github.com/hunkweave/hunkweave"
+repo="https://github.com/revbook-dev/revbook"
 
 sha() {
-  local file="$dist/hunkweave-${tag}-$1.tar.gz.sha256"
+  local file="$dist/revbook-${tag}-$1.tar.gz.sha256"
   [ -f "$file" ] || { echo "missing $file" >&2; exit 1; }
   cut -d' ' -f1 "$file"
 }
 
-url() { echo "${repo}/releases/download/${tag}/hunkweave-${tag}-$1.tar.gz"; }
+url() { echo "${repo}/releases/download/${tag}/revbook-${tag}-$1.tar.gz"; }
 
 cat <<EOF
-class Hunkweave < Formula
+class RevBook < Formula
   desc "Story-driven local code review CLI and web cockpit"
   homepage "${repo}"
   version "${version}"
@@ -44,11 +44,11 @@ class Hunkweave < Formula
   end
 
   def install
-    bin.install "hunkweave"
+    bin.install "revbook"
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/hunkweave --version")
+    assert_match version.to_s, shell_output("#{bin}/revbook --version")
   end
 end
 EOF

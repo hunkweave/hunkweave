@@ -1,4 +1,4 @@
-import type { HunkweaveApi } from "./api";
+import type { RevBookApi } from "./api";
 import { buildPrReviewDigest } from "./prDigest";
 import type {
   ExplainPayload,
@@ -532,7 +532,7 @@ function clone<T>(value: T): T {
 }
 
 /** Creates an isolated, zero-network in-memory demo review cockpit API for first-time exploration. */
-export function createDemoHunkweaveApi(): HunkweaveApi {
+export function createDemoRevBookApi(): RevBookApi {
   const state = buildInitialDemoSession();
   let noteCounter = 2;
 

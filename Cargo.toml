@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/hunkweave-core",
-    "crates/hunkweave-ast",
-    "crates/hunkweave-ai",
-    "crates/hunkweave-server",
-    "crates/hunkweave-cli",
+    "crates/revbook-core",
+    "crates/revbook-ast",
+    "crates/revbook-ai",
+    "crates/revbook-server",
+    "crates/revbook-cli",
 ]
 
 [workspace.package]
@@ -13,16 +13,16 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 version = "0.3.0"
 rust-version = "1.88"
-repository = "https://github.com/hunkweave/hunkweave"
-homepage = "https://github.com/hunkweave/hunkweave"
+repository = "https://github.com/revbook-dev/revbook"
+homepage = "https://github.com/revbook-dev/revbook"
 keywords = ["git", "diff", "code-review", "cli", "ai"]
 categories = ["development-tools", "command-line-utilities"]
 
 [workspace.dependencies]
-hunkweave-core = { path = "crates/hunkweave-core" }
-hunkweave-ast = { path = "crates/hunkweave-ast" }
-hunkweave-ai = { path = "crates/hunkweave-ai" }
-hunkweave-server = { path = "crates/hunkweave-server" }
+revbook-core = { path = "crates/revbook-core" }
+revbook-ast = { path = "crates/revbook-ast" }
+revbook-ai = { path = "crates/revbook-ai" }
+revbook-server = { path = "crates/revbook-server" }
 async-trait = "0.1"
 axum = "0.8"
 blake3 = "1"

@@ -4,7 +4,7 @@ import {
   createInitialWorkflowState,
   type AnalysisWorkflowState,
 } from "../components/analysis/AnalysisProgressTree";
-import type { HunkweaveApi } from "../lib/api";
+import type { RevBookApi } from "../lib/api";
 import { parseExcludeInput } from "../lib/exclude";
 import type { AnalysisProgress, ReviewPlan, SessionResponse } from "../types/api";
 
@@ -36,7 +36,7 @@ export function runTargetLabel(
 }
 
 export interface UseAnalysisStreamArgs {
-  api: HunkweaveApi;
+  api: RevBookApi;
   session: SessionResponse | null;
   setPlan: (plan: ReviewPlan | null) => void;
   loadSession: () => Promise<void>;

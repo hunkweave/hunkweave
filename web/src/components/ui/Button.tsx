@@ -42,7 +42,7 @@ const ICON_SIZE_CLASSES: Record<ButtonSize, string> = {
   md: "h-8 w-8 p-0",
 };
 
-/** Shared Hunkweave button primitive enforcing consistent sizing, states, and tooltip shortcut metadata. */
+/** Shared RevBook button primitive enforcing consistent sizing, states, and tooltip shortcut metadata. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
     variant = "secondary",

@@ -45,7 +45,7 @@ import {
   isIdeHost,
 } from "./ideBridge";
 
-export interface HunkweaveApi {
+export interface RevBookApi {
   getSession(): Promise<SessionResponse>;
   refreshReview(opts?: { ignore_whitespace?: boolean }): Promise<{ revision: number }>;
   previewVerificationVersion(): Promise<ForkContextPreview>;
@@ -190,7 +190,7 @@ export function isReviewNotOpen(err: unknown): boolean {
 }
 
 /** `api` whose requests also report a closed review to `onNotOpen`; they still reject. */
-export function watchNotOpen(api: HunkweaveApi, onNotOpen: () => void): HunkweaveApi {
+export function watchNotOpen(api: RevBookApi, onNotOpen: () => void): RevBookApi {
   const wrapped: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(api)) {
     if (typeof value !== "function") {
@@ -206,7 +206,7 @@ export function watchNotOpen(api: HunkweaveApi, onNotOpen: () => void): Hunkweav
       });
     };
   }
-  return wrapped as unknown as HunkweaveApi;
+  return wrapped as unknown as RevBookApi;
 }
 
 async function parseErrorResponse(response: Response): Promise<never> {
@@ -370,7 +370,7 @@ export function reviewIdFromPath(pathname: string): string | null {
   }
 }
 
-export function createHunkweaveApi(reviewId: string): HunkweaveApi {
+export function createRevBookApi(reviewId: string): RevBookApi {
   const base = `/api/r/${encodeURIComponent(reviewId)}`;
   const u = (path: string) => `${base}${path}`;
 
@@ -647,6 +647,6 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
 }
 
 /** The API of the review this page shows. */
-export const hunkweaveApi: HunkweaveApi = createHunkweaveApi(
+export const revbookApi: RevBookApi = createRevBookApi(
   typeof window === "undefined" ? "" : reviewIdFromPath(window.location.pathname) ?? ""
 );

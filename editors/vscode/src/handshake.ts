@@ -9,7 +9,7 @@ export interface HeadlessHandshake {
   pid: number;
 }
 
-/** Parses and validates the single-line JSON handshake printed by `hunkweave serve --headless --json`. */
+/** Parses and validates the single-line JSON handshake printed by `revbook serve --headless --json`. */
 export function parseHandshakeLine(rawLine: string): HeadlessHandshake | null {
   const trimmed = rawLine.trim();
   if (!trimmed.startsWith("{")) return null;
@@ -92,8 +92,8 @@ function safeJsonScriptLiteral(value: string): string {
 
 /**
  * Rewrites built Vite `index.html` asset URLs to `vscode-webview://` URIs, sets a strict
- * Webview CSP matching Hunkweave's requirements (Shiki WASM, Mermaid, sandboxed Explain widgets),
- * and injects `window.__HUNKWEAVE_INITIAL_PATH__` and optional `window.__HUNKWEAVE_INITIAL_THEME__`.
+ * Webview CSP matching RevBook's requirements (Shiki WASM, Mermaid, sandboxed Explain widgets),
+ * and injects `window.__REVBOOK_INITIAL_PATH__` and optional `window.__REVBOOK_INITIAL_THEME__`.
  */
 export function rewriteWebviewHtml(
   rawHtml: string,
@@ -122,11 +122,11 @@ export function rewriteWebviewHtml(
   );
 
   const themeScript = initialTheme
-    ? `\n    <script nonce="${nonce}">window.__HUNKWEAVE_INITIAL_THEME__ = ${safeJsonScriptLiteral(initialTheme)};</script>`
+    ? `\n    <script nonce="${nonce}">window.__REVBOOK_INITIAL_THEME__ = ${safeJsonScriptLiteral(initialTheme)};</script>`
     : "";
   const injection = [
     `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
-    `<script nonce="${nonce}">window.__HUNKWEAVE_INITIAL_PATH__ = ${safeJsonScriptLiteral(initialPath)};</script>${themeScript}`,
+    `<script nonce="${nonce}">window.__REVBOOK_INITIAL_PATH__ = ${safeJsonScriptLiteral(initialPath)};</script>${themeScript}`,
   ].join("\n    ");
 
   if (rewritten.includes("</head>")) {

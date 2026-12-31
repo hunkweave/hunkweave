@@ -12,7 +12,7 @@ export interface CliUpdateSectionProps {
   open: boolean;
 }
 
-/** Settings section to check for CLI updates and run `hunkweave upgrade`. */
+/** Settings section to check for CLI updates and run `revbook upgrade`. */
 export function CliUpdateSection({ open }: CliUpdateSectionProps) {
   const [serverVersion, setServerVersion] = useState<string | null>(null);
   const [prerelease, setPrerelease] = useState(false);
@@ -88,7 +88,7 @@ export function CliUpdateSection({ open }: CliUpdateSectionProps) {
 
       <p className="text-[11px] leading-relaxed text-[var(--hw-muted)]">
         Check GitHub Releases and upgrade the running{" "}
-        <code className="rounded bg-[var(--hw-subtle)] px-1 font-mono text-[10px]">hunkweave</code>{" "}
+        <code className="rounded bg-[var(--hw-subtle)] px-1 font-mono text-[10px]">revbook</code>{" "}
         CLI binary in place with SHA-256 verification.
       </p>
 
@@ -134,8 +134,8 @@ export function CliUpdateSection({ open }: CliUpdateSectionProps) {
           </div>
           <p className="mt-0.5 text-[10px] opacity-90">
             {isIdeHost()
-              ? "Restart the Hunkweave sidecar server to use the new CLI."
-              : "Restart hunkweave in your terminal to use the new CLI."}
+              ? "Restart the RevBook sidecar server to use the new CLI."
+              : "Restart revbook in your terminal to use the new CLI."}
           </p>
         </InlineAlert>
       )}

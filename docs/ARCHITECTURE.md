@@ -1,26 +1,26 @@
 # Architecture Overview
 
-`hunkweave` is a Rust workspace of five crates plus an embedded React/TypeScript web cockpit (`web/`). It keeps git diff parsing, secret filtering, hunk verification, and local state deterministic in Rust, while delegating narrative grouping and Q&A to pluggable local AI CLI adapters.
+`revbook` is a Rust workspace of five crates plus an embedded React/TypeScript web cockpit (`web/`). It keeps git diff parsing, secret filtering, hunk verification, and local state deterministic in Rust, while delegating narrative grouping and Q&A to pluggable local AI CLI adapters.
 
 ## Data Flow
 
 ```mermaid
 flowchart LR
-    Targets["Git Ranges / Working Tree / PRs"] --> Core["hunkweave-core\n(Collect, Secret Guard, Noise Fold, Ledger)"]
-    Core --> AST["hunkweave-ast\n(tree-sitter Symbols & Imports)"]
-    Core --> AI["hunkweave-ai\n(digest-ai / ast-hybrid / Explain / Ask)"]
+    Targets["Git Ranges / Working Tree / PRs"] --> Core["revbook-core\n(Collect, Secret Guard, Noise Fold, Ledger)"]
+    Core --> AST["revbook-ast\n(tree-sitter Symbols & Imports)"]
+    Core --> AI["revbook-ai\n(digest-ai / ast-hybrid / Explain / Ask)"]
     AST --> AI
-    AI --> Verifier["hunkweave-core::verifier\n(100% Hunk Coverage Check)"]
-    Core --> Server["hunkweave-server\n(Loopback Axum HTTP/SSE + SQLite)"]
+    AI --> Verifier["revbook-core::verifier\n(100% Hunk Coverage Check)"]
+    Core --> Server["revbook-server\n(Loopback Axum HTTP/SSE + SQLite)"]
     Verifier --> Server
     Server --> UI["Embedded Web Cockpit (web/)\nor Headless IDE Extension"]
 ```
 
-1. **Collection & Deterministic Ledger (`hunkweave-core`)**: Git diffs are collected across one or more repositories or PRs, normalized, checked by Secret Guard and noise folding, and indexed into a `HunkLedger` using stable content hashes.
-2. **Optional Static Graph (`hunkweave-ast`)**: When `ast-hybrid` is selected, `tree-sitter` parses changed Rust, TypeScript, and JavaScript files locally to extract symbols and verified static dependency edges.
-3. **Analysis & Interactive AI (`hunkweave-ai`)**: Analyzers (`digest-ai`, `ast-hybrid`, or offline `none`) organize hunks into chapters with story flow and dependency edges. Provider CLIs (`claude`, `codex`, `agy`, `copilot`) are invoked via isolated temporary directories with tool execution disabled.
-4. **Verification (`hunkweave-core::verifier`)**: Every non-excluded hunk in the ledger is checked against the generated plan so no hunk is silently dropped or duplicated.
-5. **Local Server & UI (`hunkweave-server` + `web/`)**: An Axum server bound strictly to `127.0.0.1` serves the embedded SPA and authenticated HTTP/SSE endpoints backed by SQLite (`state.db`).
+1. **Collection & Deterministic Ledger (`revbook-core`)**: Git diffs are collected across one or more repositories or PRs, normalized, checked by Secret Guard and noise folding, and indexed into a `HunkLedger` using stable content hashes.
+2. **Optional Static Graph (`revbook-ast`)**: When `ast-hybrid` is selected, `tree-sitter` parses changed Rust, TypeScript, and JavaScript files locally to extract symbols and verified static dependency edges.
+3. **Analysis & Interactive AI (`revbook-ai`)**: Analyzers (`digest-ai`, `ast-hybrid`, or offline `none`) organize hunks into chapters with story flow and dependency edges. Provider CLIs (`claude`, `codex`, `agy`, `copilot`) are invoked via isolated temporary directories with tool execution disabled.
+4. **Verification (`revbook-core::verifier`)**: Every non-excluded hunk in the ledger is checked against the generated plan so no hunk is silently dropped or duplicated.
+5. **Local Server & UI (`revbook-server` + `web/`)**: An Axum server bound strictly to `127.0.0.1` serves the embedded SPA and authenticated HTTP/SSE endpoints backed by SQLite (`state.db`).
 
 ---
 
@@ -28,14 +28,14 @@ flowchart LR
 
 | Component | Path | Responsibilities |
 | --- | --- | --- |
-| `hunkweave-core` | [`crates/hunkweave-core`](../crates/hunkweave-core) | Git diff collection (`collect.rs`, `git.rs`), XDG & `.hunkweaveignore` config (`config.rs`), repository discovery (`discover.rs`), codebase context & health scanning (`context.rs`), Secret Guard & noise detection (`noise.rs`), deterministic hunk ledger (`ledger.rs`), 100% coverage verifier (`verifier.rs`), SQLite persistence (`store.rs`), HTML sanitization (`sanitize.rs`), Markdown & AI prompt export (`export.rs`), PR resolution (`pr.rs`), selection filters (`selection.rs`). |
-| `hunkweave-ast` | [`crates/hunkweave-ast`](../crates/hunkweave-ast) | Local `tree-sitter` symbol & import extraction for Rust (`rust_lang.rs`) and TypeScript/JavaScript (`ts_lang.rs`), plus AST code folding (`folding.rs`) for functions, types, and control-flow blocks. |
-| `hunkweave-ai` | [`crates/hunkweave-ai`](../crates/hunkweave-ai) | Provider resolution (`provider.rs`), CLI passthrough adapters (`cli_adapter.rs`, `agy_session.rs`), model discovery (`models.rs`), built-in prompt catalog & overrides (`prompts.rs`), `digest-ai` and `ast-hybrid` analyzers, and streaming Explain Selection / Adaptive Slides / Walkthrough / File Summary / warm Ask chat (`explain.rs`). |
-| `hunkweave-server` | [`crates/hunkweave-server`](../crates/hunkweave-server) | Loopback Axum HTTP/SSE router (`lib.rs`), route modules (`routes/` — codebase, walkthrough, prompts, folding, context drafts/forks, notes/export), Start-screen handlers (`start/`), Host/Origin/CSRF & BLAKE3+`subtle` auth (`auth.rs`), multi-review registry (`review.rs`), provider pool (`pool.rs`), JSON Schema (`schema.rs`), and embedded SPA assets (`embed-ui` default feature). |
-| `hunkweave-cli` | [`crates/hunkweave-cli`](../crates/hunkweave-cli) | CLI entrypoint (`main.rs`), target & PR resolution (`targets.rs`, `pr.rs`), analyzer benchmarking (`bench.rs`), and SHA-256 self-upgrade with `--json` (`upgrade.rs`). |
+| `revbook-core` | [`crates/revbook-core`](../crates/revbook-core) | Git diff collection (`collect.rs`, `git.rs`), XDG & `.revbookignore` config (`config.rs`), repository discovery (`discover.rs`), codebase context & health scanning (`context.rs`), Secret Guard & noise detection (`noise.rs`), deterministic hunk ledger (`ledger.rs`), 100% coverage verifier (`verifier.rs`), SQLite persistence (`store.rs`), HTML sanitization (`sanitize.rs`), Markdown & AI prompt export (`export.rs`), PR resolution (`pr.rs`), selection filters (`selection.rs`). |
+| `revbook-ast` | [`crates/revbook-ast`](../crates/revbook-ast) | Local `tree-sitter` symbol & import extraction for Rust (`rust_lang.rs`) and TypeScript/JavaScript (`ts_lang.rs`), plus AST code folding (`folding.rs`) for functions, types, and control-flow blocks. |
+| `revbook-ai` | [`crates/revbook-ai`](../crates/revbook-ai) | Provider resolution (`provider.rs`), CLI passthrough adapters (`cli_adapter.rs`, `agy_session.rs`), model discovery (`models.rs`), built-in prompt catalog & overrides (`prompts.rs`), `digest-ai` and `ast-hybrid` analyzers, and streaming Explain Selection / Adaptive Slides / Walkthrough / File Summary / warm Ask chat (`explain.rs`). |
+| `revbook-server` | [`crates/revbook-server`](../crates/revbook-server) | Loopback Axum HTTP/SSE router (`lib.rs`), route modules (`routes/` — codebase, walkthrough, prompts, folding, context drafts/forks, notes/export), Start-screen handlers (`start/`), Host/Origin/CSRF & BLAKE3+`subtle` auth (`auth.rs`), multi-review registry (`review.rs`), provider pool (`pool.rs`), JSON Schema (`schema.rs`), and embedded SPA assets (`embed-ui` default feature). |
+| `revbook-cli` | [`crates/revbook-cli`](../crates/revbook-cli) | CLI entrypoint (`main.rs`), target & PR resolution (`targets.rs`, `pr.rs`), analyzer benchmarking (`bench.rs`), and SHA-256 self-upgrade with `--json` (`upgrade.rs`). |
 | `web/` | [`web/`](../web) | React 19 + TypeScript + Vite + Tailwind web cockpit (Start screen, Demo Review sandbox, Setup Doctor, Command Palette, Story Flow / Architecture Graph / Swimlanes / Dependency Table, Living Codebase Map, Context Health, Focused Review Mode, 5 diff viewers, Native IDE Code Intelligence with hover/Peek Definition/Usages/folding, sticky real-code minimap, live workflow DAG, unified resizable AI Dock with Summary/Walkthrough/Explain/Slides/Ask, and 5 accent palettes). |
 
-> Because `hunkweave-server` embeds `web/dist` at compile time via the default `embed-ui` Cargo feature, run `pnpm --dir web build` before building `hunkweave-cli` or running `cargo test --workspace`. For headless API-only checks, use `cargo check -p hunkweave-server --no-default-features`.
+> Because `revbook-server` embeds `web/dist` at compile time via the default `embed-ui` Cargo feature, run `pnpm --dir web build` before building `revbook-cli` or running `cargo test --workspace`. For headless API-only checks, use `cargo check -p revbook-server --no-default-features`.
 
 ---
 
@@ -51,10 +51,10 @@ flowchart LR
 IDE extensions and automation clients can launch the server in headless mode:
 
 ```bash
-hunkweave serve --headless --json --exit-on-stdin-eof
+revbook serve --headless --json --exit-on-stdin-eof
 ```
 
-The machine-readable JSON Schema for wire types is generated from Rust types via `hunkweave schema` (and checked into [`schemas/hunkweave-api.schema.json`](../schemas/hunkweave-api.schema.json)).
+The machine-readable JSON Schema for wire types is generated from Rust types via `revbook schema` (and checked into [`schemas/revbook-api.schema.json`](../schemas/revbook-api.schema.json)).
 
 ### Primary Endpoints
 

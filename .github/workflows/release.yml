@@ -203,14 +203,14 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
           CC_aarch64_unknown_linux_musl: musl-gcc
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
-        run: cargo build --release --locked -p hunkweave-cli --target ${{ matrix.target }}
+        run: cargo build --release --locked -p revbook-cli --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          name="hunkweave-${{ needs.resolve.outputs.tag }}-${{ matrix.target }}"
+          name="revbook-${{ needs.resolve.outputs.tag }}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/hunkweave" LICENSE-MIT LICENSE-APACHE README.md "$name/"
+          cp "target/${{ matrix.target }}/release/revbook" LICENSE-MIT LICENSE-APACHE README.md "$name/"
           tar -czf "$name.tar.gz" "$name"
           (command -v sha256sum >/dev/null && sha256sum "$name.tar.gz" || shasum -a 256 "$name.tar.gz") > "$name.tar.gz.sha256"
           echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
@@ -218,9 +218,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $name = "hunkweave-${{ needs.resolve.outputs.tag }}-${{ matrix.target }}"
+          $name = "revbook-${{ needs.resolve.outputs.tag }}-${{ matrix.target }}"
           New-Item -ItemType Directory $name | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/hunkweave.exe","LICENSE-MIT","LICENSE-APACHE","README.md" $name
+          Copy-Item "target/${{ matrix.target }}/release/revbook.exe","LICENSE-MIT","LICENSE-APACHE","README.md" $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           $hash = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  $name.zip" | Out-File -Encoding ascii "$name.zip.sha256"
@@ -246,7 +246,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Add API schema for IDE clients
-        run: cp schemas/hunkweave-api.schema.json "dist/hunkweave-api.schema.json"
+        run: cp schemas/revbook-api.schema.json "dist/revbook-api.schema.json"
       - name: Extract release notes from CHANGELOG.md
         id: changelog
         run: |
@@ -305,10 +305,10 @@ jobs:
         run: |
           mkdir -p macos-dist
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked -p hunkweave-cli --target "$target"
-            name="hunkweave-${{ needs.resolve.outputs.tag }}-${target}"
+            cargo build --release --locked -p revbook-cli --target "$target"
+            name="revbook-${{ needs.resolve.outputs.tag }}-${target}"
             mkdir "$name"
-            cp "target/${target}/release/hunkweave" LICENSE-MIT LICENSE-APACHE README.md "$name/"
+            cp "target/${target}/release/revbook" LICENSE-MIT LICENSE-APACHE README.md "$name/"
             tar -czf "$name.tar.gz" "$name"
             shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
             mv "$name.tar.gz" "$name.tar.gz.sha256" macos-dist/
@@ -421,7 +421,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p release-bins
-          gh release download "${{ needs.resolve.outputs.tag }}" --repo "${{ github.repository }}" --pattern "hunkweave-${{ needs.resolve.outputs.tag }}-*" --dir release-bins || true
+          gh release download "${{ needs.resolve.outputs.tag }}" --repo "${{ github.repository }}" --pattern "revbook-${{ needs.resolve.outputs.tag }}-*" --dir release-bins || true
       - name: Download dry-run binaries from workflow artifacts
         if: needs.resolve.outputs.dry_run == 'true'
         uses: actions/download-artifact@v4
@@ -466,13 +466,13 @@ jobs:
 
           mkdir -p vsix-out
           rm -rf editors/vscode/bin
-          (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies ${pre_flag:+"$pre_flag"} -o "../../vsix-out/hunkweave-${tag}-universal.vsix")
+          (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies ${pre_flag:+"$pre_flag"} -o "../../vsix-out/revbook-${tag}-universal.vsix")
 
           package_target() {
             vsce_target="$1"
             rust_target="$2"
             ext="$3"
-            archive="release-bins/hunkweave-${tag}-${rust_target}.${ext}"
+            archive="release-bins/revbook-${tag}-${rust_target}.${ext}"
             if [ ! -f "$archive" ]; then
               echo "::warning::Skipping ${vsce_target} VSIX because ${archive} was not produced."
               return 0
@@ -480,11 +480,11 @@ jobs:
             rm -rf editors/vscode/bin
             mkdir -p editors/vscode/bin
             if [ "$ext" = "zip" ]; then
-              unzip -jo "$archive" "*/hunkweave.exe" -d editors/vscode/bin
+              unzip -jo "$archive" "*/revbook.exe" -d editors/vscode/bin
             else
-              tar -xzf "$archive" -C editors/vscode/bin --strip-components=1 "hunkweave-${tag}-${rust_target}/hunkweave"
+              tar -xzf "$archive" -C editors/vscode/bin --strip-components=1 "revbook-${tag}-${rust_target}/revbook"
             fi
-            (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies --target "$vsce_target" ${pre_flag:+"$pre_flag"} -o "../../vsix-out/hunkweave-${tag}-${vsce_target}.vsix")
+            (cd editors/vscode && npx --yes @vscode/vsce@latest package --no-dependencies --target "$vsce_target" ${pre_flag:+"$pre_flag"} -o "../../vsix-out/revbook-${tag}-${vsce_target}.vsix")
           }
 
           package_target linux-x64 x86_64-unknown-linux-musl tar.gz
@@ -496,7 +496,7 @@ jobs:
           rm -rf editors/vscode/bin
           ls -lh vsix-out
           for target in linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64; do
-            f="vsix-out/hunkweave-${tag}-${target}.vsix"
+            f="vsix-out/revbook-${tag}-${target}.vsix"
             if [ -f "$f" ] && ! unzip -p "$f" extension.vsixmanifest | grep -q "TargetPlatform=\"${target}\""; then
               echo "::error::${f} is missing TargetPlatform=\"${target}\" in extension.vsixmanifest"
               exit 1
@@ -518,7 +518,7 @@ jobs:
           PRE_FLAG: ${{ steps.pkg.outputs.pre_flag }}
         run: |
           set -euo pipefail
-          universal="vsix-out/hunkweave-${TAG}-universal.vsix"
+          universal="vsix-out/revbook-${TAG}-universal.vsix"
           files=()
           [ -f "$universal" ] && files+=("$universal")
           for f in vsix-out/*.vsix; do
@@ -547,7 +547,7 @@ jobs:
           PRE_FLAG: ${{ steps.pkg.outputs.pre_flag }}
         run: |
           set -euo pipefail
-          universal="vsix-out/hunkweave-${TAG}-universal.vsix"
+          universal="vsix-out/revbook-${TAG}-universal.vsix"
           files=()
           [ -f "$universal" ] && files+=("$universal")
           for f in vsix-out/*.vsix; do

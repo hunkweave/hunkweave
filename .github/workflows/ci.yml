@@ -96,11 +96,11 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - run: cargo check -p hunkweave-server --no-default-features
+      - run: cargo check -p revbook-server --no-default-features
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: cargo test -p hunkweave-server --features schemars --test schema
-      - run: cargo build --release -p hunkweave-cli
+      - run: cargo test -p revbook-server --features schemars --test schema
+      - run: cargo build --release -p revbook-cli
 
   rust-windows:
     needs: [changes, web]
@@ -114,7 +114,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - run: cargo test -p hunkweave-core -p hunkweave-ai -p hunkweave-cli --lib
+      - run: cargo test -p revbook-core -p revbook-ai -p revbook-cli --lib
 
   vscode:
     needs: [changes, web]

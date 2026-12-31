@@ -13,7 +13,7 @@ describe("clipboard bridge", () => {
 
   afterEach(() => {
     delete window.acquireVsCodeApi;
-    delete window.__HUNKWEAVE_JETBRAINS_POST__;
+    delete window.__REVBOOK_JETBRAINS_POST__;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     resetIdeBridgeForTests();

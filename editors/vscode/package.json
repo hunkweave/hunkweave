@@ -1,9 +1,9 @@
 {
-  "name": "hunkweave",
-  "displayName": "Hunkweave",
+  "name": "revbook",
+  "displayName": "RevBook",
   "description": "Story-driven local code review cockpit inside VS Code, Cursor, and Windsurf",
   "version": "0.3.0",
-  "publisher": "hunkweave",
+  "publisher": "revbook-dev",
   "author": {
     "name": "Mohamed Samir",
     "url": "https://github.com/MohamedSamir245"
@@ -12,11 +12,11 @@
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/hunkweave/hunkweave.git"
+    "url": "https://github.com/revbook-dev/revbook.git"
   },
-  "homepage": "https://github.com/hunkweave/hunkweave",
+  "homepage": "https://github.com/revbook-dev/revbook",
   "bugs": {
-    "url": "https://github.com/hunkweave/hunkweave/issues"
+    "url": "https://github.com/revbook-dev/revbook/issues"
   },
   "engines": {
     "vscode": "^1.90.0"
@@ -48,210 +48,210 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "hunkweave",
-          "title": "Hunkweave",
+          "id": "revbook",
+          "title": "RevBook",
           "icon": "media/activity-icon.svg"
         }
       ]
     },
     "views": {
-      "hunkweave": [
+      "revbook": [
         {
-          "id": "hunkweave.actions",
+          "id": "revbook.actions",
           "name": "Quick Start"
         },
         {
-          "id": "hunkweave.reviews",
+          "id": "revbook.reviews",
           "name": "Reviews"
         },
         {
-          "id": "hunkweave.server",
+          "id": "revbook.server",
           "name": "Server"
         }
       ]
     },
     "commands": [
       {
-        "command": "hunkweave.openStart",
-        "title": "Hunkweave: Open Cockpit / Start Screen",
+        "command": "revbook.openStart",
+        "title": "RevBook: Open Cockpit / Start Screen",
         "icon": "$(rocket)"
       },
       {
-        "command": "hunkweave.addFileContext",
-        "title": "Hunkweave: Add File as Context"
+        "command": "revbook.addFileContext",
+        "title": "RevBook: Add File as Context"
       },
       {
-        "command": "hunkweave.addSelectionContext",
-        "title": "Hunkweave: Add Selection as Context"
+        "command": "revbook.addSelectionContext",
+        "title": "RevBook: Add Selection as Context"
       },
       {
-        "command": "hunkweave.reviewWorkingTree",
-        "title": "Hunkweave: Review Working Tree",
+        "command": "revbook.reviewWorkingTree",
+        "title": "RevBook: Review Working Tree",
         "icon": "$(git-compare)"
       },
       {
-        "command": "hunkweave.reviewStaged",
-        "title": "Hunkweave: Review Staged Changes",
+        "command": "revbook.reviewStaged",
+        "title": "RevBook: Review Staged Changes",
         "icon": "$(diff-added)"
       },
       {
-        "command": "hunkweave.reviewBranchRange",
-        "title": "Hunkweave: Review Branch Range...",
+        "command": "revbook.reviewBranchRange",
+        "title": "RevBook: Review Branch Range...",
         "icon": "$(git-branch)"
       },
       {
-        "command": "hunkweave.reviewPr",
-        "title": "Hunkweave: Review Pull Request...",
+        "command": "revbook.reviewPr",
+        "title": "RevBook: Review Pull Request...",
         "icon": "$(git-pull-request)"
       },
       {
-        "command": "hunkweave.openReview",
-        "title": "Hunkweave: Open Review"
+        "command": "revbook.openReview",
+        "title": "RevBook: Open Review"
       },
       {
-        "command": "hunkweave.openNote",
-        "title": "Hunkweave: Open Review Note"
+        "command": "revbook.openNote",
+        "title": "RevBook: Open Review Note"
       },
       {
-        "command": "hunkweave.refreshSidebar",
-        "title": "Hunkweave: Refresh Reviews",
+        "command": "revbook.refreshSidebar",
+        "title": "RevBook: Refresh Reviews",
         "icon": "$(refresh)"
       },
       {
-        "command": "hunkweave.restartServer",
-        "title": "Hunkweave: Restart Sidecar Server",
+        "command": "revbook.restartServer",
+        "title": "RevBook: Restart Sidecar Server",
         "icon": "$(debug-restart)"
       },
       {
-        "command": "hunkweave.startServer",
-        "title": "Hunkweave: Start Sidecar Server",
+        "command": "revbook.startServer",
+        "title": "RevBook: Start Sidecar Server",
         "icon": "$(play)"
       },
       {
-        "command": "hunkweave.stopServer",
-        "title": "Hunkweave: Stop Sidecar Server",
+        "command": "revbook.stopServer",
+        "title": "RevBook: Stop Sidecar Server",
         "icon": "$(debug-stop)"
       },
       {
-        "command": "hunkweave.upgradeCli",
-        "title": "Hunkweave: Check for CLI Updates / Upgrade CLI",
+        "command": "revbook.upgradeCli",
+        "title": "RevBook: Check for CLI Updates / Upgrade CLI",
         "icon": "$(cloud-download)"
       },
       {
-        "command": "hunkweave.showLogs",
-        "title": "Hunkweave: Show Output Logs",
+        "command": "revbook.showLogs",
+        "title": "RevBook: Show Output Logs",
         "icon": "$(output)"
       },
       {
-        "command": "hunkweave.explainSelection",
-        "title": "Hunkweave: Explain Selection"
+        "command": "revbook.explainSelection",
+        "title": "RevBook: Explain Selection"
       },
       {
-        "command": "hunkweave.addReviewNote",
-        "title": "Hunkweave: Add Review Note Here"
+        "command": "revbook.addReviewNote",
+        "title": "RevBook: Add Review Note Here"
       },
       {
-        "command": "hunkweave.walkthroughFile",
-        "title": "Hunkweave: Walk Through This File"
+        "command": "revbook.walkthroughFile",
+        "title": "RevBook: Walk Through This File"
       }
     ],
     "menus": {
       "commandPalette": [
         {
-          "command": "hunkweave.openNote",
+          "command": "revbook.openNote",
           "when": "false"
         },
         {
-          "command": "hunkweave.explainSelection",
-          "when": "hunkweave.reviewOpen"
+          "command": "revbook.explainSelection",
+          "when": "revbook.reviewOpen"
         },
         {
-          "command": "hunkweave.addReviewNote",
-          "when": "hunkweave.reviewOpen"
+          "command": "revbook.addReviewNote",
+          "when": "revbook.reviewOpen"
         },
         {
-          "command": "hunkweave.walkthroughFile",
-          "when": "hunkweave.reviewOpen"
+          "command": "revbook.walkthroughFile",
+          "when": "revbook.reviewOpen"
         }
       ],
       "editor/context": [
         {
-          "command": "hunkweave.addFileContext",
+          "command": "revbook.addFileContext",
           "when": "resourceScheme == file || resourceScheme == vscode-remote",
-          "group": "hunkweave@1"
+          "group": "revbook@1"
         },
         {
-          "command": "hunkweave.addSelectionContext",
+          "command": "revbook.addSelectionContext",
           "when": "editorTextFocus && editorHasSelection",
-          "group": "hunkweave@2"
+          "group": "revbook@2"
         },
         {
-          "command": "hunkweave.explainSelection",
-          "when": "editorTextFocus && hunkweave.reviewOpen && resourceScheme == file",
-          "group": "hunkweave@3"
+          "command": "revbook.explainSelection",
+          "when": "editorTextFocus && revbook.reviewOpen && resourceScheme == file",
+          "group": "revbook@3"
         },
         {
-          "command": "hunkweave.addReviewNote",
-          "when": "editorTextFocus && hunkweave.reviewOpen && resourceScheme == file",
-          "group": "hunkweave@4"
+          "command": "revbook.addReviewNote",
+          "when": "editorTextFocus && revbook.reviewOpen && resourceScheme == file",
+          "group": "revbook@4"
         },
         {
-          "command": "hunkweave.walkthroughFile",
-          "when": "editorTextFocus && hunkweave.reviewOpen && resourceScheme == file",
-          "group": "hunkweave@5"
+          "command": "revbook.walkthroughFile",
+          "when": "editorTextFocus && revbook.reviewOpen && resourceScheme == file",
+          "group": "revbook@5"
         }
       ],
       "explorer/context": [
         {
-          "command": "hunkweave.addFileContext",
+          "command": "revbook.addFileContext",
           "when": "!explorerResourceIsFolder && (resourceScheme == file || resourceScheme == vscode-remote)",
-          "group": "hunkweave@1"
+          "group": "revbook@1"
         }
       ],
       "view/title": [
         {
-          "command": "hunkweave.refreshSidebar",
-          "when": "view == hunkweave.reviews",
+          "command": "revbook.refreshSidebar",
+          "when": "view == revbook.reviews",
           "group": "navigation"
         },
         {
-          "command": "hunkweave.restartServer",
-          "when": "view == hunkweave.server",
+          "command": "revbook.restartServer",
+          "when": "view == revbook.server",
           "group": "navigation"
         },
         {
-          "command": "hunkweave.startServer",
-          "when": "view == hunkweave.server",
+          "command": "revbook.startServer",
+          "when": "view == revbook.server",
           "group": "navigation@1"
         },
         {
-          "command": "hunkweave.stopServer",
-          "when": "view == hunkweave.server",
+          "command": "revbook.stopServer",
+          "when": "view == revbook.server",
           "group": "navigation@2"
         },
         {
-          "command": "hunkweave.showLogs",
-          "when": "view == hunkweave.server",
+          "command": "revbook.showLogs",
+          "when": "view == revbook.server",
           "group": "navigation@3"
         }
       ],
       "scm/title": [
         {
-          "command": "hunkweave.reviewStaged",
+          "command": "revbook.reviewStaged",
           "when": "scmProvider == git",
           "group": "navigation"
         }
       ]
     },
     "configuration": {
-      "title": "Hunkweave",
+      "title": "RevBook",
       "properties": {
-        "hunkweave.binaryPath": {
+        "revbook.binaryPath": {
           "type": "string",
           "default": "",
-          "description": "Optional custom path to the `hunkweave` CLI binary. Leave blank to use the bundled binary or `hunkweave` from PATH."
+          "description": "Optional custom path to the `revbook` CLI binary. Leave blank to use the bundled binary or `revbook` from PATH."
         },
-        "hunkweave.defaultStrategy": {
+        "revbook.defaultStrategy": {
           "type": "string",
           "enum": [
             "default",
@@ -260,7 +260,7 @@
             "none"
           ],
           "default": "default",
-          "description": "Analysis strategy used by Quick Start actions (`default` follows Hunkweave's own config/defaults)."
+          "description": "Analysis strategy used by Quick Start actions (`default` follows RevBook's own config/defaults)."
         }
       }
     }

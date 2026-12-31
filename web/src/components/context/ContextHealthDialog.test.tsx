@@ -4,7 +4,7 @@ import type { DocDriftReport, RepoContextHealth } from "../../types/api";
 import { ContextHealthDialog } from "./ContextHealthDialog";
 
 const HEALTH: RepoContextHealth = {
-  repo_name: "hunkweave",
+  repo_name: "revbook",
   files: [
     {
       rel_path: "AGENTS.md",
@@ -19,7 +19,7 @@ const HEALTH: RepoContextHealth = {
   fresh_count: 1,
   stale_count: 0,
   missing_module_count: 0,
-  config_file: ".hunkweave.toml",
+  config_file: ".revbook.toml",
 };
 
 describe("ContextHealthDialog doc drift check", () => {
@@ -48,7 +48,7 @@ describe("ContextHealthDialog doc drift check", () => {
     await waitFor(() => {
       expect(screen.getByTestId("doc-drift-section")).toBeInTheDocument();
     });
-    expect(screen.getByText(".hunkweave.toml")).toBeInTheDocument();
+    expect(screen.getByText(".revbook.toml")).toBeInTheDocument();
     expect(screen.getByText("0 tok")).toBeInTheDocument();
     expect(screen.getByText(/0 LLM tokens needed/i)).toBeInTheDocument();
   });

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createDemoHunkweaveApi, DEMO_REVIEW_ID } from "./demoReview";
+import { createDemoRevBookApi, DEMO_REVIEW_ID } from "./demoReview";
 import { parseFunctionExplainResponse } from "./functionExplain";
 
-describe("createDemoHunkweaveApi", () => {
+describe("createDemoRevBookApi", () => {
   it("provides a valid in-memory multi-file session and mutates state cleanly", async () => {
-    const api = createDemoHunkweaveApi();
+    const api = createDemoRevBookApi();
     const initial = await api.getSession();
     expect(initial.review_id).toBe(DEMO_REVIEW_ID);
     expect(initial.ledger.files.length).toBe(3);
@@ -29,7 +29,7 @@ describe("createDemoHunkweaveApi", () => {
   });
 
   it("returns valid walkthrough, repo map, context health, and slides explain payloads", async () => {
-    const api = createDemoHunkweaveApi();
+    const api = createDemoRevBookApi();
     const wt = await api.generateWalkthrough!({
       repo_id: "acme-api",
       file_path: "src/rate_limiter.rs",

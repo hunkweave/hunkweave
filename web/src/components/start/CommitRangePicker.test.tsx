@@ -35,7 +35,7 @@ describe("CommitRangePicker", () => {
     const onChange = vi.fn();
     render(
       <CommitRangePicker
-        repoName="hunkweave"
+        repoName="revbook"
         range="HEAD~2..HEAD"
         includeUncommitted={false}
         initialCommits={sampleCommits}
@@ -77,7 +77,7 @@ describe("CommitRangePicker", () => {
 
     render(
       <CommitRangePicker
-        repoName="hunkweave"
+        repoName="revbook"
         range="HEAD~1..HEAD"
         includeUncommitted={false}
         initialCommits={[]}

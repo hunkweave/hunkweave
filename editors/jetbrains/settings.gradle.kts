@@ -1,1 +1,1 @@
-rootProject.name = "hunkweave-jetbrains"
+rootProject.name = "revbook-jetbrains"

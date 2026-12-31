@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HunkweaveApi } from "../lib/api";
+import type { RevBookApi } from "../lib/api";
 import { fileKey } from "../lib/diff";
 import {
   isIdeHost,
@@ -32,7 +32,7 @@ const EMPTY_CAPS: IdeCapabilitiesResponse = {
 };
 
 export interface UseCodeIntelligenceArgs {
-  api: HunkweaveApi;
+  api: RevBookApi;
   revision?: number;
 }
 

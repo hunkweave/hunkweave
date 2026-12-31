@@ -5,9 +5,9 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const MERMAID_DIAGRAM_STUB_ID = "\0hunkweave:mermaid-diagram-stub";
-const MERMAID_KATEX_STUB_ID = "\0hunkweave:mermaid-katex-stub";
-const MERMAID_LAYOUT_STUB_ID = "\0hunkweave:mermaid-layout-stub";
+const MERMAID_DIAGRAM_STUB_ID = "\0revbook:mermaid-diagram-stub";
+const MERMAID_KATEX_STUB_ID = "\0revbook:mermaid-katex-stub";
+const MERMAID_LAYOUT_STUB_ID = "\0revbook:mermaid-layout-stub";
 
 const KEPT_MERMAID_DIAGRAM_PREFIXES = [
   "flowDiagram-",
@@ -21,7 +21,7 @@ const KEPT_MERMAID_DIAGRAM_PREFIXES = [
 
 function trimMermaidPlugin() {
   return {
-    name: "hunkweave-trim-mermaid",
+    name: "revbook-trim-mermaid",
     enforce: "pre" as const,
     apply: "build" as const,
     resolveId(source: string, importer?: string) {
@@ -56,9 +56,9 @@ function trimMermaidPlugin() {
       if (id === MERMAID_DIAGRAM_STUB_ID) {
         return [
           "export const diagram = {",
-          '  parser: { parse() { throw new Error("This Mermaid diagram type is not bundled in hunkweave"); } },',
+          '  parser: { parse() { throw new Error("This Mermaid diagram type is not bundled in revbook"); } },',
           "  db: {},",
-          '  renderer: { draw() { throw new Error("This Mermaid diagram type is not bundled in hunkweave"); } },',
+          '  renderer: { draw() { throw new Error("This Mermaid diagram type is not bundled in revbook"); } },',
           '  styles: () => "",',
           "};",
         ].join("\n");
@@ -67,7 +67,7 @@ function trimMermaidPlugin() {
         return [
           "export default {",
           "  renderToString() {",
-          '    throw new Error("KaTeX math rendering is disabled in hunkweave");',
+          '    throw new Error("KaTeX math rendering is disabled in revbook");',
           "  },",
           "};",
         ].join("\n");
@@ -75,10 +75,10 @@ function trimMermaidPlugin() {
       if (id === MERMAID_LAYOUT_STUB_ID) {
         return [
           "export default function () {",
-          '  throw new Error("This Mermaid layout is not bundled in hunkweave");',
+          '  throw new Error("This Mermaid layout is not bundled in revbook");',
           "}",
           "export function render() {",
-          '  throw new Error("This Mermaid layout is not bundled in hunkweave");',
+          '  throw new Error("This Mermaid layout is not bundled in revbook");',
           "}",
         ].join("\n");
       }
@@ -89,7 +89,7 @@ function trimMermaidPlugin() {
 
 function gzipEmbeddedAssetsPlugin() {
   return {
-    name: "hunkweave-gzip-assets",
+    name: "revbook-gzip-assets",
     apply: "build" as const,
     closeBundle() {
       const assetsDir = path.resolve(__dirname, "dist/assets");

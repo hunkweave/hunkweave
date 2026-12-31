@@ -1,17 +1,17 @@
 <#
 .SYNOPSIS
-  Install or upgrade hunkweave on Windows x86_64 from GitHub Releases.
+  Install or upgrade revbook on Windows x86_64 from GitHub Releases.
 .EXAMPLE
-  irm https://raw.githubusercontent.com/hunkweave/hunkweave/main/scripts/install.ps1 | iex
+  irm https://raw.githubusercontent.com/revbook-dev/revbook/main/scripts/install.ps1 | iex
 #>
 param(
-  [string]$Version = $env:HUNKWEAVE_VERSION,
-  [switch]$Prerelease = ($env:HUNKWEAVE_PRERELEASE -eq "1"),
-  [string]$InstallDir = $(if ($env:HUNKWEAVE_INSTALL_DIR) { $env:HUNKWEAVE_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "hunkweave\bin" })
+  [string]$Version = $env:REVBOOK_VERSION,
+  [switch]$Prerelease = ($env:REVBOOK_PRERELEASE -eq "1"),
+  [string]$InstallDir = $(if ($env:REVBOOK_INSTALL_DIR) { $env:REVBOOK_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "revbook\bin" })
 )
 
 $ErrorActionPreference = "Stop"
-$Repo = "hunkweave/hunkweave"
+$Repo = "revbook-dev/revbook"
 $Target = "x86_64-pc-windows-msvc"
 
 function Resolve-ReleaseTag {
@@ -26,7 +26,7 @@ function Resolve-ReleaseTag {
 
   $headers = @{
     "Accept"     = "application/vnd.github+json"
-    "User-Agent" = "hunkweave-installer"
+    "User-Agent" = "revbook-installer"
   }
 
   if (-not $Prerelease) {
@@ -47,16 +47,16 @@ function Resolve-ReleaseTag {
 }
 
 $Tag = Resolve-ReleaseTag
-$Asset = "hunkweave-$Tag-$Target.zip"
+$Asset = "revbook-$Tag-$Target.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Tag"
-$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("hunkweave-install-" + [System.Guid]::NewGuid().ToString("N"))
+$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("revbook-install-" + [System.Guid]::NewGuid().ToString("N"))
 
 try {
   New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
   $ArchivePath = Join-Path $TmpDir $Asset
   $ShaPath = "$ArchivePath.sha256"
 
-  Write-Host "Installing hunkweave $Tag ($Target)..."
+  Write-Host "Installing revbook $Tag ($Target)..."
   Invoke-WebRequest -Uri "$BaseUrl/$Asset" -OutFile $ArchivePath
   Invoke-WebRequest -Uri "$BaseUrl/$Asset.sha256" -OutFile $ShaPath
 
@@ -68,13 +68,13 @@ try {
 
   $ExtractDir = Join-Path $TmpDir "extract"
   Expand-Archive -Path $ArchivePath -DestinationPath $ExtractDir -Force
-  $Exe = Get-ChildItem -Path $ExtractDir -Filter "hunkweave.exe" -Recurse | Select-Object -First 1
+  $Exe = Get-ChildItem -Path $ExtractDir -Filter "revbook.exe" -Recurse | Select-Object -First 1
   if (-not $Exe) {
-    throw "Expected hunkweave.exe missing inside $Asset"
+    throw "Expected revbook.exe missing inside $Asset"
   }
 
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-  $DestExe = Join-Path $InstallDir "hunkweave.exe"
+  $DestExe = Join-Path $InstallDir "revbook.exe"
   Copy-Item -Path $Exe.FullName -Destination $DestExe -Force
 
   $VerOut = & $DestExe --version

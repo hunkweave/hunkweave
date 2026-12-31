@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VSC_DIR="$REPO_ROOT/editors/vscode"
-OUT_VSIX="$VSC_DIR/hunkweave-local.vsix"
+OUT_VSIX="$VSC_DIR/revbook-local.vsix"
 
 echo "[1/3] Building web cockpit bundle..."
 pnpm --dir "$REPO_ROOT/web" build

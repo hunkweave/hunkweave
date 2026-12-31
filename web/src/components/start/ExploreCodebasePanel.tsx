@@ -135,7 +135,7 @@ export function ExploreCodebasePanel({
               mono
               value={focusPrefix}
               onChange={(e) => setFocusPrefix(e.target.value)}
-              placeholder="Entire repository (or e.g. crates/hunkweave-server)"
+              placeholder="Entire repository (or e.g. crates/revbook-server)"
               className="flex-1"
             />
             <Button variant="secondary" size="sm" loading={loadingTour} onClick={() => void loadPreview()}>

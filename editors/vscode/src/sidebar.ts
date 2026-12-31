@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { HunkweaveServerManager } from "./server.js";
+import type { RevBookServerManager } from "./server.js";
 
 interface RecentReviewItem {
   id: string;
@@ -36,42 +36,42 @@ export class ActionsTreeProvider implements vscode.TreeDataProvider<vscode.TreeI
         "Open Start Screen",
         "Repos, PRs & options",
         "rocket",
-        "hunkweave.openStart"
+        "revbook.openStart"
       ),
       new ActionTreeItem(
         "Review Working Tree",
         "Unstaged & untracked",
         "git-compare",
-        "hunkweave.reviewWorkingTree"
+        "revbook.reviewWorkingTree"
       ),
       new ActionTreeItem(
         "Review Staged Changes",
         "Index vs HEAD",
         "diff-added",
-        "hunkweave.reviewStaged"
+        "revbook.reviewStaged"
       ),
       new ActionTreeItem(
         "Review Branch Range...",
         "e.g. main..HEAD",
         "git-branch",
-        "hunkweave.reviewBranchRange"
+        "revbook.reviewBranchRange"
       ),
       new ActionTreeItem(
         "Review Pull Request...",
         "GitHub PR / GitLab MR",
         "git-pull-request",
-        "hunkweave.reviewPr"
+        "revbook.reviewPr"
       ),
     ];
   }
 }
 
-/** Recent and currently open Hunkweave review sessions. */
+/** Recent and currently open RevBook review sessions. */
 export class ReviewsTreeProvider implements vscode.TreeDataProvider<vscode.TreeItem> {
   private readonly emitter = new vscode.EventEmitter<vscode.TreeItem | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
 
-  constructor(private readonly server: HunkweaveServerManager) {}
+  constructor(private readonly server: RevBookServerManager) {}
 
   refresh(): void {
     this.emitter.fire(undefined);
@@ -125,7 +125,7 @@ export class ReviewsTreeProvider implements vscode.TreeDataProvider<vscode.TreeI
               : "book"
         );
         treeItem.command = {
-          command: "hunkweave.openReview",
+          command: "revbook.openReview",
           title: "Open Review",
           arguments: [item.id],
         };
@@ -148,7 +148,7 @@ export class ServerTreeProvider implements vscode.TreeDataProvider<vscode.TreeIt
 
   private readonly statusSub: vscode.Disposable;
 
-  constructor(private readonly server: HunkweaveServerManager) {
+  constructor(private readonly server: RevBookServerManager) {
     this.statusSub = server.onDidChangeStatus(() => this.refresh());
   }
 
@@ -194,31 +194,31 @@ export class ServerTreeProvider implements vscode.TreeDataProvider<vscode.TreeIt
       "Restart Sidecar Server",
       "Reload config & CLI",
       "debug-restart",
-      "hunkweave.restartServer"
+      "revbook.restartServer"
     );
     const startItem = new ActionTreeItem(
       "Start Sidecar Server",
-      "Start Hunkweave after stopping it",
+      "Start RevBook after stopping it",
       "play",
-      "hunkweave.startServer"
+      "revbook.startServer"
     );
     const stopItem = new ActionTreeItem(
       "Stop Sidecar Server",
       "Keep it stopped until started again",
       "debug-stop",
-      "hunkweave.stopServer"
+      "revbook.stopServer"
     );
     const upgradeItem = new ActionTreeItem(
       "Check for CLI Updates",
-      "Run hunkweave upgrade",
+      "Run revbook upgrade",
       "cloud-download",
-      "hunkweave.upgradeCli"
+      "revbook.upgradeCli"
     );
     const logsItem = new ActionTreeItem(
       "Show Server Logs",
       "Open Output channel",
       "output",
-      "hunkweave.showLogs"
+      "revbook.showLogs"
     );
 
     return [statusItem, startItem, stopItem, restartItem, upgradeItem, logsItem];

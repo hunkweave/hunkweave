@@ -193,7 +193,7 @@ describe("HunkViewer split view Shiki highlighting and clipping", () => {
     };
     const readonlyRepo: RepoInfo = {
       repo_id: "backend",
-      root: "/home/user/.cache/hunkweave/pr-cache/github.com/acme/api.git",
+      root: "/home/user/.cache/revbook/pr-cache/github.com/acme/api.git",
       branch: "pr-42",
       range_label: "abc..def",
       stream_key: "pr-stream",

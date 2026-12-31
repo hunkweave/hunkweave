@@ -41,8 +41,8 @@ describe("ideBridge", () => {
 
   afterEach(() => {
     delete window.acquireVsCodeApi;
-    delete window.__HUNKWEAVE_JETBRAINS_POST__;
-    delete window.__HUNKWEAVE_INITIAL_PATH__;
+    delete window.__REVBOOK_JETBRAINS_POST__;
+    delete window.__REVBOOK_INITIAL_PATH__;
     resetIdeBridgeForTests();
   });
 
@@ -53,9 +53,9 @@ describe("ideBridge", () => {
     expect(openInIdeDiff("/repo", "src/main.rs")).toBe(false);
   });
 
-  it("supports JetBrains JCEF bridge when __HUNKWEAVE_JETBRAINS_POST__ is injected", async () => {
+  it("supports JetBrains JCEF bridge when __REVBOOK_JETBRAINS_POST__ is injected", async () => {
     const jbPosted: string[] = [];
-    window.__HUNKWEAVE_JETBRAINS_POST__ = (json) => jbPosted.push(json);
+    window.__REVBOOK_JETBRAINS_POST__ = (json) => jbPosted.push(json);
 
     expect(isIdeHost()).toBe(true);
     expect(JSON.parse(jbPosted[0])).toEqual({ type: "webview-ready" });
@@ -70,7 +70,7 @@ describe("ideBridge", () => {
 
   it("round-trips saved context drafts through the JetBrains API bridge", async () => {
     const jbPosted: Array<Record<string, unknown>> = [];
-    window.__HUNKWEAVE_JETBRAINS_POST__ = (json) => jbPosted.push(JSON.parse(json) as Record<string, unknown>);
+    window.__REVBOOK_JETBRAINS_POST__ = (json) => jbPosted.push(JSON.parse(json) as Record<string, unknown>);
     const api = createStartApi();
     const item = { name: "src/lib.rs:3-4", content: "fn current() {}" };
 
@@ -114,7 +114,7 @@ describe("ideBridge", () => {
 
   it("round-trips saved context drafts through the JetBrains API bridge", async () => {
     const jbPosted: Array<Record<string, unknown>> = [];
-    window.__HUNKWEAVE_JETBRAINS_POST__ = (json) =>
+    window.__REVBOOK_JETBRAINS_POST__ = (json) =>
       jbPosted.push(JSON.parse(json) as Record<string, unknown>);
     const api = createStartApi();
     const item = { name: "src/lib.rs:3-4", content: "fn current() {}" };

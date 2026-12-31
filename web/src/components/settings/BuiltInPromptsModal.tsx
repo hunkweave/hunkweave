@@ -362,7 +362,7 @@ export function BuiltInPromptsModal({
                   <div className="flex items-start gap-2 rounded-md border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] px-3 py-2 text-xs text-[var(--hw-accent-text)]">
                     <IconShield className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
-                      <strong>Output schema protected:</strong> Hunkweave appends the required JSON
+                      <strong>Output schema protected:</strong> RevBook appends the required JSON
                       schema contract and untrusted-data rule automatically so editing instructions
                       will not break parsing.
                     </span>

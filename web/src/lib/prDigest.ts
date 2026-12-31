@@ -85,6 +85,6 @@ export function buildPrReviewDigest({
     }
   }
 
-  lines.push("", "_Generated with [Hunkweave](https://github.com/hunkweave/hunkweave)_");
+  lines.push("", "_Generated with [RevBook](https://github.com/revbook-dev/revbook)_");
   return lines.join("\n");
 }

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { createHunkweaveApi, reviewIdFromPath } from "./lib/api";
-import { DEMO_REVIEW_ID, createDemoHunkweaveApi } from "./lib/demoReview";
+import { createRevBookApi, reviewIdFromPath } from "./lib/api";
+import { DEMO_REVIEW_ID, createDemoRevBookApi } from "./lib/demoReview";
 import {
   getInitialIdePath,
   isIdeHost,
@@ -99,7 +99,7 @@ export function Root({ pathname = window.location.pathname }: { pathname?: strin
   }, [ideHost, activePathname, reviewId]);
   const api = useMemo(
     () =>
-      !reviewId ? null : isDemo ? createDemoHunkweaveApi() : createHunkweaveApi(reviewId),
+      !reviewId ? null : isDemo ? createDemoRevBookApi() : createRevBookApi(reviewId),
     [reviewId, isDemo]
   );
   return (
@@ -108,7 +108,7 @@ export function Root({ pathname = window.location.pathname }: { pathname?: strin
       <Suspense
         fallback={
           <div className="flex h-screen items-center justify-center bg-[var(--hw-canvas)] text-xs text-[var(--hw-muted)]">
-            Loading Hunkweave…
+            Loading RevBook…
           </div>
         }
       >

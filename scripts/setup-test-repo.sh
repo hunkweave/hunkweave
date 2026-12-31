@@ -8,7 +8,7 @@ for arg in "$@"; do
     --force) FORCE=1 ;;
     -h|--help)
       echo "Usage: $0 [--force] [target-dir]"
-      echo "Creates a disposable git repo at target-dir (default: /tmp/hunkweave-test-repo)."
+      echo "Creates a disposable git repo at target-dir (default: /tmp/revbook-test-repo)."
       exit 0
       ;;
     *)
@@ -21,7 +21,7 @@ for arg in "$@"; do
   esac
 done
 
-TARGET="${TARGET:-/tmp/hunkweave-test-repo}"
+TARGET="${TARGET:-/tmp/revbook-test-repo}"
 
 if [[ "$TARGET" == "/" || "$TARGET" == "$HOME" || -z "$TARGET" ]]; then
   echo "Error: refusing to reset unsafe path: '$TARGET'" >&2
@@ -39,7 +39,7 @@ rm -rf "$TARGET"
 mkdir -p "$TARGET/src"
 
 cat > "$TARGET/README.md" <<'EOF'
-# Hunkweave Test Repo
+# RevBook Test Repo
 
 Disposable repository for local pre-release testing.
 EOF
@@ -76,8 +76,8 @@ export function divide(a: number, b: number): number {
 EOF
 
 git -C "$TARGET" init -b main >/dev/null
-git -C "$TARGET" config user.name "Hunkweave Test"
-git -C "$TARGET" config user.email "test@hunkweave.local"
+git -C "$TARGET" config user.name "RevBook Test"
+git -C "$TARGET" config user.email "test@revbook.local"
 git -C "$TARGET" add README.md notes.md src/auth.ts src/math.ts
 git -C "$TARGET" commit -m "Initial commit" >/dev/null
 
@@ -137,4 +137,4 @@ echo "  - Sensitive: .env          (use to confirm sensitive-file rejection)"
 echo "  - Committed: README.md, notes.md"
 echo ""
 echo "Quick start:"
-echo "  XDG_DATA_HOME=/tmp/hunkweave-test-data ./target/release/hunkweave $TARGET"
+echo "  XDG_DATA_HOME=/tmp/revbook-test-data ./target/release/revbook $TARGET"

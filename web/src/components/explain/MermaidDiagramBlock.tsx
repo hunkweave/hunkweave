@@ -28,7 +28,7 @@ export function MermaidDiagramBlock({ code, title = "Mermaid Diagram" }: Mermaid
 
     (async () => {
       try {
-        const renderedSvg = await renderMermaidSvg(`hunkweave-md-mermaid-${mermaidId}`, trimmed, theme);
+        const renderedSvg = await renderMermaidSvg(`revbook-md-mermaid-${mermaidId}`, trimmed, theme);
         if (!cancelled) {
           setSvg(renderedSvg);
           setRenderError(null);

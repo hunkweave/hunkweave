@@ -1,11 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   REVIEW_NOT_OPEN,
-  createHunkweaveApi,
+  createRevBookApi,
   fetchReviewSession,
-  hunkweaveApi,
+  revbookApi,
   watchNotOpen,
-  type HunkweaveApi,
+  type RevBookApi,
 } from "./lib/api";
 import { startApi } from "./lib/startApi";
 import { copyTextToClipboard } from "./lib/clipboard";
@@ -135,7 +135,7 @@ import { renderInline } from "./lib/markdown";
 export { runTargetLabel };
 
 export interface AppProps {
-  api?: HunkweaveApi;
+  api?: RevBookApi;
   onNavigateHome?: () => void;
   onNavigateReview?: (reviewId: string, hunkId?: string) => void;
   initialHunkId?: string | null;
@@ -158,7 +158,7 @@ function hunkIdFromHash(): string | null {
 }
 
 export function App({
-  api: rawApi = hunkweaveApi,
+  api: rawApi = revbookApi,
   onNavigateHome,
   onNavigateReview,
   initialHunkId = null,
@@ -298,7 +298,7 @@ export function App({
 
   const [explainDepth, setExplainDepth] = useState<ExplainDepth>(() => {
     try {
-      return window.localStorage.getItem("hunkweave:explainDepth") === "senior"
+      return window.localStorage.getItem("revbook:explainDepth") === "senior"
         ? "senior"
         : "guided";
     } catch {
@@ -308,7 +308,7 @@ export function App({
   const handleExplainDepthChange = useCallback((next: ExplainDepth) => {
     setExplainDepth(next);
     try {
-      window.localStorage.setItem("hunkweave:explainDepth", next);
+      window.localStorage.setItem("revbook:explainDepth", next);
     } catch {
       // Ignore storage failures.
     }
@@ -1770,7 +1770,7 @@ export function App({
       ? comparison.review.review_id
       : session?.review_id;
     if (!verificationId) throw new Error("The verification review is no longer available.");
-    const targetApi = session?.review_id === verificationId ? api : createHunkweaveApi(verificationId);
+    const targetApi = session?.review_id === verificationId ? api : createRevBookApi(verificationId);
     const updated = await targetApi.updateNote(noteId, { resolved });
     if (session?.review_id === verificationId) updateNoteEverywhere(updated);
     if (currentIsOriginal) {
@@ -2038,10 +2038,10 @@ export function App({
     return (
       <main className="flex h-screen items-center justify-center bg-slate-50 p-6 text-slate-900">
         <div className="max-w-md rounded-lg border border-rose-200 bg-white p-5 text-sm shadow-xs">
-          <div className="font-semibold text-rose-800">Unable to load hunkweave session</div>
+          <div className="font-semibold text-rose-800">Unable to load revbook session</div>
           <p className="mt-1 text-xs text-rose-700">{loadError}</p>
           <p className="mt-3 text-xs text-slate-600">
-            If hunkweave was restarted, open the new link it printed — each run has its own access token.
+            If revbook was restarted, open the new link it printed — each run has its own access token.
             If a repository or spec file was moved, start the review again from its new location.
           </p>
         </div>
@@ -2052,7 +2052,7 @@ export function App({
   if (!session) {
     return (
       <main className="flex h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
-        Loading hunkweave…
+        Loading revbook…
       </main>
     );
   }
@@ -2786,7 +2786,7 @@ export function App({
                 <div
                   data-testid="native-shell-tabs"
                   role="tablist"
-                  aria-label="Hunkweave shell view"
+                  aria-label="RevBook shell view"
                   className="flex shrink-0 items-center gap-1 border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-2.5 py-1.5 text-xs"
                 >
                   <button

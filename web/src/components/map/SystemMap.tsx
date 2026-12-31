@@ -162,7 +162,7 @@ function MapChapterPanel({
 
 function readMapView(): MapViewKind {
   try {
-    const raw = window.localStorage.getItem("hunkweave:mapView");
+    const raw = window.localStorage.getItem("revbook:mapView");
     if (raw === "story" || raw === "graph" || raw === "lanes" || raw === "table") return raw;
   } catch {
     // Ignore storage errors in private browsing/test sandboxes.
@@ -172,7 +172,7 @@ function readMapView(): MapViewKind {
 
 function writeMapView(view: MapViewKind) {
   try {
-    window.localStorage.setItem("hunkweave:mapView", view);
+    window.localStorage.setItem("revbook:mapView", view);
   } catch {
     // Ignore storage errors cleanly.
   }

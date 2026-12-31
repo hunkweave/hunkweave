@@ -1,14 +1,14 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="hunkweave/hunkweave"
-INSTALL_DIR="${HUNKWEAVE_INSTALL_DIR:-$HOME/.local/bin}"
-REQUESTED_VERSION="${HUNKWEAVE_VERSION:-}"
-PRERELEASE="${HUNKWEAVE_PRERELEASE:-0}"
+REPO="revbook-dev/revbook"
+INSTALL_DIR="${REVBOOK_INSTALL_DIR:-$HOME/.local/bin}"
+REQUESTED_VERSION="${REVBOOK_VERSION:-}"
+PRERELEASE="${REVBOOK_PRERELEASE:-0}"
 
 usage() {
   cat <<'EOF'
-Install or upgrade hunkweave from GitHub Releases.
+Install or upgrade revbook from GitHub Releases.
 
 Usage:
   install.sh [--version <tag>] [--prerelease] [--dir <path>]
@@ -20,9 +20,9 @@ Options:
   -h, --help        Show this help message
 
 Environment variables:
-  HUNKWEAVE_VERSION       Same as --version
-  HUNKWEAVE_PRERELEASE    Set to 1 for prerelease mode
-  HUNKWEAVE_INSTALL_DIR   Same as --dir
+  REVBOOK_VERSION       Same as --version
+  REVBOOK_PRERELEASE    Set to 1 for prerelease mode
+  REVBOOK_INSTALL_DIR   Same as --dir
 EOF
 }
 
@@ -129,7 +129,7 @@ validate_tag() {
 fetch_first_non_draft_tag() {
   releases_json=$(curl -fsSL \
     -H "Accept: application/vnd.github+json" \
-    -H "User-Agent: hunkweave-installer" \
+    -H "User-Agent: revbook-installer" \
     "https://api.github.com/repos/${REPO}/releases")
   # Flatten JSON onto single-line release records without requiring jq/python.
   printf '%s' "$releases_json" \
@@ -164,7 +164,7 @@ resolve_tag() {
 
   if latest_json=$(curl -fsSL \
     -H "Accept: application/vnd.github+json" \
-    -H "User-Agent: hunkweave-installer" \
+    -H "User-Agent: revbook-installer" \
     "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null); then
     tag=$(printf '%s' "$latest_json" \
       | tr '\r\n' ' ' \
@@ -195,7 +195,7 @@ verify_sha256() {
 
 TARGET=$(detect_target)
 TAG=$(resolve_tag)
-ASSET="hunkweave-${TAG}-${TARGET}.tar.gz"
+ASSET="revbook-${TAG}-${TARGET}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
 
 TMP_DIR=$(mktemp -d)
@@ -204,23 +204,23 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-log "Installing hunkweave ${TAG} (${TARGET})..."
+log "Installing revbook ${TAG} (${TARGET})..."
 curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}"
 curl -fsSL "${BASE_URL}/${ASSET}.sha256" -o "${TMP_DIR}/${ASSET}.sha256"
 
 verify_sha256 "$TMP_DIR" "${ASSET}.sha256"
 tar -xzf "${TMP_DIR}/${ASSET}" -C "$TMP_DIR"
 
-EXTRACTED_BIN="${TMP_DIR}/hunkweave-${TAG}-${TARGET}/hunkweave"
+EXTRACTED_BIN="${TMP_DIR}/revbook-${TAG}-${TARGET}/revbook"
 [ -f "$EXTRACTED_BIN" ] || fail "expected binary missing in archive: ${EXTRACTED_BIN}"
 
 mkdir -p "$INSTALL_DIR"
-STAGING_BIN="${INSTALL_DIR}/.hunkweave.tmp.$$"
+STAGING_BIN="${INSTALL_DIR}/.revbook.tmp.$$"
 cp "$EXTRACTED_BIN" "$STAGING_BIN"
 chmod 755 "$STAGING_BIN"
-mv -f "$STAGING_BIN" "${INSTALL_DIR}/hunkweave"
+mv -f "$STAGING_BIN" "${INSTALL_DIR}/revbook"
 
-log "Installed $("${INSTALL_DIR}/hunkweave" --version) to ${INSTALL_DIR}/hunkweave"
+log "Installed $("${INSTALL_DIR}/revbook" --version) to ${INSTALL_DIR}/revbook"
 
 case ":${PATH}:" in
   *:"${INSTALL_DIR}":*) ;;

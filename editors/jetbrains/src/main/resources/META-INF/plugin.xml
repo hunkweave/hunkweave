@@ -1,7 +1,7 @@
 <idea-plugin>
-    <id>dev.hunkweave.jetbrains</id>
-    <name>Hunkweave</name>
-    <vendor url="https://github.com/hunkweave/hunkweave" email="mohamedsamir245@users.noreply.github.com">Hunkweave (Mohamed Samir)</vendor>
+    <id>dev.revbook.jetbrains</id>
+    <name>RevBook</name>
+    <vendor url="https://github.com/revbook-dev/revbook" email="mohamedsamir245@users.noreply.github.com">RevBook (Mohamed Samir)</vendor>
     <description><![CDATA[
     Story-driven local code review cockpit inside JetBrains IDEs — across single or multi-repository diffs, pull requests, and design specs. Created by Mohamed Samir (<a href="https://github.com/MohamedSamir245">@MohamedSamir245</a>).
     <ul>
@@ -11,79 +11,79 @@
       <li><b>Dark Mode, Themes &amp; Productivity</b>: Auto Light/Dark sync with JetBrains Look &amp; Feel, 5 high-contrast accent palettes, Command Palette (<code>Cmd/Ctrl+K</code>), Setup Doctor, Ignore Whitespace (<code>-w</code>), and live change detection.</li>
       <li><b>Quick Start, Curated Context &amp; Verification</b>: Review Working Tree, Staged Changes, Branch Ranges, or Pull Requests across multi-root projects; right-click files or selections for curated context; track gutter notes, run separate verification reviews, and export paste-ready <b>PR Review Digests</b>.</li>
     </ul>
-    <p><a href="https://youtu.be/q1IPtE_tTWU">Watch the 3-minute video walkthrough</a> · <a href="https://github.com/hunkweave/hunkweave/blob/main/docs/FEATURES.md">Full Feature Guide</a></p>
+    <p><a href="https://youtu.be/q1IPtE_tTWU">Watch the 3-minute video walkthrough</a> · <a href="https://github.com/revbook-dev/revbook/blob/main/docs/FEATURES.md">Full Feature Guide</a></p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
-    <depends optional="true" config-file="hunkweave-git.xml">Git4Idea</depends>
-    <depends optional="true" config-file="hunkweave-jcef.xml">com.intellij.modules.jcef</depends>
+    <depends optional="true" config-file="revbook-git.xml">Git4Idea</depends>
+    <depends optional="true" config-file="revbook-jcef.xml">com.intellij.modules.jcef</depends>
 
     <extensions defaultExtensionNs="com.intellij">
         <notificationGroup
-            id="Hunkweave"
+            id="RevBook"
             displayType="BALLOON"/>
 
         <applicationService
-            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveSettings"/>
+            serviceImplementation="dev.revbook.jetbrains.RevbookSettings"/>
         <projectService
-            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveServerService"/>
+            serviceImplementation="dev.revbook.jetbrains.RevbookServerService"/>
         <projectService
-            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveReviewNoteMarkers"/>
+            serviceImplementation="dev.revbook.jetbrains.RevbookReviewNoteMarkers"/>
         <projectService
-            serviceImplementation="dev.hunkweave.jetbrains.HunkweaveTabStateService"/>
+            serviceImplementation="dev.revbook.jetbrains.RevbookTabStateService"/>
         <postStartupActivity
-            implementation="dev.hunkweave.jetbrains.HunkweaveTabRestoreActivity"/>
+            implementation="dev.revbook.jetbrains.RevbookTabRestoreActivity"/>
 
         <toolWindow
-            id="Hunkweave"
+            id="RevBook"
             anchor="left"
-            icon="/icons/hunkweave.svg"
-            factoryClass="dev.hunkweave.jetbrains.HunkweaveToolWindowFactory"/>
+            icon="/icons/revbook.svg"
+            factoryClass="dev.revbook.jetbrains.RevbookToolWindowFactory"/>
 
         <fileEditorProvider
-            implementation="dev.hunkweave.jetbrains.HunkweaveCockpitEditorProvider"/>
+            implementation="dev.revbook.jetbrains.RevbookCockpitEditorProvider"/>
 
         <statusBarWidgetFactory
-            id="HunkweaveStatusBar"
-            implementation="dev.hunkweave.jetbrains.HunkweaveStatusBarWidgetFactory"/>
+            id="RevbookStatusBar"
+            implementation="dev.revbook.jetbrains.RevbookStatusBarWidgetFactory"/>
 
         <applicationConfigurable
-            id="dev.hunkweave.jetbrains.settings"
-            displayName="Hunkweave"
+            id="dev.revbook.jetbrains.settings"
+            displayName="RevBook"
             parentId="tools"
-            instance="dev.hunkweave.jetbrains.HunkweaveConfigurable"/>
+            instance="dev.revbook.jetbrains.RevbookConfigurable"/>
     </extensions>
 
     <actions>
-        <action id="Hunkweave.AddFileContext"
-                class="dev.hunkweave.jetbrains.AddFileContextAction"
-                text="Add File as Hunkweave Context"
+        <action id="Revbook.AddFileContext"
+                class="dev.revbook.jetbrains.AddFileContextAction"
+                text="Add File as RevBook Context"
                 description="Choose saved file contents or the current editor buffer to add as context">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
         </action>
-        <action id="Hunkweave.AddSelectionContext"
-                class="dev.hunkweave.jetbrains.AddSelectionContextAction"
-                text="Add Selection as Hunkweave Context"
-                description="Add the current editor selection, including unsaved edits, to Hunkweave">
+        <action id="Revbook.AddSelectionContext"
+                class="dev.revbook.jetbrains.AddSelectionContextAction"
+                text="Add Selection as RevBook Context"
+                description="Add the current editor selection, including unsaved edits, to RevBook">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
-        <action id="Hunkweave.ExplainSelection"
-                class="dev.hunkweave.jetbrains.ExplainInHunkweaveAction"
-                text="Explain Selection in Hunkweave"
-                description="Send the selected lines or current line to Hunkweave's AI Dock">
+        <action id="Revbook.ExplainSelection"
+                class="dev.revbook.jetbrains.ExplainInRevbookAction"
+                text="Explain Selection in RevBook"
+                description="Send the selected lines or current line to RevBook's AI Dock">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
-        <action id="Hunkweave.AddNote"
-                class="dev.hunkweave.jetbrains.AddNoteInHunkweaveAction"
-                text="Add Hunkweave Review Note"
-                description="Open a review note in Hunkweave anchored at the selected lines">
+        <action id="Revbook.AddNote"
+                class="dev.revbook.jetbrains.AddNoteInRevbookAction"
+                text="Add RevBook Review Note"
+                description="Open a review note in RevBook anchored at the selected lines">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
-        <action id="Hunkweave.WalkthroughFile"
-                class="dev.hunkweave.jetbrains.WalkthroughInHunkweaveAction"
-                text="Walkthrough This File in Hunkweave"
-                description="Open Hunkweave's line-mapped Walkthrough tab for this file">
+        <action id="Revbook.WalkthroughFile"
+                class="dev.revbook.jetbrains.WalkthroughInRevbookAction"
+                text="Walkthrough This File in RevBook"
+                description="Open RevBook's line-mapped Walkthrough tab for this file">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
     </actions>

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import { HttpError, type HunkweaveApi } from "./lib/api";
+import { HttpError, type RevBookApi } from "./lib/api";
 import { resetIdeBridgeForTests } from "./lib/ideBridge";
 import type { SessionResponse } from "./types/api";
 
@@ -195,7 +195,7 @@ function makeFixtureSession(): SessionResponse {
   };
 }
 
-function makeMockApi(session: SessionResponse): HunkweaveApi {
+function makeMockApi(session: SessionResponse): RevBookApi {
   return {
     getSession: vi.fn().mockResolvedValue(session),
     refreshReview: vi.fn().mockResolvedValue({ revision: 1 }),
@@ -1226,7 +1226,7 @@ describe("App per-review session", () => {
     const alert = await screen.findByText("reload went wrong");
     expect(alert.closest('[role="alert"]')).not.toBeNull();
     expect(screen.getByTestId("coverage-counter")).toHaveTextContent("1/3");
-    expect(screen.queryByText("Unable to load hunkweave session")).toBeNull();
+    expect(screen.queryByText("Unable to load revbook session")).toBeNull();
   });
 
   it("shows a PR refresh failure's server message and keeps the cockpit", async () => {

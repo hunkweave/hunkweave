@@ -28,14 +28,14 @@ describe("cockpitPanel pure helpers", () => {
   });
 
   it("formats consistent tab titles for start, titled reviews, long titles, and ID fallbacks", () => {
-    expect(formatCockpitTabTitle("start")).toBe("Hunkweave: Start");
+    expect(formatCockpitTabTitle("start")).toBe("RevBook: Start");
     expect(formatCockpitTabTitle("review:abcdef123456", "Auth refactor")).toBe(
-      "Hunkweave: Auth refactor"
+      "RevBook: Auth refactor"
     );
-    expect(formatCockpitTabTitle("review:abcdef123456", null)).toBe("Hunkweave: abcdef12");
+    expect(formatCockpitTabTitle("review:abcdef123456", null)).toBe("RevBook: abcdef12");
     expect(
       formatCockpitTabTitle("review:abcdef123456", "A very long review title that definitely exceeds thirty-six characters")
-    ).toBe("Hunkweave: A very long review title that defin…");
+    ).toBe("RevBook: A very long review title that defin…");
   });
 
   it("resolves repository paths, allows ..foo filenames, blocks symlinks, and enforces allowedRoots", () => {

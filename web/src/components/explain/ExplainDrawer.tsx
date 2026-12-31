@@ -365,7 +365,7 @@ export function ExplainDrawer({
 
     (async () => {
       try {
-        const renderedSvg = await renderMermaidSvg(`hunkweave-mermaid-${mermaidId}`, diagramText, theme);
+        const renderedSvg = await renderMermaidSvg(`revbook-mermaid-${mermaidId}`, diagramText, theme);
         if (!cancelled) {
           setMermaidSvg(renderedSvg);
           setMermaidError(null);

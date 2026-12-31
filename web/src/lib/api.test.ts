@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createHunkweaveApi, reviewIdFromPath } from "./api";
+import { createRevBookApi, reviewIdFromPath } from "./api";
 
 describe("reviewIdFromPath", () => {
   it("reads the id from /r/<id> only", () => {
@@ -11,7 +11,7 @@ describe("reviewIdFromPath", () => {
   });
 });
 
-describe("createHunkweaveApi", () => {
+describe("createRevBookApi", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -31,7 +31,7 @@ describe("createHunkweaveApi", () => {
   };
 
   it("every call is prefixed with the review", async () => {
-    const api = createHunkweaveApi("rv-1");
+    const api = createRevBookApi("rv-1");
     await api.getSession();
     await api.setHunkStatus("h", true);
     await api.refreshReview();
@@ -50,7 +50,7 @@ describe("createHunkweaveApi", () => {
   });
 
   it("the review id is URL-encoded in the prefix", async () => {
-    await createHunkweaveApi("a b/c").getSession();
+    await createRevBookApi("a b/c").getSession();
     expect(call(0).url).toBe("/api/r/a%20b%2Fc/session");
   });
 });

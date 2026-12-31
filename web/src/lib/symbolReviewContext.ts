@@ -89,7 +89,7 @@ const DECL_KEYWORD_RE =
 
 /**
  * Resolves whether the currently hovered IDE symbol points to a definition that was added
- * or modified in the active Hunkweave review, along with signature diffs and review links.
+ * or modified in the active RevBook review, along with signature diffs and review links.
  */
 export function resolveSymbolReviewContext(params: {
   hover: IdeHoverResponse | null;

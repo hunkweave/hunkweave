@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import { rewriteWebviewHtml } from "./handshake.js";
-import type { HunkweaveServerManager } from "./server.js";
-import type { HunkweaveStatusBar } from "./statusBar.js";
+import type { RevBookServerManager } from "./server.js";
+import type { RevBookStatusBar } from "./statusBar.js";
 
 interface ReviewNoteMarker {
   noteId: string;
@@ -71,7 +71,7 @@ function resolveColorThemeKind(kind: vscode.ColorThemeKind): "light" | "dark" {
     : "light";
 }
 
-/** Owns the embedded Hunkweave Cockpit Webview tab and bridges API/SSE + editor calls. */
+/** Owns the embedded RevBook Cockpit Webview tab and bridges API/SSE + editor calls. */
 export class CockpitPanelManager implements vscode.Disposable {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
   private themeSub: vscode.Disposable | null = null;
@@ -95,15 +95,15 @@ export class CockpitPanelManager implements vscode.Disposable {
   private activePanelKey: string | null = null;
   private readonly disposedPanels = new WeakSet<vscode.WebviewPanel>();
   private readonly openReviewsEmitter = new vscode.EventEmitter<void>();
-  /** Fires when a review tab is opened or closed (drives the `hunkweave.reviewOpen` context key). */
+  /** Fires when a review tab is opened or closed (drives the `revbook.reviewOpen` context key). */
   readonly onDidChangeOpenReviews = this.openReviewsEmitter.event;
   /** Absolute paths returned by language servers (library/SDK sources) that the webview may open for a short time. */
   private readonly lspPathAllowlist = new Map<string, number>();
 
   constructor(
     private readonly extensionUri: vscode.Uri,
-    private readonly server: HunkweaveServerManager,
-    private readonly statusBar: HunkweaveStatusBar,
+    private readonly server: RevBookServerManager,
+    private readonly statusBar: RevBookStatusBar,
     private readonly output: vscode.OutputChannel,
     private readonly onReviewListChanged: () => void,
     private readonly workspaceState?: vscode.Memento
@@ -220,7 +220,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     }
 
     const panel = vscode.window.createWebviewPanel(
-      "hunkweave.cockpit",
+      "revbook.cockpit",
       formatCockpitTabTitle(key, title),
       vscode.ViewColumn.Active,
       {
@@ -316,7 +316,7 @@ export class CockpitPanelManager implements vscode.Disposable {
   async addContextToNewReview(item: { name: string; content: string }): Promise<void> {
     await this.open("/");
     const panel = this.panels.get("start");
-    if (!panel) throw new Error("Hunkweave Start Screen did not open");
+    if (!panel) throw new Error("RevBook Start Screen did not open");
     if (this.readyPanels.has(panel)) {
       await this.post(panel, { type: "add-context", item });
       return;
@@ -332,7 +332,7 @@ export class CockpitPanelManager implements vscode.Disposable {
   ): Promise<void> {
     await this.open("/");
     const panel = this.panels.get("start");
-    if (!panel) throw new Error("Hunkweave Start Screen did not open");
+    if (!panel) throw new Error("RevBook Start Screen did not open");
     const request = { reviewId, item };
     if (this.readyPanels.has(panel)) {
       await this.post(panel, { type: "add-context-to-review", request });
@@ -359,7 +359,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     }
 
     const targetPanel = this.panels.get(key);
-    if (!targetPanel) throw new Error("Hunkweave review tab did not open");
+    if (!targetPanel) throw new Error("RevBook review tab did not open");
     const target = { reviewId, noteId, hunkId, contentHash };
     if (this.readyPanels.has(targetPanel)) {
       await this.post(targetPanel, { type: "focus-note", note: target });
@@ -650,7 +650,7 @@ export class CockpitPanelManager implements vscode.Disposable {
   private persistOpenTabs(): void {
     if (!this.workspaceState) return;
     const routes = [...new Set([...this.panelRoutes.values()])];
-    void this.workspaceState.update("hunkweave.openTabs", routes);
+    void this.workspaceState.update("revbook.openTabs", routes);
   }
 
   private renderNoteMarkers(): void {
@@ -673,7 +673,7 @@ export class CockpitPanelManager implements vscode.Disposable {
         if (editor.document.lineCount === 0) continue;
         const line = Math.max(0, Math.min(marker.lineStart - 1, editor.document.lineCount - 1));
         const message = new vscode.MarkdownString();
-        message.appendMarkdown(marker.changed ? "**Hunkweave note — code changed**\n\n" : "**Hunkweave review note**\n\n");
+        message.appendMarkdown(marker.changed ? "**RevBook note — code changed**\n\n" : "**RevBook review note**\n\n");
         message.appendText(marker.body);
         if (marker.severity) {
           message.appendMarkdown("\n\nSeverity: ");
@@ -685,8 +685,8 @@ export class CockpitPanelManager implements vscode.Disposable {
           marker.hunkId,
           marker.contentHash,
         ]));
-        message.appendMarkdown(`\n\n[Open note in Hunkweave](command:hunkweave.openNote?${args})`);
-        message.isTrusted = { enabledCommands: ["hunkweave.openNote"] };
+        message.appendMarkdown(`\n\n[Open note in RevBook](command:revbook.openNote?${args})`);
+        message.isTrusted = { enabledCommands: ["revbook.openNote"] };
         const start = new vscode.Position(line, 0);
         decorations.push({
           range: new vscode.Range(start, start),
@@ -1484,13 +1484,13 @@ export function expandDeclarationEndLine(
 }
 
 export function formatCockpitTabTitle(key: string, title?: string | null): string {
-  if (key === "start") return "Hunkweave: Start";
+  if (key === "start") return "RevBook: Start";
   const trimmed = title?.trim() ?? "";
   if (trimmed) {
     const clipped = trimmed.length > 36 ? `${trimmed.slice(0, 35)}…` : trimmed;
-    return `Hunkweave: ${clipped}`;
+    return `RevBook: ${clipped}`;
   }
-  return `Hunkweave: ${key.slice("review:".length).slice(0, 8)}`;
+  return `RevBook: ${key.slice("review:".length).slice(0, 8)}`;
 }
 
 export function cockpitTabKey(routePath: string): string {

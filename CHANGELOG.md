@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **hunkweave** are documented in this file.
+All notable changes to **revbook** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -16,7 +16,7 @@ Major UX, code-intelligence, and hardening release bringing native IDE hover/pee
 - **Line-Mapped Full-File Walkthrough**: Syntax-highlighted walkthrough synchronized side by side with code lines.
 - **Living Codebase Map & Context Health**: Explore your project's structure visually and keep codebase context organized across reviews.
 - **Customizable Built-in Prompts**: View, override, or reset all built-in AI prompts directly from Settings.
-- **1-Click Demo Review**: Try Hunkweave immediately on an interactive sample review with zero setup.
+- **1-Click Demo Review**: Try RevBook immediately on an interactive sample review with zero setup.
 - **Command Palette (`Cmd/Ctrl+K`), PR Review Digest & Setup Doctor**: Jump anywhere with keyboard search, copy a paste-ready PR review digest, and diagnose CLI or AI provider setup in one panel.
 
 ### Improved
@@ -62,7 +62,7 @@ Feature release adding fix verification workflows, curated editor context review
 
 ## [0.1.0] - 2026-12-08
 
-First stable release of **hunkweave** — a local, story-driven code review cockpit across CLI, Web, VS Code / Cursor / Windsurf, and JetBrains IDEs.
+First stable release of **revbook** — a local, story-driven code review cockpit across CLI, Web, VS Code / Cursor / Windsurf, and JetBrains IDEs.
 
 ### Highlights
 
@@ -107,9 +107,9 @@ First stable release of **hunkweave** — a local, story-driven code review cock
 
 ### Added
 
-- **VS Code / Cursor / Windsurf Extension**: Embedded the full Hunkweave cockpit inside an editor tab with a Quick Start sidebar, multi-root workspace support, native file and diff jumps, status bar progress, and Remote-SSH support.
+- **VS Code / Cursor / Windsurf Extension**: Embedded the full RevBook cockpit inside an editor tab with a Quick Start sidebar, multi-root workspace support, native file and diff jumps, status bar progress, and Remote-SSH support.
 - **JetBrains IDE Plugin**: Embedded the cockpit in IntelliJ IDEA, RustRover, WebStorm, PyCharm, GoLand, and CLion with a Quick Start tool window, native jumps, status bar progress, and verified automatic CLI download.
-- **Hunkweave Brand Icon**: New icon across the web cockpit, VS Code extension, and JetBrains plugin.
+- **RevBook Brand Icon**: New icon across the web cockpit, VS Code extension, and JetBrains plugin.
 
 ## [0.1.0-alpha.2] - 2026-12-07
 
@@ -119,8 +119,8 @@ First stable release of **hunkweave** — a local, story-driven code review cock
 - **5 Diff View Modes & File Minimap**: Added **Connected Ribbon** and **3-Way Diff** alongside Unified, Split, and Word-level modes, plus an overview ruler and code minimap.
 - **Interactive AI Assistance**: Added on-demand **File Summary**, context-aware **Ask** chat, and **Explain Selection** with diagrams and interactive visuals.
 - **Visual Analysis Progress**: Added a stage-by-stage workflow graph with click-to-inspect progress logs.
-- **One-Line Installer & Self-Upgrade**: Added [`scripts/install.sh`](https://github.com/hunkweave/hunkweave/blob/main/scripts/install.sh) and checksum-verified `hunkweave upgrade`.
-- **Documentation & Community Guides**: Added [Configuration](https://github.com/hunkweave/hunkweave/blob/main/docs/CONFIGURATION.md), [Architecture](https://github.com/hunkweave/hunkweave/blob/main/docs/ARCHITECTURE.md), [Code of Conduct](https://github.com/hunkweave/hunkweave/blob/main/CODE_OF_CONDUCT.md), and issue/PR templates.
+- **One-Line Installer & Self-Upgrade**: Added [`scripts/install.sh`](https://github.com/revbook-dev/revbook/blob/main/scripts/install.sh) and checksum-verified `revbook upgrade`.
+- **Documentation & Community Guides**: Added [Configuration](https://github.com/revbook-dev/revbook/blob/main/docs/CONFIGURATION.md), [Architecture](https://github.com/revbook-dev/revbook/blob/main/docs/ARCHITECTURE.md), [Code of Conduct](https://github.com/revbook-dev/revbook/blob/main/CODE_OF_CONDUCT.md), and issue/PR templates.
 
 ### Improved
 

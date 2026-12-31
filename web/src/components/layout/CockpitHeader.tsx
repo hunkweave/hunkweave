@@ -141,10 +141,10 @@ export function CockpitHeader({
               : undefined
           }
           aria-label="New review"
-          title="hunkweave — Start Screen / New review"
+          title="revbook — Start Screen / New review"
           className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50 transition hover:bg-slate-100"
         >
-          <img src={logoUrl} alt="hunkweave" className="h-5 w-5 rounded-sm" />
+          <img src={logoUrl} alt="revbook" className="h-5 w-5 rounded-sm" />
         </a>
 
         <button

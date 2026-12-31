@@ -10,7 +10,7 @@ describe("Root", () => {
   });
   afterEach(() => {
     delete window.acquireVsCodeApi;
-    delete window.__HUNKWEAVE_INITIAL_PATH__;
+    delete window.__REVBOOK_INITIAL_PATH__;
     resetIdeBridgeForTests();
     vi.unstubAllGlobals();
   });
@@ -23,7 +23,7 @@ describe("Root", () => {
     unmount();
 
     render(<Root pathname="/r/rv-1" />);
-    expect(await screen.findByText("Loading hunkweave…")).toBeInTheDocument();
+    expect(await screen.findByText("Loading revbook…")).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/api/r/rv-1/session", expect.anything());
   });
 
@@ -72,7 +72,7 @@ describe("Root", () => {
               title: "My Recent Review",
               repos: [
                 {
-                  name: "hunkweave",
+                  name: "revbook",
                   path: "/repo",
                   scope: { kind: "uncommitted", part: "all", untracked: true },
                   pr_url: null,
@@ -89,7 +89,7 @@ describe("Root", () => {
         }
       },
     });
-    window.__HUNKWEAVE_INITIAL_PATH__ = "/";
+    window.__REVBOOK_INITIAL_PATH__ = "/";
 
     render(<Root pathname="/" />);
     expect(posted.some((m) => m.type === "route-changed" && m.path === "/" && m.reviewId === null)).toBe(true);

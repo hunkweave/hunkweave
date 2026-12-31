@@ -10,10 +10,10 @@ export interface FileSummaryState {
   error?: string;
 }
 
-import type { HunkweaveApi } from "../lib/api";
+import type { RevBookApi } from "../lib/api";
 import { fileKey } from "../lib/diff";
 export interface UseFileSummariesArgs {
-  api: HunkweaveApi;
+  api: RevBookApi;
   explainProvider: string;
   explainModel: string;
   explainEffort?: string;

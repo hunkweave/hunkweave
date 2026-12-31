@@ -12,7 +12,7 @@ import {
 
 describe("theme manager", () => {
   afterEach(() => {
-    window.__HUNKWEAVE_INITIAL_THEME__ = undefined;
+    window.__REVBOOK_INITIAL_THEME__ = undefined;
     delete window.acquireVsCodeApi;
     try {
       window.localStorage?.clear?.();
@@ -41,7 +41,7 @@ describe("theme manager", () => {
 
   it("uses injected IDE initial theme and live host theme messages when auto", () => {
     window.acquireVsCodeApi = () => ({ postMessage: vi.fn() });
-    window.__HUNKWEAVE_INITIAL_THEME__ = "dark";
+    window.__REVBOOK_INITIAL_THEME__ = "dark";
     const stop = initThemeSync();
 
     expect(getResolvedTheme()).toBe("dark");

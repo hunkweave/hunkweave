@@ -58,7 +58,7 @@ as an appointed representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the repository maintainers via private reporting on GitHub at
-https://github.com/hunkweave/hunkweave (for example, via a private security or
+https://github.com/revbook-dev/revbook (for example, via a private security or
 maintainer report on the repository's GitHub page). All complaints will be
 reviewed and investigated promptly and fairly.
 
