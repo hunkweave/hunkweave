@@ -5,6 +5,34 @@ All notable changes to **revbook** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-31
+
+Major rebrand, codebase comprehension, IDE intelligence, and design-system release transforming **Hunkweave** into **RevBook** and expanding beyond diffs into full repository exploration and cross-file context.
+
+### Added
+
+- **Rebrand & Official Brand Identity (`NR-017`)**: Renamed the project from `Hunkweave` to **RevBook** (`revbook` CLI, `revbook-*` crates, `revbook-api.schema.json`, `revbook-dev.revbook` VS Code extension, `dev.revbook.jetbrains` JetBrains plugin, and new exact geometric SVG/PNG logo kit).
+- **Persistent Incremental Codebase Index & Cross-File Context Hydration (`NR-016` Phases 1–2)**: Added local SQLite + Tree-sitter + FTS5 indexing (`blake3` content-addressed updates across up to 10,000 files), parallel IDE LSP/PSI + AST **Context Pills** attached before `Explain` and `Ask`, inline **External Callers Outside This Diff** blast radius, and a **0-Token Doc Drift** checker for `AGENTS.md`, `CLAUDE.md`, and `docs/`.
+- **Explore Codebase Mode (`NR-016` Phase 3)**: Added a dedicated `Explore` tab on the Start Screen with auto-detected entry points, **Architectural Tours**, **Task Locator**, cross-file **Trace Flow** sequence diagrams in the AI Dock, and **Copy Mentor Questions**.
+- **Separate Model & Stepped Effort Controls (`NR-018`)**: Added a multi-step Effort switch alongside Model selection across Start, Settings, and AI Dock, and fixed `agy` `--model`/`--effort` conflict handling.
+- **Wave 3 Design System & Custom Component Kit (`NR-011`, `NR-012`, `NR-007`)**: Replaced raw HTML `<select>`, `<details>`, `<input>`, and `<textarea>` controls with shared custom primitives, standardized loading states, tooltips with shortcut badges, and stripped generic AI styling.
+- **Hybrid Usages Panel (`NR-006`)**: Reimagined symbol usages with inline peek, bottom drawer, and right-side dock modes.
+
+### Improved
+
+- **Post-Fix Diff Refresh & Version Comparison (`NR-002`)**: Unified refresh/verification paths with delta summaries and improved cross-version hunk/note correlation via `origin_note_id`.
+- **Compact Auto-Syncing AI Dock (`NR-008`, `NR-015`)**: Slimmed header/footer chrome to prioritize reading and chat space, aligned all AI Dock tabs consistently, and synced the dock automatically with the active file in Focus Mode.
+- **Contextual UX & Commit Range Picker**: Added dynamic commit range picker, mid-review file/context addition, double-arrow unreviewed navigation, reset-progress & close-and-delete review actions, rich rendered notes dialog, and context-aware hover/selection/file actions (e.g., Markdown render toggle).
+- **Dynamic AI Model Discovery (`NR-013`)**: Removed static hardcoded model lists across `claude`, `codex`, `copilot`, and `agy` in favor of live discovery and streaming progress.
+
+### Fixed
+
+- **Per-Session Note Isolation & Gutter Markers (`NR-003`, `NR-004`)**: Scoped review notes strictly to session ID (cloning parent notes on verification/context forks) and tracked active review IDs so gutter note markers appear consistently from Start screen navigation.
+- **Bidirectional OS Clipboard (`NR-010`)**: Added a host clipboard bridge across Web, VS Code, and JetBrains JCEF (copy/cut/paste providers).
+- **Tab Consistency & IDE Restart Recovery (`NR-014`)**: Opening a review from the Start screen now creates a dedicated review tab and restores open tabs across IDE restarts.
+- **Full-Struct Peek Definition & Live IDE Diagnostics (`NR-001`, `NR-005`)**: Fixed Rust attribute/struct truncation in Peek Definition with height toggles and truncation footers, enabled JetBrains `PsiErrorElement` syntax diagnostics on unopened files, woke VS Code LSP lazily, and fixed wavy underline rendering over intraline word diffs.
+- **Linux JCEF Select Alignment (`NR-009`)**: Eliminated native `<select>` dropdown vertical pointer drift via custom in-DOM `Select`.
+
 ## [0.3.0] - 2026-12-26
 
 Major UX, code-intelligence, and hardening release bringing native IDE hover/peek/navigation inside diffs, interactive slide-by-slide explanations, a redesigned editorial interface, and security and performance improvements across CLI, Web, VS Code, and JetBrains.
