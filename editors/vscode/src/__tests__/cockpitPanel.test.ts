@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("vscode", () => ({
   DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+  DiagnosticTag: { Unnecessary: 1, Deprecated: 2 },
 }));
 
 import {
@@ -163,5 +164,36 @@ describe("webview message validation", () => {
       { line: 9, startCol: 1, endCol: 1, severity: "warning", message: "unused var", source: null },
       { line: 11, startCol: 2, endCol: 5, severity: "info", message: "hint msg", source: null },
     ]);
+  });
+
+  it("maps Unnecessary and Deprecated diagnostic tags", async () => {
+    const { mapVsCodeDiagnostics } = await import("../cockpitPanel.js");
+    const mapped = mapVsCodeDiagnostics([
+      {
+        range: { start: { line: 2, character: 4 }, end: { line: 2, character: 12 } },
+        severity: 1,
+        message: "never used",
+        source: "rustc",
+        tags: [1],
+      },
+      {
+        range: { start: { line: 6, character: 0 }, end: { line: 6, character: 8 } },
+        severity: 1,
+        message: "deprecated API",
+        source: "ts",
+        tags: [2],
+      },
+    ] as never);
+
+    expect(mapped[0].tags).toEqual(["unnecessary"]);
+    expect(mapped[1].tags).toEqual(["deprecated"]);
+  });
+
+  it("classifies hover symbol kinds from markdown signatures", async () => {
+    const { classifyHoverSymbolKind } = await import("../cockpitPanel.js");
+    expect(classifyHoverSymbolKind("```rust\npub fn load_session(id: &str)\n```")).toBe("function");
+    expect(classifyHoverSymbolKind("```rust\npub struct ReviewSession {}\n```")).toBe("struct");
+    expect(classifyHoverSymbolKind("```ts\ninterface DiffScope {}\n```")).toBe("interface");
+    expect(classifyHoverSymbolKind("```ts\n(method) Foo.bar(): void\n```")).toBe("method");
   });
 });

@@ -16,7 +16,7 @@ import type { FolderNode } from "../../lib/fileTree";
 import { CliUpdateSection } from "../ui/CliUpdateSection";
 import { AccentPicker } from "../settings/AccentPicker";
 import { BuiltInPromptsModal } from "../settings/BuiltInPromptsModal";
-import { Badge, Checkbox, Input, Select, Spinner } from "../ui";
+import { Badge, Button, Checkbox, Input, Select, Spinner } from "../ui";
 import {
   IconBook,
   IconCode,
@@ -27,6 +27,7 @@ import {
   IconFile,
   IconHelp,
   IconLayers,
+  IconRotateCcw,
   IconSliders,
 } from "../ui/Icons";
 import { ModelPicker } from "../ui/ModelPicker";
@@ -67,6 +68,8 @@ export interface SettingsDrawerProps {
   onRuntimeProviderChange: (provider: string) => void;
   runtimeModel: string;
   onRuntimeModelChange: (model: string) => void;
+  runtimeEffort?: string;
+  onRuntimeEffortChange?: (effort: string | null) => void;
   fetchModels: HunkweaveApi["getProviderModels"];
   activityLogRef: RefObject<HTMLDivElement | null>;
   strategy: string;
@@ -75,6 +78,8 @@ export interface SettingsDrawerProps {
   onProviderChange: (provider: string) => void;
   model: string;
   onModelChange: (model: string) => void;
+  effort?: string;
+  onEffortChange?: (effort: string | null) => void;
   excludeGlobsInput: string;
   onExcludeGlobsInputChange: (value: string) => void;
   ledgerFiles?: FileEntry[];
@@ -92,6 +97,8 @@ export interface SettingsDrawerProps {
   onOpenCodebaseMap?: () => void;
   onOpenContextHealth?: () => void;
   onOpenHelp?: () => void;
+  reviewedHunkCount?: number;
+  onResetProgress?: () => Promise<void> | void;
 }
 
 /** Slide-over settings drawer for diff display, Markdown defaults, runtime AI models, and story analysis. */
@@ -115,6 +122,8 @@ export function SettingsDrawer({
   onRuntimeProviderChange,
   runtimeModel,
   onRuntimeModelChange,
+  runtimeEffort = "",
+  onRuntimeEffortChange,
   fetchModels,
   activityLogRef,
   strategy,
@@ -123,6 +132,8 @@ export function SettingsDrawer({
   onProviderChange,
   model,
   onModelChange,
+  effort = "",
+  onEffortChange,
   excludeGlobsInput,
   onExcludeGlobsInputChange,
   ledgerFiles = [],
@@ -140,9 +151,13 @@ export function SettingsDrawer({
   onOpenCodebaseMap,
   onOpenContextHealth,
   onOpenHelp,
+  reviewedHunkCount = 0,
+  onResetProgress,
 }: SettingsDrawerProps) {
   const { preference: themePreference, setPreference: setThemePreference } = useTheme();
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(fileFiltersDefaultOpen);
   useEffect(() => {
     if (open && fileFiltersDefaultOpen) {
@@ -413,6 +428,55 @@ export function SettingsDrawer({
                 className="border-t border-[var(--hw-border)] pt-2.5"
               />
             )}
+
+            {onResetProgress && (
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--hw-border)] pt-2.5">
+                <span>
+                  <span className="block font-medium text-[var(--hw-text)]">Review progress</span>
+                  <span className="block text-[11px] text-[var(--hw-text-secondary)]">
+                    Clear all {reviewedHunkCount} reviewed checkmark{reviewedHunkCount === 1 ? "" : "s"} in this session
+                  </span>
+                </span>
+                {confirmingReset ? (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      disabled={resetting}
+                      onClick={() => setConfirmingReset(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="xs"
+                      loading={resetting}
+                      onClick={() => {
+                        setResetting(true);
+                        Promise.resolve(onResetProgress())
+                          .catch(() => {})
+                          .finally(() => {
+                            setResetting(false);
+                            setConfirmingReset(false);
+                          });
+                      }}
+                    >
+                      Confirm
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={reviewedHunkCount === 0}
+                    leadingIcon={<IconRotateCcw className="h-3.5 w-3.5" />}
+                    onClick={() => setConfirmingReset(true)}
+                  >
+                    Reset progress
+                  </Button>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="space-y-2.5 border-t border-[var(--hw-border)] pt-4">
@@ -472,11 +536,14 @@ export function SettingsDrawer({
                 <ModelPicker
                   id="global-runtime-model"
                   compact
+                  showEffortCaption
                   selectLabel="Pick runtime model"
                   provider={runtimeProvider && runtimeProvider !== "none" ? runtimeProvider : "auto"}
                   value={runtimeModel}
+                  effort={runtimeEffort || null}
                   fetchModels={fetchModels}
                   onChange={onRuntimeModelChange}
+                  onEffortChange={onRuntimeEffortChange}
                 />
               </div>
             </div>
@@ -536,12 +603,15 @@ export function SettingsDrawer({
                 <ModelPicker
                   id="ds-model"
                   compact
+                  showEffortCaption
                   selectLabel="Pick discovered model"
                   provider={strategy !== "none" ? provider : null}
                   value={model}
+                  effort={effort || null}
                   disabled={strategy === "none"}
                   fetchModels={fetchModels}
                   onChange={onModelChange}
+                  onEffortChange={onEffortChange}
                 />
               </div>
 

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import logoUrl from "../../assets/logo.png?inline";
 import type { ReviewVersionLink, SessionResponse } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
@@ -11,6 +12,7 @@ import {
   IconReading,
   IconRefresh,
   IconRibbon,
+  IconRotateCcw,
   IconSidebar,
   IconSliders,
   IconSplit,
@@ -33,6 +35,7 @@ export interface CockpitHeaderProps {
   foldedFiles: number;
   progressPct: number;
   allDone: boolean;
+  onResetProgress?: () => Promise<void> | void;
   viewMode: DiffViewMode;
   onSelectViewMode: (mode: DiffViewMode) => void;
   diffSurface?: "web" | "native";
@@ -83,6 +86,7 @@ export function CockpitHeader({
   foldedFiles,
   progressPct,
   allDone,
+  onResetProgress,
   viewMode,
   onSelectViewMode,
   diffSurface = "web",
@@ -117,6 +121,8 @@ export function CockpitHeader({
   onNavigateReview,
   onCompareVersion,
 }: CockpitHeaderProps) {
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const navigateReview = (reviewId: string) => {
     if (onNavigateReview) onNavigateReview(reviewId);
     else window.location.assign(`/r/${encodeURIComponent(reviewId)}`);
@@ -290,6 +296,45 @@ export function CockpitHeader({
           <div className="h-1.5 w-12 overflow-hidden rounded-full bg-slate-200">
             <div className="h-full bg-emerald-600 transition-all" style={{ width: `${progressPct}%` }} />
           </div>
+          {onResetProgress && reviewedHunkCount > 0 && !confirmingReset && (
+            <button
+              type="button"
+              aria-label="Reset progress"
+              title="Reset review progress"
+              onClick={() => setConfirmingReset(true)}
+              className="ml-0.5 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--hw-muted)] transition hover:bg-[var(--hw-subtle)] hover:text-[var(--hw-text)]"
+            >
+              <IconRotateCcw className="h-3 w-3" />
+            </button>
+          )}
+          {onResetProgress && confirmingReset && (
+            <span className="ml-1 inline-flex items-center gap-1" data-testid="header-reset-confirm">
+              <Button
+                variant="danger"
+                size="xs"
+                loading={resetting}
+                onClick={() => {
+                  setResetting(true);
+                  Promise.resolve(onResetProgress())
+                    .catch(() => {})
+                    .finally(() => {
+                      setResetting(false);
+                      setConfirmingReset(false);
+                    });
+                }}
+              >
+                Reset
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={resetting}
+                onClick={() => setConfirmingReset(false)}
+              >
+                Cancel
+              </Button>
+            </span>
+          )}
         </div>
 
         {(onStartOrContinueFocus || onPauseFocus) && (

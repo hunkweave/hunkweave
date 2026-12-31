@@ -47,6 +47,7 @@ export function useAnalysisStream({ api, session, setPlan, loadSession }: UseAna
   const [strategy, setStrategy] = useState<string>("digest-ai");
   const [provider, setProvider] = useState<string>("auto");
   const [model, setModel] = useState<string>("");
+  const [effort, setEffort] = useState<string>("");
   const [planInfo, setPlanInfo] = useState<{ strategy: string; provider: string } | null>(null);
   const [excludeGlobsInput, setExcludeGlobsInput] = useState("");
   const [analysisProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
@@ -120,6 +121,7 @@ export function useAnalysisStream({ api, session, setPlan, loadSession }: UseAna
       setStrategy(resp.active_strategy || "digest-ai");
       setProvider(resp.active_provider || "auto");
       setModel(resp.active_model ?? "");
+      setEffort(resp.active_effort ?? "");
       setExcludeGlobsInput((resp.exclude_globs ?? []).join(", "));
       setPlanInfo(
         resp.plan ? { strategy: resp.plan.strategy, provider: resp.active_provider || "" } : null
@@ -159,10 +161,14 @@ export function useAnalysisStream({ api, session, setPlan, loadSession }: UseAna
       const trimmedModel = model.trim();
       const initialModel = session?.active_model ?? "";
       const modelChanged = trimmedModel !== initialModel;
+      const trimmedEffort = effort.trim();
+      const initialEffort = session?.active_effort ?? "";
+      const effortChanged = trimmedEffort !== initialEffort;
       const resp = await api.rerunAnalysis({
         strategy,
         provider: sentProvider,
         ...(modelChanged ? { model: trimmedModel } : {}),
+        ...(effortChanged ? { effort: trimmedEffort || "auto" } : {}),
         refresh: true,
         ...(excludesChanged ? { exclude_globs: nextExcludes } : {}),
       });
@@ -184,6 +190,7 @@ export function useAnalysisStream({ api, session, setPlan, loadSession }: UseAna
   }, [
     analysisRunning,
     api,
+    effort,
     excludeGlobsInput,
     loadSession,
     model,
@@ -202,6 +209,8 @@ export function useAnalysisStream({ api, session, setPlan, loadSession }: UseAna
     setProvider,
     model,
     setModel,
+    effort,
+    setEffort,
     planInfo,
     excludeGlobsInput,
     setExcludeGlobsInput,

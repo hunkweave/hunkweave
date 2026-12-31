@@ -741,6 +741,8 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
               x={intelPopover.x}
               y={intelPopover.y}
               symbolWord={intelPopover.word}
+              hoveredFilePath={file.rel_path}
+              hoveredLine={intelPopover.line}
               loading={intelPopover.loading}
               hover={intelPopover.hover}
               diagnostics={diagnosticsByLine.get(intelPopover.line) ?? []}
@@ -894,10 +896,13 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
             />
           )}
 
-          {selection && !file.is_sensitive && (
+          {selection && (
             <SelectionActionToolbar
               x={selection.x}
               y={selection.y}
+              selectedText={selection.text}
+              isSensitive={file.is_sensitive}
+              canIdeNavigate={canIdeNavigate}
               onExplain={() =>
                 onExplainSelection({
                   repoId: file.repo_id,

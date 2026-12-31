@@ -1653,10 +1653,13 @@ export const HunkViewer = memo(function HunkViewer({
             )}
           </div>
           {canExpandDown && expandButton("down")}
-          {selection && !file.is_sensitive && (
+          {selection && (
             <SelectionActionToolbar
               x={selection.x}
               y={selection.y}
+              selectedText={selection.text}
+              isSensitive={file.is_sensitive}
+              canIdeNavigate={canIdeNavigate}
               onExplain={() => triggerExplain(selection)}
               onExplainSlides={
                 onExplainSelectionSlides
@@ -1706,6 +1709,8 @@ export const HunkViewer = memo(function HunkViewer({
           x={intelPopover.x}
           y={intelPopover.y}
           symbolWord={intelPopover.word}
+          hoveredFilePath={file.rel_path}
+          hoveredLine={intelPopover.line}
           loading={intelPopover.loading}
           hover={intelPopover.hover}
           diagnostics={diagnosticsByLine.get(intelPopover.line) ?? []}

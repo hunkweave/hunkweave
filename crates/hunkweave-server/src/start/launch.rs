@@ -389,12 +389,14 @@ pub async fn start_context_fork(
         Some(base.active_provider_name.read().await.clone())
     };
     selection.model = base.active_model_name.read().await.clone();
+    selection.effort = base.active_effort.read().await.clone();
     let id = selection.review_id();
     if state.reviews.get(&id).is_some() {
         return Ok(Json(StartResponse { review_id: id }));
     }
     let mut config = base.base_config.clone();
     config.default_model = selection.model.clone();
+    config.default_effort = selection.effort.clone();
     let review = Review::new(
         id.clone(),
         title,
@@ -407,6 +409,7 @@ pub async fn start_context_fork(
     );
     let opened = state.open_review(review).await?;
     let _ = state.store.clone_notes_to_session(&base.id, &id)?;
+    let _ = state.store.clone_reviewed_to_session(&base.id, &id)?;
     if strategy == StrategyKind::None {
         opened.settle_plan_offline().await;
     } else {
@@ -467,12 +470,14 @@ pub async fn start_verification_version(
         Some(base.active_provider_name.read().await.clone())
     };
     selection.model = base.active_model_name.read().await.clone();
+    selection.effort = base.active_effort.read().await.clone();
     let id = selection.review_id();
     if state.reviews.get(&id).is_some() {
         return Ok(Json(StartResponse { review_id: id }));
     }
     let mut config = base.base_config.clone();
     config.default_model = selection.model.clone();
+    config.default_effort = selection.effort.clone();
     let review = Review::new(
         id.clone(),
         title,
@@ -485,6 +490,7 @@ pub async fn start_verification_version(
     );
     let opened = state.open_review(review).await?;
     let _ = state.store.clone_notes_to_session(&base.id, &id)?;
+    let _ = state.store.clone_reviewed_to_session(&base.id, &id)?;
     if strategy == StrategyKind::None {
         opened.settle_plan_offline().await;
     } else {
@@ -870,6 +876,9 @@ pub async fn start_review(
     if selection.model.is_some() {
         config.default_model = selection.model.clone();
     }
+    if selection.effort.is_some() {
+        config.default_effort = selection.effort.clone();
+    }
     let provider = match (strategy, selection.provider.as_deref()) {
         (StrategyKind::None, _) | (_, None) => None,
         (_, Some(name)) => {
@@ -914,6 +923,7 @@ fn remember_choices(state: &AppState, selection: &ReviewSelection, group_id: Opt
         strategy: selection.strategy.clone(),
         provider: selection.provider.clone(),
         model: selection.model.clone(),
+        effort: selection.effort.clone(),
     };
     // A group remembers spec, strategy and provider only (spec decision 7).
     let group_options = StartOptions {

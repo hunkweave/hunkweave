@@ -701,6 +701,20 @@ async fn e2e_multi_repo_analyzers_server_and_continuity() {
         .clone_notes_to_session("sess-e2e-1", "sess-e2e-2")
         .expect("clone notes for verification continuity");
     assert_eq!(cloned, 1);
+    let uncloned_reviewed = store2
+        .load_reviewed_hashes_for_session(
+            "sess-e2e-2",
+            std::slice::from_ref(&hunk1_initial.content_hash.0),
+        )
+        .expect("load isolated reviewed hashes");
+    assert!(
+        uncloned_reviewed.is_empty(),
+        "independent review sessions must not leak reviewed hunks from sess-e2e-1"
+    );
+    let cloned_reviewed = store2
+        .clone_reviewed_to_session("sess-e2e-1", "sess-e2e-2")
+        .expect("clone reviewed hashes for verification continuity");
+    assert_eq!(cloned_reviewed, 1);
     let state2 = Arc::new(AppState::new(
         "sess-e2e-2",
         ledger2,

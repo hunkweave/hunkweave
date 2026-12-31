@@ -4,6 +4,19 @@ export { Checkbox, type CheckboxProps } from "./Checkbox";
 export { Dialog, type DialogProps } from "./Dialog";
 export { Disclosure, type DisclosureProps } from "./Disclosure";
 export {
+  EFFORT_DESCRIPTIONS,
+  EFFORT_LABELS,
+  EFFORT_SUFFIXES,
+  EffortPicker,
+  groupEffortModels,
+  providerSupportsEffort,
+  splitEffortModel,
+  type ConcreteEffortLevel,
+  type EffortLevel,
+  type EffortPickerProps,
+  type GroupedModelFamily,
+} from "./EffortPicker";
+export {
   EmptyState,
   InlineAlert,
   PanelHeader,

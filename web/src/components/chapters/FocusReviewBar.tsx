@@ -1,13 +1,16 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { splitPath, type FocusFileItem } from "../../lib/diff";
 import type { Chapter, FileEntry } from "../../types/api";
 import type { DiffViewMode } from "../diff/HunkViewer";
 import { StoryBriefToggleButton } from "./ChapterStoryBrief";
-import { Spinner } from "../ui";
+import { isMarkdownPath } from "../diff/MarkdownFilePreview";
+import { Badge, Button, InlineAlert, SegmentedControl, Spinner } from "../ui";
 import {
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
+  IconChevronsLeft,
+  IconChevronsRight,
   IconColumns,
   IconComment,
   IconCopy,
@@ -16,12 +19,12 @@ import {
   IconFileSummary,
   IconReading,
   IconRibbon,
+  IconRotateCcw,
   IconSidebar,
-  IconSkipBack,
-  IconSkipForward,
   IconSliders,
   IconSplit,
   IconThreeWay,
+  IconTrash,
   IconUnified,
 } from "../ui/Icons";
 
@@ -42,6 +45,8 @@ export interface FocusHeaderBarProps {
   activeFileHasSummary?: boolean;
   viewMode?: DiffViewMode;
   ribbonFullFile?: boolean;
+  showMarkdownPreview?: boolean;
+  onToggleMarkdownPreview?: () => void;
   aiDockOpen?: boolean;
   onToggleSidebar: () => void;
   onToggleStoryBrief: () => void;
@@ -75,6 +80,8 @@ export function FocusHeaderBar({
   activeFileHasSummary = false,
   viewMode = "ribbon",
   ribbonFullFile = false,
+  showMarkdownPreview = false,
+  onToggleMarkdownPreview,
   aiDockOpen = false,
   onToggleSidebar,
   onToggleStoryBrief,
@@ -220,7 +227,24 @@ export function FocusHeaderBar({
             </div>
           )}
 
-          {onSummarizeActiveFile && activeFile && !activeFile.is_sensitive && (
+          {activeFile && isMarkdownPath(activeFile.rel_path) && !activeFile.is_binary && onToggleMarkdownPreview && (
+            <SegmentedControl<"diff" | "preview">
+              size="xs"
+              ariaLabel="Markdown view mode"
+              value={showMarkdownPreview ? "preview" : "diff"}
+              onChange={(next) => {
+                if ((next === "preview") !== showMarkdownPreview) {
+                  onToggleMarkdownPreview();
+                }
+              }}
+              options={[
+                { value: "diff", label: "Diff", title: "Show Markdown source diff" },
+                { value: "preview", label: "Preview", title: "Preview rendered Markdown" },
+              ]}
+            />
+          )}
+
+          {onSummarizeActiveFile && activeFile && !activeFile.is_sensitive && !activeFile.is_binary && (
             <button
               type="button"
               onClick={onSummarizeActiveFile}
@@ -240,18 +264,13 @@ export function FocusHeaderBar({
             </button>
           )}
 
-          {onExplainActiveFile && activeFile && (
+          {onExplainActiveFile && activeFile && !activeFile.is_sensitive && !activeFile.is_binary && (
             <button
               type="button"
               onClick={onExplainActiveFile}
-              disabled={activeFile.is_sensitive}
               aria-label="Explain"
-              title={
-                activeFile.is_sensitive
-                  ? "Sensitive files stay local and cannot be sent to AI providers"
-                  : "Explain changes in this file (e)"
-              }
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
+              title="Explain changes in this file (e)"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-accent-text)] hover:bg-[var(--hw-accent-soft)]"
             >
               <IconCpu className="h-3.5 w-3.5" />
             </button>
@@ -459,7 +478,7 @@ export function FocusNavFooter({
           }
           className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <IconSkipBack className="h-3.5 w-3.5" />
+          <IconChevronsLeft className="h-4 w-4" />
         </button>
         <button
           type="button"
@@ -474,7 +493,7 @@ export function FocusNavFooter({
           }
           className="inline-flex h-7 w-7 items-center justify-center rounded border border-[var(--hw-border)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <IconSkipForward className="h-3.5 w-3.5" />
+          <IconChevronsRight className="h-4 w-4" />
         </button>
       </div>
     </div>
@@ -483,43 +502,139 @@ export function FocusNavFooter({
 
 export function FocusCompleteCard({
   totalFiles,
+  unresolvedNotesCount = 0,
   onOpenNotes,
   onExit,
+  onResetProgress,
+  onCloseAndDelete,
 }: {
   totalFiles: number;
+  unresolvedNotesCount?: number;
   onOpenNotes?: () => void;
   onExit: () => void;
+  onResetProgress?: () => Promise<void> | void;
+  onCloseAndDelete?: () => Promise<void> | void;
 }) {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleConfirmDelete = async () => {
+    if (!onCloseAndDelete) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await onCloseAndDelete();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete review");
+      setDeleting(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (!onResetProgress) return;
+    setResetting(true);
+    setError(null);
+    try {
+      await onResetProgress();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset progress");
+    } finally {
+      setResetting(false);
+    }
+  };
+
   return (
     <div
       data-testid="focus-complete-card"
-      className="mx-auto my-12 max-w-md rounded-xl border border-emerald-200 bg-white p-6 text-center shadow-sm"
+      className="mx-auto my-12 max-w-md rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-6 text-center"
     >
-      <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+      <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] text-[var(--hw-success-text)]">
         <IconCheck className="h-5 w-5" />
       </div>
-      <h2 className="mt-3 text-base font-semibold text-slate-900">All files reviewed</h2>
-      <p className="mt-1 text-xs text-slate-600">
+      <h2 className="mt-3 text-base font-semibold text-[var(--hw-text)]">All files reviewed</h2>
+      <p className="mt-1 text-xs text-[var(--hw-text-secondary)]">
         Every hunk across {totalFiles} file{totalFiles === 1 ? "" : "s"} is marked reviewed.
       </p>
-      <div className="mt-4 flex flex-wrap justify-center gap-2 text-xs">
+
+      {unresolvedNotesCount > 0 && (
+        <div className="mt-3 flex justify-center">
+          <Badge tone="warning">
+            {unresolvedNotesCount} open note{unresolvedNotesCount === 1 ? "" : "s"} — export before deleting
+          </Badge>
+        </div>
+      )}
+
+      {error && (
+        <div className="mt-3 text-left">
+          <InlineAlert tone="danger">{error}</InlineAlert>
+        </div>
+      )}
+
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
         {onOpenNotes && (
-          <button
-            type="button"
-            onClick={onOpenNotes}
-            className="rounded border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-100"
-          >
+          <Button variant="secondary" size="sm" onClick={onOpenNotes}>
             Notes & Export
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
-          onClick={onExit}
-          className="rounded border border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] px-3 py-1.5 font-semibold text-[var(--hw-text)] transition hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
-        >
+        <Button variant="secondary" size="sm" onClick={onExit}>
           Exit focus mode
-        </button>
+        </Button>
+        {onResetProgress && (
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={resetting}
+            leadingIcon={<IconRotateCcw className="h-3.5 w-3.5" />}
+            onClick={() => void handleReset()}
+          >
+            Reset progress
+          </Button>
+        )}
+        {onCloseAndDelete && !confirmingDelete && (
+          <Button
+            variant="danger"
+            size="sm"
+            leadingIcon={<IconTrash className="h-3.5 w-3.5" />}
+            onClick={() => {
+              setError(null);
+              setConfirmingDelete(true);
+            }}
+          >
+            Close & delete
+          </Button>
+        )}
       </div>
+
+      {onCloseAndDelete && confirmingDelete && (
+        <div
+          data-testid="focus-complete-delete-confirm"
+          className="mt-4 rounded-md border border-[var(--hw-danger-border)] bg-[var(--hw-danger-bg)] p-3 text-left"
+        >
+          <p className="text-xs font-medium text-[var(--hw-danger-text)]">
+            Remove this review from Recent reviews and close it?
+          </p>
+          <div className="mt-2.5 flex items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="xs"
+              disabled={deleting}
+              onClick={() => setConfirmingDelete(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="xs"
+              loading={deleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              Confirm delete
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

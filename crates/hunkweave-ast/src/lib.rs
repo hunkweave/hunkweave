@@ -1,10 +1,25 @@
 //! Tree-sitter AST symbol and static import extractor for hunkweave.
 
+pub mod doc_drift;
+pub mod explore;
 pub mod folding;
+pub mod hydrate;
+pub mod index;
 mod rust_lang;
 mod ts_lang;
 
+pub use doc_drift::{DocDriftFinding, DocDriftReport, check_doc_drift};
+pub use explore::{
+    ArchitecturalTour, CommitHint, FileGitNote, RepoEntrypoint, TaskFileHit, TaskLocateResponse,
+    TourChapter, TraceFlowResult, TraceFlowStep, build_architectural_tour,
+    detect_repo_entrypoints, locate_task_files, trace_execution_flow,
+};
 pub use folding::{FoldRange, extract_fold_ranges};
+pub use hydrate::{
+    DEFAULT_HYDRATE_BUDGET_TOKENS, HydrateContextResult, HydratedSymbol,
+    extract_referenced_identifiers, hydrate_symbols_ast, lookup_symbol_definition_ast,
+};
+pub use index::{IndexSyncReport, normalize_repo_key, sync_repo_index};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;

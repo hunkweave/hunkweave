@@ -258,11 +258,14 @@ export function AnalysisOptionsPanel({
           <ModelPicker
             id="start-model"
             compact
+            showEffortCaption
             provider={isAi ? (options.provider ?? "auto") : null}
             value={options.model ?? ""}
+            effort={options.effort ?? null}
             disabled={!isAi}
             fetchModels={fetchModels}
             onChange={(m) => onUpdateOptions((o) => ({ ...o, model: m || null }))}
+            onEffortChange={(e) => onUpdateOptions((o) => ({ ...o, effort: e }))}
           />
         </div>
       </Disclosure>

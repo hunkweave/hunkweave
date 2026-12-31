@@ -2,6 +2,12 @@
   "$defs": {
     "AnalysisChoice": {
       "properties": {
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "default": null,
           "type": [
@@ -28,6 +34,13 @@
     "AnalyzeOptions": {
       "description": "Options controlling an analysis or re-run request.",
       "properties": {
+        "effort": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exclude_globs": {
           "default": null,
           "items": {
@@ -269,6 +282,13 @@
       "properties": {
         "author": {
           "type": "string"
+        },
+        "refs": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "sha": {
           "type": "string"
@@ -1962,6 +1982,12 @@
     },
     "StartOptions": {
       "properties": {
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exclude_globs": {
           "items": {
             "type": "string"
@@ -2063,6 +2089,12 @@
             "$ref": "#/$defs/ReviewContextItem"
           },
           "type": "array"
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "exclude_globs": {
           "items": {

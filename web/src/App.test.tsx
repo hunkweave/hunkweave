@@ -607,10 +607,10 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
     });
     expect(await screen.findByText(/Full raw diff \(2 lines\)/i)).toBeInTheDocument();
 
-    // Navigate to Sensitive chapter: Explain button disabled & badge rendered
+    // Navigate to Sensitive chapter: Explain button cleanly hidden & badge rendered
     fireEvent.click(screen.getByTestId("chapter-nav-ch-sensitive"));
     expect(screen.getByText(/Sensitive · Local Only/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Explain" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
   });
 
   it("restricts Provider selector to supported CLIs and none, and resolves changedNotes via Resolve All", async () => {
@@ -700,6 +700,8 @@ describe("App cockpit state, coverage, navigation, and shortcuts", () => {
       expect(api.exportAgentPrompt).toHaveBeenCalledWith(["note-changed-1"]);
     });
     expect(screen.getByText("Focused Agent Fix Prompt · mock CLI")).toBeInTheDocument();
+    expect(screen.getByTestId("exported-prompt-rendered")).toHaveTextContent("Fix prompt");
+    fireEvent.click(screen.getByRole("button", { name: "Raw" }));
     expect(screen.getByRole("textbox")).toHaveValue("Fix prompt");
     expect(screen.getByRole("button", { name: "Preview verification" })).toBeInTheDocument();
   });
@@ -1999,7 +2001,7 @@ describe("App per-review session", () => {
     );
 
     // Per-file toggle switches back to source diff without changing global setting.
-    fireEvent.click(screen.getByRole("button", { name: "Show Markdown source diff" }));
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     expect(screen.queryByTestId("markdown-file-preview")).toBeNull();
     expect(document.querySelector('[data-hunk-id="h1"]')).not.toBeNull();
 

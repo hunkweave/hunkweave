@@ -7,6 +7,7 @@ import {
   watchNotOpen,
   type HunkweaveApi,
 } from "./lib/api";
+import { startApi } from "./lib/startApi";
 import { copyTextToClipboard } from "./lib/clipboard";
 import {
   FALLBACK_CHAPTER_ID,
@@ -23,6 +24,7 @@ import {
   type MinimapStyle,
 } from "./lib/diff";
 import type {
+  BlastRadiusResponse,
   ExplainDepth,
   ExplainRequest,
   HunkEntry,
@@ -97,6 +99,8 @@ const AgentPromptModal = lazy(() =>
 import { IconArrowLeft, IconChevronDown, IconChevronRight, IconCollapseAll, IconExpandAll } from "./components/ui/Icons";
 import { useAnalysisStream, formatProgressLabel, runTargetLabel } from "./hooks/useAnalysisStream";
 import { useCodeIntelligence } from "./hooks/useCodeIntelligence";
+import { useContextHydration } from "./hooks/useContextHydration";
+import { ContextPillsBar } from "./components/explain/ContextPillsBar";
 import { useExplainAndChat } from "./hooks/useExplainAndChat";
 import { useFileSummaries } from "./hooks/useFileSummaries";
 import { useUsagesPanel, type OpenUsagesArgs } from "./hooks/useUsagesPanel";
@@ -228,7 +232,7 @@ export function App({
   const [refreshDelta, setRefreshDelta] = useState<SessionDeltaSummary | null>(null);
   const [verifyingFixes, setVerifyingFixes] = useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = useState(false);
-  const [walkthroughScope, setWalkthroughScope] = useState<"full" | "diff">("full");
+  const [walkthroughScope, setWalkthroughScope] = useState<"full" | "diff" | "trace">("full");
   const [walkthroughCache, setWalkthroughCache] = useState<Record<string, WalkthroughResponse>>({});
   const [walkthroughLoading, setWalkthroughLoading] = useState(false);
   const [walkthroughError, setWalkthroughError] = useState<string | null>(null);
@@ -241,6 +245,7 @@ export function App({
   const [nativeShellTab, setNativeShellTab] = useState<"chapters" | "ai">("chapters");
   const [codebaseMapOpen, setCodebaseMapOpen] = useState(false);
   const [contextHealthOpen, setContextHealthOpen] = useState(false);
+  const [blastRadius, setBlastRadius] = useState<BlastRadiusResponse | null>(null);
   const [mapFull, setMapFull] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -266,6 +271,8 @@ export function App({
     setProvider,
     model,
     setModel,
+    effort,
+    setEffort,
     planInfo,
     excludeGlobsInput,
     setExcludeGlobsInput,
@@ -323,6 +330,8 @@ export function App({
     setExplainProvider,
     explainModel,
     setExplainModel,
+    explainEffort,
+    setExplainEffort,
     currentExplainPayload,
     availableExplainModes,
     currentAskTurns,
@@ -355,6 +364,7 @@ export function App({
     api,
     explainProvider,
     explainModel,
+    explainEffort,
     depth: explainDepth,
     onBeforeOpenSummary: () => closeExplainRef.current(),
   });
@@ -371,6 +381,17 @@ export function App({
     requestReferences: requestIdeReferences,
   } = useCodeIntelligence({ api, revision: session?.revision ?? 0 });
 
+  const explainRepoRoot = explainSelection
+    ? (session?.ledger.repos.find((repo) => repo.repo_id === explainSelection.repoId)?.root ?? null)
+    : null;
+  const contextHydration = useContextHydration({
+    api,
+    selection: explainSelection,
+    repoRoot: explainRepoRoot,
+    ideCapabilities,
+    requestDefinition: requestIdeDefinition,
+  });
+
   const usages = useUsagesPanel({
     api,
     ledgerFiles: session?.ledger.files ?? [],
@@ -383,6 +404,22 @@ export function App({
     },
     [usages.openUsages]
   );
+
+  useEffect(() => {
+    if (!api.getBlastRadius || !session) return;
+    let cancelled = false;
+    api.getBlastRadius().then(
+      (res) => {
+        if (!cancelled) setBlastRadius(res);
+      },
+      () => {
+        if (!cancelled) setBlastRadius(null);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, session?.revision]);
 
   const openIdeLocation = useCallback(
     (repoRoot: string, relPath: string, line: number, col?: number) => {
@@ -668,6 +705,17 @@ export function App({
     () => chapters.find((c) => c.id === activeChapterId) ?? null,
     [chapters, activeChapterId]
   );
+  const activeChapterExternalCallers = useMemo(() => {
+    if (!blastRadius || !activeChapter) return [];
+    const chapterFiles = new Set<string>();
+    for (const hid of activeChapter.hunk_ids) {
+      const m = ledgerIndex.hunksById.get(hid);
+      if (m) chapterFiles.add(`${m.file.repo_id}:${m.file.rel_path}`);
+    }
+    return blastRadius.groups.filter((g) =>
+      chapterFiles.has(`${g.repo_id}:${g.defined_in}`)
+    );
+  }, [blastRadius, activeChapter, ledgerIndex]);
   const activeFiles = useMemo(() => {
     if (!activeChapter) return [];
     const grouped = groupChapterFiles(activeChapter, ledgerIndex.hunksById);
@@ -831,6 +879,7 @@ export function App({
         symbol_name: ctx.symbolName,
         provider: explainProvider || null,
         model: explainModel || null,
+        effort: explainEffort || null,
         question: `In 2-3 concise sentences, explain why \`${ctx.symbolName}\` is used or changed right here. Skip headings and code dumps.`,
         depth: explainDepth,
       };
@@ -844,7 +893,7 @@ export function App({
       const res = await api.explainSelection(req);
       return res.markdown ?? null;
     },
-    [api, explainDepth, explainModel, explainProvider]
+    [api, explainDepth, explainEffort, explainModel, explainProvider]
   );
 
   const openFunctionExplain = useCallback(
@@ -872,6 +921,7 @@ export function App({
         symbol_name: req.symbolName,
         provider: explainProvider || null,
         model: explainModel || null,
+        effort: explainEffort || null,
         question: buildFunctionExplainPrompt(req),
         depth: explainDepth,
       };
@@ -906,7 +956,7 @@ export function App({
         }
       );
     },
-    [api, explainDepth, explainModel, explainProvider]
+    [api, explainDepth, explainEffort, explainModel, explainProvider]
   );
 
   const openDefinitionTarget = useCallback(
@@ -1305,6 +1355,30 @@ export function App({
     },
     [api, chapters, hunkContentHashes, reviewedHashes, hideReviewed, activeChapterId]
   );
+
+  const handleResetProgress = useCallback(async () => {
+    setActionError(null);
+    if (api.resetReviewedProgress) {
+      await api.resetReviewedProgress();
+    }
+    const empty = new Set<string>();
+    setReviewedHashes(empty);
+    setFocusComplete(false);
+    if (focusMode && focusItems.length > 0) {
+      navigateToFocusItem(focusItems[0], empty);
+    }
+  }, [api, focusMode, focusItems, navigateToFocusItem]);
+
+  const handleCloseAndDelete = useCallback(async () => {
+    const id = session?.review_id;
+    if (!id) return;
+    if (id !== "demo") {
+      await startApi.deleteRecent(id);
+    }
+    if (ideCapabilities.nativeDiffEmbed) setIdeDiffSurface("web");
+    if (onNavigateHome) onNavigateHome();
+    else window.location.assign("/");
+  }, [session?.review_id, ideCapabilities.nativeDiffEmbed, onNavigateHome]);
 
   const runLabel = (verb: string) =>
     runTarget === null
@@ -1832,6 +1906,14 @@ export function App({
         onSelect: () => setHelpOpen(true),
       },
       {
+        id: "act-reset-progress",
+        group: "Actions",
+        label: "Reset review progress",
+        onSelect: () => {
+          if (reviewedHashes.size > 0) void handleResetProgress();
+        },
+      },
+      {
         id: "act-home",
         group: "Actions",
         label: "Back to Start Screen",
@@ -1934,6 +2016,7 @@ export function App({
     commandPaletteOpen,
     explainOpen,
     focusMode,
+    handleResetProgress,
     manualDockTab,
     mapFull,
     notes,
@@ -2016,6 +2099,7 @@ export function App({
         foldedFiles={foldedFiles}
         progressPct={progressPct}
         allDone={allDone}
+        onResetProgress={api.resetReviewedProgress ? handleResetProgress : undefined}
         viewMode={viewMode}
         onSelectViewMode={(mode) => {
           setViewMode(mode);
@@ -2159,6 +2243,12 @@ export function App({
           setExplainModel(next);
           setModel(next);
         }}
+        runtimeEffort={explainEffort}
+        onRuntimeEffortChange={(next) => {
+          const val = next ?? "";
+          setExplainEffort(val);
+          setEffort(val);
+        }}
         fetchModels={api.getProviderModels}
         activityLogRef={activityLogRef}
         strategy={strategy}
@@ -2172,6 +2262,12 @@ export function App({
         onModelChange={(next) => {
           setModel(next);
           setExplainModel(next);
+        }}
+        effort={effort}
+        onEffortChange={(next) => {
+          const val = next ?? "";
+          setEffort(val);
+          setExplainEffort(val);
         }}
         excludeGlobsInput={excludeGlobsInput}
         onExcludeGlobsInputChange={setExcludeGlobsInput}
@@ -2190,6 +2286,8 @@ export function App({
         onOpenCodebaseMap={api.getRepoMap ? () => setCodebaseMapOpen(true) : undefined}
         onOpenContextHealth={api.getContextHealth ? () => setContextHealthOpen(true) : undefined}
         onOpenHelp={() => setHelpOpen(true)}
+        reviewedHunkCount={reviewedHunkCount}
+        onResetProgress={api.resetReviewedProgress ? handleResetProgress : undefined}
       />
         </Suspense>
       )}
@@ -2415,7 +2513,7 @@ export function App({
             if (match) selectHunk(match.id, true);
           };
 
-          const runWalkthrough = (scope: "full" | "diff") => {
+          const runWalkthrough = (scope: "full" | "diff" | "trace") => {
             if (!dockTarget?.repoId || !api.generateWalkthrough) return;
             const reqKey = `${dockTarget.repoId}:${dockTarget.filePath}:${scope}:${explainDepth}`;
             const seq = ++walkthroughSeqRef.current;
@@ -2571,13 +2669,35 @@ export function App({
               }}
               depth={explainDepth}
               onDepthChange={handleExplainDepthChange}
+              runtimeProvider={explainProvider}
+              runtimeModel={explainModel}
+              effort={explainEffort || null}
+              onEffortChange={(next) => {
+                const val = next ?? "";
+                setExplainEffort(val);
+                setEffort(val);
+              }}
               selection={explainSelection}
-              repoRoot={
-                explainSelection
-                  ? (session?.ledger.repos.find((repo) => repo.repo_id === explainSelection.repoId)?.root ??
-                    null)
-                  : null
+              contextPillsNode={
+                explainSelection ? (
+                  <ContextPillsBar
+                    pills={contextHydration.activePills}
+                    droppedPills={contextHydration.droppedPills}
+                    loading={contextHydration.loading}
+                    fetchingSymbol={contextHydration.fetchingSymbol}
+                    fetchError={contextHydration.fetchError}
+                    skippedSensitive={contextHydration.skippedSensitive}
+                    budgetTokens={contextHydration.budgetTokens}
+                    usedTokens={contextHydration.usedTokens}
+                    onDropPill={contextHydration.dropPill}
+                    onRestoreAll={contextHydration.restoreAll}
+                    onFetchSymbol={
+                      api.hydrateContext ? contextHydration.fetchSymbol : undefined
+                    }
+                  />
+                ) : null
               }
+              repoRoot={explainRepoRoot}
               mode={explainMode}
               loading={explainLoading}
               error={explainError}
@@ -2589,7 +2709,9 @@ export function App({
               askTurns={currentAskTurns}
               askSessionActive={askSessionActive}
               onSendAskMessage={(msg) => {
-                if (explainSelection) void sendAskMessage(explainSelection, msg);
+                if (explainSelection) {
+                  void sendAskMessage(explainSelection, msg, contextHydration.activePills);
+                }
               }}
               onStopAskChat={stopAskChat}
               onClearAskChat={() => {
@@ -2611,7 +2733,12 @@ export function App({
                 setExplainError(null);
               }}
               onRunExplain={(modeToRun, opts) => {
-                if (explainSelection) void runExplain(explainSelection, modeToRun, opts);
+                if (explainSelection) {
+                  void runExplain(explainSelection, modeToRun, {
+                    ...opts,
+                    hydratedContext: contextHydration.activePills,
+                  });
+                }
               }}
               onSaveAsNote={
                 explainSelection || dockTarget
@@ -3235,6 +3362,8 @@ export function App({
                         x={walkIntelPopover.x}
                         y={walkIntelPopover.y}
                         symbolWord={walkIntelPopover.word}
+                        hoveredFilePath={walkIntelPopover.filePath}
+                        hoveredLine={walkIntelPopover.line}
                         loading={walkIntelPopover.loading}
                         hover={walkIntelPopover.hover}
                         diagnostics={walkDiagByLine.get(walkIntelPopover.line) ?? []}
@@ -3440,6 +3569,9 @@ export function App({
                     onNavigateFocusItem={(item) => navigateToFocusItem(item)}
                     onApproveFocusFile={(item) => void handleApproveFocusFile(item)}
                     onOpenNotes={() => setNotesModalOpen(true)}
+                    unresolvedNotesCount={unresolvedCount}
+                    onResetProgress={api.resetReviewedProgress ? handleResetProgress : undefined}
+                    onCloseAndDelete={handleCloseAndDelete}
                     notes={notes}
                     noteComposerOpen={noteComposerOpen}
                     editorUriTemplate={session.editor_uri_template}
@@ -3512,6 +3644,11 @@ export function App({
                     onJumpToReviewHunk={(hid) => selectHunk(hid, true)}
                     onMicroExplain={requestMicroExplain}
                     onExplainFunction={openFunctionExplain}
+                    externalCallers={activeChapterExternalCallers}
+                    onOpenExternalCaller={(repoId, filePath, line) => {
+                      const repo = session?.ledger.repos.find((r) => r.repo_id === repoId);
+                      if (repo?.root) openIdeLocation(repo.root, filePath, line);
+                    }}
                     onSelectViewMode={(mode) => {
                       setViewMode(mode);
                       writePref("view", mode);
@@ -3777,6 +3914,7 @@ export function App({
           open={codebaseMapOpen}
           onClose={() => setCodebaseMapOpen(false)}
           loadMap={() => api.getRepoMap!()}
+          syncIndex={api.syncIndex ? () => api.syncIndex!() : undefined}
           />
         </Suspense>
       )}
@@ -3787,6 +3925,7 @@ export function App({
           open={contextHealthOpen}
           onClose={() => setContextHealthOpen(false)}
           loadHealth={() => api.getContextHealth!()}
+          loadDrift={api.getDocDrift ? () => api.getDocDrift!() : undefined}
           onSyncContext={
             api.syncContextFromReview
               ? (targetFile) =>

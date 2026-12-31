@@ -50,6 +50,12 @@ pub struct ChapterReviewedResponse {
     pub updated_count: usize,
 }
 
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ResetProgressResponse {
+    pub cleared_count: usize,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct UpdateNoteRequest {
     #[serde(default)]
@@ -106,9 +112,13 @@ pub async fn set_hunk_status(
             ApiError::not_found(format!("hunk with content_hash '{content_hash}' not found"))
         })?;
 
-    review
-        .store
-        .set_hunk_reviewed(&content_hash, repo_id, file_path, body.reviewed)?;
+    review.store.set_hunk_reviewed_for_session(
+        &review.id,
+        &content_hash,
+        repo_id,
+        file_path,
+        body.reviewed,
+    )?;
     record_progress(&review);
 
     Ok(Json(HunkStatusResponse {
@@ -152,7 +162,9 @@ pub async fn set_chapter_reviewed(
     }
 
     let updated_count = items.len();
-    review.store.bulk_set_reviewed(&items, body.reviewed)?;
+    review
+        .store
+        .bulk_set_reviewed_for_session(&review.id, &items, body.reviewed)?;
     record_progress(&review);
 
     Ok(Json(ChapterReviewedResponse {
@@ -160,6 +172,15 @@ pub async fn set_chapter_reviewed(
         reviewed: body.reviewed,
         updated_count,
     }))
+}
+
+/// `POST /api/r/{review_id}/reviewed/reset` — clears all reviewed hunk marks for the active review session.
+pub async fn reset_review_progress(
+    ReviewCtx(review): ReviewCtx,
+) -> Result<Json<ResetProgressResponse>, ApiError> {
+    let cleared_count = review.store.reset_reviewed_for_session(&review.id)?;
+    record_progress(&review);
+    Ok(Json(ResetProgressResponse { cleared_count }))
 }
 
 /// Maximum byte length accepted for a single review note body (64 KiB).
@@ -305,6 +326,7 @@ pub(super) async fn resolve_runtime_provider(
     review: &Review,
     req_provider: Option<&str>,
     req_model: Option<&str>,
+    req_effort: Option<&str>,
 ) -> Result<(Arc<dyn AiProvider>, String), ApiError> {
     let trimmed_model = req_model.map(str::trim).filter(|m| !m.is_empty());
     if let Some(model_id) = trimmed_model
@@ -314,6 +336,23 @@ pub(super) async fn resolve_runtime_provider(
             "model contains invalid or unsupported characters",
         ));
     }
+
+    let trimmed_effort = req_effort.map(str::trim).filter(|e| !e.is_empty());
+    if let Some(raw_effort) = trimmed_effort
+        && !hunkweave_ai::is_valid_effort(raw_effort)
+    {
+        return Err(ApiError::bad_request(format!(
+            "invalid effort level: {raw_effort}"
+        )));
+    }
+    let review_effort = review.active_effort.read().await.clone();
+    let effective_effort = if let Some(raw_effort) = trimmed_effort {
+        hunkweave_ai::normalize_effort(Some(raw_effort))
+    } else {
+        review_effort.clone()
+    };
+    let mut cfg = state.base_config.clone();
+    cfg.default_effort = effective_effort.clone();
 
     let trimmed_provider = req_provider.map(str::trim).filter(|p| !p.is_empty());
     let review_provider = review.provider.read().await.clone();
@@ -336,18 +375,23 @@ pub(super) async fn resolve_runtime_provider(
         } else {
             None
         };
-        let resolved = state.resolve_provider(choice, model_for_choice).await?;
+        let resolved = state
+            .resolve_provider_with_config(choice, model_for_choice, &cfg)
+            .await?;
         return Ok((resolved, model_for_choice.unwrap_or("").to_string()));
     }
 
-    if let Some(model_id) = trimmed_model {
+    if trimmed_model.is_some() || trimmed_effort.is_some() {
         let base_provider_name = review_provider.as_ref().map(|p| p.name().to_string());
         let choice = match base_provider_name.as_deref() {
             Some(name) => ProviderChoice::from_str(name)?,
             None => ProviderChoice::Auto,
         };
-        let resolved = state.resolve_provider(choice, Some(model_id)).await?;
-        return Ok((resolved, model_id.to_string()));
+        let model_id = trimmed_model.or(review_model.as_deref());
+        let resolved = state
+            .resolve_provider_with_config(choice, model_id, &cfg)
+            .await?;
+        return Ok((resolved, model_id.unwrap_or("").to_string()));
     }
 
     let provider = review_provider.ok_or_else(|| {
@@ -367,6 +411,7 @@ pub async fn explain_selection(
         &review,
         req.provider.as_deref(),
         req.model.as_deref(),
+        req.effort.as_deref(),
     )
     .await?;
     let data = review.data();
@@ -463,6 +508,7 @@ pub async fn explain_selection_stream(
         &review,
         req.provider.as_deref(),
         req.model.as_deref(),
+        req.effort.as_deref(),
     )
     .await?;
 
@@ -540,6 +586,7 @@ pub async fn summarize_file(
         &review,
         req.provider.as_deref(),
         req.model.as_deref(),
+        req.effort.as_deref(),
     )
     .await?;
     let data = review.data();
@@ -569,6 +616,7 @@ pub async fn file_summary_stream(
         &review,
         req.provider.as_deref(),
         req.model.as_deref(),
+        req.effort.as_deref(),
     )
     .await?;
 
@@ -652,6 +700,7 @@ pub async fn explain_chat_stream(
         &review,
         req.provider.as_deref(),
         req.model.as_deref(),
+        req.effort.as_deref(),
     )
     .await?;
 

@@ -16,6 +16,7 @@ export interface UseFileSummariesArgs {
   api: HunkweaveApi;
   explainProvider: string;
   explainModel: string;
+  explainEffort?: string;
   depth?: ExplainDepth;
   onBeforeOpenSummary: () => void;
 }
@@ -25,6 +26,7 @@ export function useFileSummaries({
   api,
   explainProvider,
   explainModel,
+  explainEffort = "",
   depth = "guided",
   onBeforeOpenSummary,
 }: UseFileSummariesArgs) {
@@ -71,11 +73,13 @@ export function useFileSummaries({
       const runtimeProvider =
         explainProvider && explainProvider !== "none" ? explainProvider : undefined;
       const runtimeModel = explainModel.trim() || undefined;
+      const runtimeEffort = explainEffort.trim() || undefined;
       const reqBody = {
         repo_id: repoId,
         file_path: relPath,
         ...(runtimeProvider ? { provider: runtimeProvider } : {}),
         ...(runtimeModel ? { model: runtimeModel } : {}),
+        ...(runtimeEffort ? { effort: runtimeEffort } : {}),
         ...(refresh ? { refresh: true } : {}),
         depth,
       };
@@ -137,7 +141,7 @@ export function useFileSummaries({
         }));
       }
     },
-    [api, depth, explainModel, explainProvider, onBeforeOpenSummary]
+    [api, depth, explainEffort, explainModel, explainProvider, onBeforeOpenSummary]
   );
 
   const closeSummaryDrawer = useCallback(() => {

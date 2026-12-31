@@ -68,12 +68,14 @@ export function renderCodeContent(
     }
   }
 
-  // Build diagnostic underline spans (clamped 1-based columns -> 0-based [start, end)).
+  // Build diagnostic underline & semantic tag spans (clamped 1-based columns -> 0-based [start, end)).
   const diagMarks: Array<{
     start: number;
     end: number;
     severity: "error" | "warning" | "info";
     title: string;
+    unnecessary: boolean;
+    deprecated: boolean;
   }> = [];
   if (hasDiagnostics && diagnostics) {
     const firstNonWs = text.search(/\S/);
@@ -90,6 +92,8 @@ export function renderCodeContent(
         end: Math.max(s + 1, Math.min(text.length, rawEnd)),
         severity: d.severity,
         title: d.message,
+        unnecessary: Boolean(d.tags?.includes("unnecessary")),
+        deprecated: Boolean(d.tags?.includes("deprecated")),
       });
     }
   }
@@ -125,16 +129,24 @@ export function renderCodeContent(
       : matching.length > 0
       ? "info"
       : null;
+    const isUnnecessary = matching.some((m) => m.unnecessary);
+    const isDeprecated = matching.some((m) => m.deprecated);
     const slice = text.slice(a, b);
-    const diagClass = worst
-      ? `underline decoration-wavy underline-offset-2 ${
-          worst === "error"
-            ? "decoration-rose-500"
-            : worst === "warning"
-            ? "decoration-amber-500"
-            : "decoration-sky-500"
-        }`
-      : "";
+    const diagClasses: string[] = [];
+    if (isUnnecessary) {
+      diagClasses.push("opacity-50");
+    }
+    if (isDeprecated) {
+      diagClasses.push("line-through decoration-amber-500/70");
+    }
+    if (worst === "error") {
+      diagClasses.push("underline decoration-wavy underline-offset-2 decoration-rose-500");
+    } else if (worst === "warning") {
+      diagClasses.push("underline decoration-wavy underline-offset-2 decoration-amber-500");
+    } else if (worst === "info" && !isUnnecessary && !isDeprecated) {
+      diagClasses.push("underline decoration-wavy underline-offset-2 decoration-sky-500");
+    }
+    const diagClass = diagClasses.join(" ");
     const combinedClass = [inChanged ? markClass : "", diagClass].filter(Boolean).join(" ") || undefined;
     const title = matching.length > 0 ? matching.map((m) => m.title).join("\n") : undefined;
     const style = tok?.color ? { color: tok.color } : undefined;
@@ -144,6 +156,8 @@ export function renderCodeContent(
           key={a}
           title={title}
           data-diag-severity={worst ?? undefined}
+          data-diag-unnecessary={isUnnecessary ? "true" : undefined}
+          data-diag-deprecated={isDeprecated ? "true" : undefined}
           style={style}
           className={combinedClass}
         >
@@ -156,6 +170,8 @@ export function renderCodeContent(
           key={a}
           title={title}
           data-diag-severity={worst ?? undefined}
+          data-diag-unnecessary={isUnnecessary ? "true" : undefined}
+          data-diag-deprecated={isDeprecated ? "true" : undefined}
           style={style}
           className={combinedClass}
         >

@@ -23,10 +23,15 @@ use crate::{AppState, ReviewLookupError};
 
 pub use cli_upgrade::{CliUpgradeRequest, CliUpgradeResponse, check_cli_upgrade, run_cli_upgrade};
 pub use codebase::{
-    ContextSyncRequest, ContextSyncResponse, FoldingRequest, FoldingResponse, ReviewRepoQuery,
-    StartRepoPathQuery, WalkthroughLine, WalkthroughRequest, WalkthroughResponse, WalkthroughStep,
-    generate_walkthrough, get_file_folding, get_review_context_health, get_review_repo_map,
-    get_start_context_health, get_start_repo_map, sync_context_from_review,
+    BlastRadiusResponse, ContextSyncRequest, ContextSyncResponse, ExploreLocateRequest,
+    ExplorePreviewRequest, ExploreStartRequest, ExploreStartResponse, ExternalCallerGroup,
+    ExternalCallerSite, FoldingRequest, FoldingResponse, HydrateContextRequest,
+    HydrateContextResponse, ReviewRepoQuery, StartRepoPathQuery, WalkthroughLine,
+    WalkthroughRequest, WalkthroughResponse, WalkthroughStep, generate_walkthrough,
+    get_blast_radius, get_file_folding, get_review_context_health, get_review_doc_drift,
+    get_review_repo_map, get_start_context_health, get_start_doc_drift, get_start_repo_map,
+    hydrate_context, locate_explore_task, preview_explore, start_explore,
+    sync_context_from_review, sync_review_index, sync_start_index,
 };
 pub use files_and_spa::{
     CallSitesQuery, FileContextQuery, FileContextResponse, get_call_sites, get_file_context,
@@ -35,10 +40,11 @@ pub use files_and_spa::{
 pub use notes_and_export::{
     ChapterReviewedRequest, ChapterReviewedResponse, DeleteNoteResponse, ExportMarkdownResponse,
     ExportPromptRequest, ExportPromptResponse, HunkStatusRequest, HunkStatusResponse,
-    ResolveAllNotesResponse, UpdateNoteRequest, close_ask_chat_session, create_note, delete_note,
-    explain_chat_stream, explain_selection, explain_selection_stream, export_agent_prompt,
-    export_markdown, file_summary_stream, get_explain_widget, resolve_all_notes,
-    set_chapter_reviewed, set_hunk_status, summarize_file, update_note,
+    ResetProgressResponse, ResolveAllNotesResponse, UpdateNoteRequest, close_ask_chat_session,
+    create_note, delete_note, explain_chat_stream, explain_selection, explain_selection_stream,
+    export_agent_prompt, export_markdown, file_summary_stream, get_explain_widget,
+    reset_review_progress, resolve_all_notes, set_chapter_reviewed, set_hunk_status,
+    summarize_file, update_note,
 };
 pub use prompts::{
     PromptItem, PromptsResponse, UpdatePromptRequest, list_prompts, reset_all_prompts,

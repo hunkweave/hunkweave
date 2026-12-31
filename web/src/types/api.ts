@@ -99,6 +99,62 @@ export interface RepoContextHealth {
   fresh_count: number;
   stale_count: number;
   missing_module_count: number;
+  config_file?: string | null;
+}
+
+export interface RepoIndexStats {
+  total_files: number;
+  total_defs: number;
+  total_refs: number;
+  languages: string[];
+}
+
+export interface IndexSyncReport {
+  total_files: number;
+  reparsed_files: number;
+  cached_files: number;
+  removed_files: number;
+  total_defs: number;
+  total_refs: number;
+  languages: string[];
+  elapsed_ms: number;
+}
+
+export interface DocDriftFinding {
+  doc_path: string;
+  line: number;
+  kind: "missing_file" | "missing_symbol" | string;
+  reference: string;
+  detail: string;
+  suggestion?: string | null;
+}
+
+export interface DocDriftReport {
+  checked_docs: number;
+  verified_refs: number;
+  findings: DocDriftFinding[];
+  llm_tokens_used: number;
+  index_stats: RepoIndexStats;
+}
+
+export interface ExternalCallerSite {
+  repo_id: string;
+  file_path: string;
+  line: number;
+  snippet: string;
+}
+
+export interface ExternalCallerGroup {
+  symbol: string;
+  repo_id: string;
+  defined_in: string;
+  callers: ExternalCallerSite[];
+}
+
+export interface BlastRadiusResponse {
+  groups: ExternalCallerGroup[];
+  total_external_callers: number;
+  index_stats: RepoIndexStats;
 }
 
 export interface ContextSyncResponse {
@@ -120,12 +176,13 @@ export interface WalkthroughStep {
   title: string;
   badge: string;
   explanation: string;
+  file_path?: string | null;
 }
 
 export interface WalkthroughRequest {
   repo_id: string;
   file_path: string;
-  scope?: "diff" | "full";
+  scope?: "diff" | "full" | "trace";
   depth?: ExplainDepth;
   provider?: string;
   model?: string;
@@ -134,10 +191,65 @@ export interface WalkthroughRequest {
 export interface WalkthroughResponse {
   repo_id: string;
   file_path: string;
-  scope: "diff" | "full" | string;
+  scope: "diff" | "full" | "trace" | string;
   lines: WalkthroughLine[];
   steps: WalkthroughStep[];
   used_ai: boolean;
+  mermaid_sequence?: string | null;
+}
+
+export interface RepoEntrypoint {
+  rel_path: string;
+  kind: string;
+  label: string;
+}
+
+export interface TourChapter {
+  id: string;
+  title: string;
+  stage: number;
+  summary: string;
+  files: string[];
+  deps: string[];
+}
+
+export interface FileGitNote {
+  rel_path: string;
+  commit_subject: string;
+}
+
+export interface ArchitecturalTour {
+  repo_name: string;
+  preset: string;
+  focus_prefix?: string | null;
+  entrypoints: RepoEntrypoint[];
+  chapters: TourChapter[];
+  selected_files: string[];
+  git_notes: FileGitNote[];
+  index_stats: RepoIndexStats;
+}
+
+export interface TaskFileHit {
+  rel_path: string;
+  reason: string;
+  symbols: string[];
+}
+
+export interface CommitHint {
+  short_sha: string;
+  subject: string;
+}
+
+export interface TaskLocateResponse {
+  query: string;
+  files: TaskFileHit[];
+  test_files: string[];
+  similar_commits: CommitHint[];
+}
+
+export interface ExploreStartResponse {
+  review_id: string;
+  tour: ArchitecturalTour;
 }
 
 export interface BulkSummary {
@@ -288,6 +400,34 @@ export interface ExplainPayload {
   cached: boolean;
 }
 
+export interface HydratedContextItem {
+  id: string;
+  name: string;
+  kind: string;
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  source: "ide" | "ast" | string;
+  snippet: string;
+  est_tokens: number;
+}
+
+export interface HydrateContextRequest {
+  repo_id: string;
+  file_path: string;
+  selected_text: string;
+  symbol_query?: string;
+  exclude_ids?: string[];
+  budget_tokens?: number;
+}
+
+export interface HydrateContextResponse {
+  symbols: HydratedContextItem[];
+  skipped_sensitive: number;
+  budget_tokens: number;
+  used_tokens: number;
+}
+
 export interface ExplainRequest {
   repo_id: string;
   file_path: string;
@@ -300,6 +440,7 @@ export interface ExplainRequest {
   symbol_name?: string | null;
   provider?: string | null;
   model?: string | null;
+  effort?: string | null;
   question?: string | null;
   follow_up?: string | null;
   prior_markdown?: string | null;
@@ -307,6 +448,7 @@ export interface ExplainRequest {
   prior_html?: string | null;
   refresh?: boolean;
   depth?: ExplainDepth;
+  hydrated_context?: HydratedContextItem[];
 }
 
 export interface FileSummaryRequest {
@@ -314,8 +456,10 @@ export interface FileSummaryRequest {
   file_path: string;
   provider?: string | null;
   model?: string | null;
+  effort?: string | null;
   refresh?: boolean;
   depth?: ExplainDepth;
+  hydrated_context?: HydratedContextItem[];
 }
 
 export interface FileSummaryResponse {
@@ -346,9 +490,11 @@ export interface AskChatRequest {
   symbol_name?: string | null;
   provider?: string | null;
   model?: string | null;
+  effort?: string | null;
   session_id?: string | null;
   messages: ChatMessage[];
   depth?: ExplainDepth;
+  hydrated_context?: HydratedContextItem[];
 }
 
 export interface AskChatResponse {
@@ -363,6 +509,7 @@ export interface AnalyzeOptions {
   strategy: string;
   provider?: string | null;
   model?: string | null;
+  effort?: string | null;
   refresh?: boolean;
   exclude_globs?: string[];
 }
@@ -383,6 +530,7 @@ export interface SessionResponse extends SessionState {
   active_strategy: string;
   active_provider: string;
   active_model?: string | null;
+  active_effort?: string | null;
   auto_provider: string | null;
   review_id: string;
   verification_parent?: ReviewVersionLink | null;

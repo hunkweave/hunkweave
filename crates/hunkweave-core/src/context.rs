@@ -38,6 +38,37 @@ pub struct RepoContextHealth {
     pub fresh_count: usize,
     pub stale_count: usize,
     pub missing_module_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_file: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HunkweaveToml {
+    #[serde(default)]
+    context: HunkweaveTomlContext,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HunkweaveTomlContext {
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    dirs: Vec<String>,
+}
+
+fn load_hunkweave_context_config(repo_root: &Path) -> (Option<String>, Vec<String>, Vec<String>) {
+    let cfg_path = repo_root.join(".hunkweave.toml");
+    let Ok(raw) = fs::read_to_string(&cfg_path) else {
+        return (None, Vec::new(), Vec::new());
+    };
+    let Ok(parsed) = toml::from_str::<HunkweaveToml>(&raw) else {
+        return (Some(".hunkweave.toml".to_string()), Vec::new(), Vec::new());
+    };
+    (
+        Some(".hunkweave.toml".to_string()),
+        parsed.context.files,
+        parsed.context.dirs,
+    )
 }
 
 const HEALTH_ROOT_FILES: &[(&str, &str)] = &[
@@ -203,6 +234,49 @@ pub fn scan_repo_context(repo_root: &Path) -> RepoContextHealth {
         }
     }
 
+    // Optional `.hunkweave.toml` custom context files & directories.
+    let (config_file, extra_files, extra_dirs) = load_hunkweave_context_config(repo_root);
+    let mut seen_rel: std::collections::HashSet<String> =
+        candidates.iter().map(|(r, _, _)| r.clone()).collect();
+    for raw in extra_files {
+        let rel = raw.trim().replace('\\', "/");
+        if rel.is_empty()
+            || rel.contains("..")
+            || crate::noise::is_sensitive_path(&rel, &[])
+            || !seen_rel.insert(rel.clone())
+        {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(repo_root.join(&rel)) else {
+            continue;
+        };
+        if meta.is_file() {
+            candidates.push((rel, "docs", meta.len()));
+        }
+    }
+    for raw_dir in extra_dirs {
+        let rel_dir = raw_dir.trim().trim_end_matches('/').replace('\\', "/");
+        if rel_dir.is_empty() || rel_dir.contains("..") {
+            continue;
+        }
+        let dir_path = repo_root.join(&rel_dir);
+        if !dir_path.is_dir() {
+            continue;
+        }
+        let mut doc_paths = Vec::new();
+        collect_docs_md(repo_root, &dir_path, 0, &mut doc_paths);
+        doc_paths.sort();
+        for rel in doc_paths {
+            if crate::noise::is_sensitive_path(&rel, &[]) || !seen_rel.insert(rel.clone()) {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(repo_root.join(&rel)) else {
+                continue;
+            };
+            candidates.push((rel, "docs", meta.len()));
+        }
+    }
+
     let missing_paths: Vec<String> = if has_commits {
         candidates
             .iter()
@@ -284,6 +358,7 @@ pub fn scan_repo_context(repo_root: &Path) -> RepoContextHealth {
         fresh_count,
         stale_count,
         missing_module_count,
+        config_file,
     }
 }
 
@@ -391,5 +466,29 @@ mod tests {
 
         let entries = discover_repo_conventions(repo.path(), 4000);
         assert!(entries.is_empty(), "symlinked AGENTS.md must not be read");
+    }
+
+    #[test]
+    fn honors_hunkweave_toml_context_config_and_skips_sensitive() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("architecture")).unwrap();
+        fs::write(
+            dir.path().join("architecture/overview.md"),
+            "# Overview\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("HANDBOOK.md"), "# Team handbook\n").unwrap();
+        fs::write(
+            dir.path().join(".hunkweave.toml"),
+            "[context]\nfiles = [\"HANDBOOK.md\", \".env\"]\ndirs = [\"architecture\"]\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join(".env"), "SECRET=1").unwrap();
+
+        let health = scan_repo_context(dir.path());
+        assert_eq!(health.config_file.as_deref(), Some(".hunkweave.toml"));
+        assert!(health.files.iter().any(|f| f.rel_path == "HANDBOOK.md"));
+        assert!(health.files.iter().any(|f| f.rel_path == "architecture/overview.md"));
+        assert!(!health.files.iter().any(|f| f.rel_path == ".env"));
     }
 }

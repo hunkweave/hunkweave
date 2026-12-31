@@ -2,7 +2,7 @@ import { isIdeHost, openInIdeDiff, openInIdeEditor } from "../../lib/ideBridge";
 import { buildEditorUri, splitPath } from "../../lib/diff";
 import type { FileEntry, HunkEntry, RepoInfo } from "../../types/api";
 import { isMarkdownPath } from "../diff/MarkdownFilePreview";
-import { Spinner } from "../ui";
+import { SegmentedControl, Spinner } from "../ui";
 import {
   IconCheck,
   IconChevronDown,
@@ -194,26 +194,22 @@ export function ChapterFileHeader({
       </div>
       <div className="flex shrink-0 items-center gap-1.5 text-xs">
         {isMarkdownPath(file.rel_path) && !file.is_binary && (
-          <button
-            type="button"
-            aria-pressed={showMarkdownPreview}
-            aria-label={
-              showMarkdownPreview ? "Show Markdown source diff" : "Preview rendered Markdown"
-            }
-            title={
-              showMarkdownPreview ? "Switch to source diff" : "Preview rendered Markdown"
-            }
-            onClick={onToggleMarkdownPreview}
-            className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${
-              showMarkdownPreview
-                ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            Preview
-          </button>
+          <SegmentedControl<"diff" | "preview">
+            size="xs"
+            ariaLabel="Markdown view mode"
+            value={showMarkdownPreview ? "preview" : "diff"}
+            onChange={(next) => {
+              if ((next === "preview") !== showMarkdownPreview) {
+                onToggleMarkdownPreview();
+              }
+            }}
+            options={[
+              { value: "diff", label: "Diff", title: "Switch to source diff" },
+              { value: "preview", label: "Preview", title: "Preview rendered Markdown" },
+            ]}
+          />
         )}
-        {canFoldBlocks && onToggleFoldAll && (
+        {canFoldBlocks && !showMarkdownPreview && onToggleFoldAll && (
           <button
             type="button"
             onClick={onToggleFoldAll}
@@ -228,7 +224,7 @@ export function ChapterFileHeader({
             )}
           </button>
         )}
-        {onSummarizeFile && !file.is_sensitive && (
+        {onSummarizeFile && !file.is_sensitive && !file.is_binary && (
           <button
             type="button"
             onClick={onSummarizeFile}
@@ -247,20 +243,17 @@ export function ChapterFileHeader({
             )}
           </button>
         )}
-        <button
-          type="button"
-          onClick={onExplainFile}
-          disabled={file.is_sensitive}
-          aria-label="Explain"
-          title={
-            file.is_sensitive
-              ? "Sensitive files stay local and cannot be sent to AI providers"
-              : "Explain changes in this file (or select specific lines first, e)"
-          }
-          className="inline-flex h-6 w-6 items-center justify-center rounded text-sky-700 hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <IconCpu className="h-3.5 w-3.5" />
-        </button>
+        {!file.is_sensitive && !file.is_binary && (
+          <button
+            type="button"
+            onClick={onExplainFile}
+            aria-label="Explain"
+            title="Explain changes in this file (or select specific lines first, e)"
+            className="inline-flex h-6 w-6 items-center justify-center rounded text-sky-700 hover:bg-sky-50"
+          >
+            <IconCpu className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onAddNote}

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value};
+use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
 use crate::types::{
@@ -14,9 +15,9 @@ use crate::types::{
 
 const SQL_PARAM_CHUNK: usize = 500;
 const UPSERT_HUNK_REVIEW_SQL: &str =
-    "INSERT INTO hunk_reviews (content_hash, repo_id, file_path, reviewed, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5)
-     ON CONFLICT(content_hash) DO UPDATE SET
+    "INSERT INTO hunk_reviews (session_id, content_hash, repo_id, file_path, reviewed, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT(session_id, content_hash) DO UPDATE SET
          repo_id = excluded.repo_id,
          file_path = excluded.file_path,
          reviewed = excluded.reviewed,
@@ -483,19 +484,29 @@ impl StateStore {
     }
 
     pub fn delete_recent_review(&self, id: &str) -> Result<bool, CoreError> {
-        let conn = self.lock_conn()?;
-        let deleted = conn
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        let deleted = tx
             .execute(
                 "DELETE FROM review_sessions WHERE id = ?1 AND selection_json IS NOT NULL",
                 params![id],
             )
             .map_err(storage_err)?;
+        if deleted > 0 {
+            tx.execute(
+                "DELETE FROM hunk_reviews WHERE session_id = ?1",
+                params![id],
+            )
+            .map_err(storage_err)?;
+        }
+        tx.commit().map_err(storage_err)?;
         Ok(deleted > 0)
     }
 
-    /// Persists the reviewed flag for a single hunk keyed globally by `content_hash`.
-    pub fn set_hunk_reviewed(
+    /// Persists the reviewed flag for a single hunk scoped to `session_id`.
+    pub fn set_hunk_reviewed_for_session(
         &self,
+        session_id: &str,
         content_hash: &str,
         repo_id: &str,
         file_path: &str,
@@ -506,15 +517,27 @@ impl StateStore {
         let reviewed_int: i64 = i64::from(reviewed);
         conn.execute(
             UPSERT_HUNK_REVIEW_SQL,
-            params![content_hash, repo_id, file_path, reviewed_int, now],
+            params![session_id, content_hash, repo_id, file_path, reviewed_int, now],
         )
         .map_err(storage_err)?;
         Ok(())
     }
 
-    /// Atomically updates reviewed status for a slice of `(content_hash, repo_id, file_path)` tuples.
-    pub fn bulk_set_reviewed(
+    /// Persists the reviewed flag for a single hunk in the legacy unscoped (`""`) namespace.
+    pub fn set_hunk_reviewed(
         &self,
+        content_hash: &str,
+        repo_id: &str,
+        file_path: &str,
+        reviewed: bool,
+    ) -> Result<(), CoreError> {
+        self.set_hunk_reviewed_for_session("", content_hash, repo_id, file_path, reviewed)
+    }
+
+    /// Atomically updates reviewed status for `(content_hash, repo_id, file_path)` tuples scoped to `session_id`.
+    pub fn bulk_set_reviewed_for_session(
+        &self,
+        session_id: &str,
         items: &[(&str, &str, &str)],
         reviewed: bool,
     ) -> Result<(), CoreError> {
@@ -531,8 +554,15 @@ impl StateStore {
             let mut stmt = tx.prepare(UPSERT_HUNK_REVIEW_SQL).map_err(storage_err)?;
 
             for (content_hash, repo_id, file_path) in items {
-                stmt.execute(params![content_hash, repo_id, file_path, reviewed_int, now])
-                    .map_err(storage_err)?;
+                stmt.execute(params![
+                    session_id,
+                    content_hash,
+                    repo_id,
+                    file_path,
+                    reviewed_int,
+                    now
+                ])
+                .map_err(storage_err)?;
             }
         }
 
@@ -540,9 +570,19 @@ impl StateStore {
         Ok(())
     }
 
-    /// Loads the subset of `content_hashes` currently marked `reviewed = 1`.
-    pub fn load_reviewed_hashes(
+    /// Atomically updates reviewed status in the legacy unscoped (`""`) namespace.
+    pub fn bulk_set_reviewed(
         &self,
+        items: &[(&str, &str, &str)],
+        reviewed: bool,
+    ) -> Result<(), CoreError> {
+        self.bulk_set_reviewed_for_session("", items, reviewed)
+    }
+
+    /// Loads the subset of `content_hashes` currently marked `reviewed = 1` for `session_id`.
+    pub fn load_reviewed_hashes_for_session(
+        &self,
+        session_id: &str,
         content_hashes: &[String],
     ) -> Result<HashSet<String>, CoreError> {
         if content_hashes.is_empty() {
@@ -553,15 +593,17 @@ impl StateStore {
         let mut reviewed = HashSet::new();
 
         for chunk in content_hashes.chunks(SQL_PARAM_CHUNK) {
-            let placeholders = sql_placeholders(chunk.len());
+            let placeholders = (0..chunk.len())
+                .map(|i| format!("?{}", i + 2))
+                .collect::<Vec<_>>()
+                .join(", ");
             let sql = format!(
-                "SELECT content_hash FROM hunk_reviews WHERE reviewed = 1 AND content_hash IN ({placeholders})"
+                "SELECT content_hash FROM hunk_reviews WHERE session_id = ?1 AND reviewed = 1 AND content_hash IN ({placeholders})"
             );
             let mut stmt = conn.prepare(&sql).map_err(storage_err)?;
-            let params = chunk
-                .iter()
-                .map(|s| Value::Text(s.clone()))
-                .collect::<Vec<_>>();
+            let mut params = Vec::with_capacity(chunk.len() + 1);
+            params.push(Value::Text(session_id.to_string()));
+            params.extend(chunk.iter().map(|s| Value::Text(s.clone())));
             let rows = stmt
                 .query_map(params_from_iter(params), |row| row.get::<_, String>(0))
                 .map_err(storage_err)?;
@@ -571,6 +613,45 @@ impl StateStore {
         }
 
         Ok(reviewed)
+    }
+
+    /// Loads the subset of `content_hashes` currently marked `reviewed = 1` in the legacy unscoped (`""`) namespace.
+    pub fn load_reviewed_hashes(
+        &self,
+        content_hashes: &[String],
+    ) -> Result<HashSet<String>, CoreError> {
+        self.load_reviewed_hashes_for_session("", content_hashes)
+    }
+
+    /// Clears all persisted reviewed flags for `session_id`, returning the number of rows deleted.
+    pub fn reset_reviewed_for_session(&self, session_id: &str) -> Result<usize, CoreError> {
+        let conn = self.lock_conn()?;
+        let deleted = conn
+            .execute(
+                "DELETE FROM hunk_reviews WHERE session_id = ?1",
+                params![session_id],
+            )
+            .map_err(storage_err)?;
+        Ok(deleted)
+    }
+
+    /// Copies reviewed hunk flags from `from_session_id` into `to_session_id` without overwriting existing entries.
+    pub fn clone_reviewed_to_session(
+        &self,
+        from_session_id: &str,
+        to_session_id: &str,
+    ) -> Result<usize, CoreError> {
+        let conn = self.lock_conn()?;
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO hunk_reviews (session_id, content_hash, repo_id, file_path, reviewed, updated_at)
+                 SELECT ?2, content_hash, repo_id, file_path, reviewed, updated_at
+                 FROM hunk_reviews
+                 WHERE session_id = ?1 AND reviewed = 1",
+                params![from_session_id, to_session_id],
+            )
+            .map_err(storage_err)?;
+        Ok(inserted)
     }
 
     /// Creates a new unresolved review note scoped to `repo_stream_key`.
@@ -1024,6 +1105,425 @@ impl StateStore {
         Ok(())
     }
 
+    // -----------------------------------------------------------------------
+    // Incremental codebase index (NR-016 Phase 2)
+    // -----------------------------------------------------------------------
+
+    /// Loads cached `(rel_path -> blake3_hash)` entries for `repo_root`.
+    pub fn load_indexed_file_hashes(
+        &self,
+        repo_root: &str,
+    ) -> Result<HashMap<String, String>, CoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT rel_path, blake3_hash FROM indexed_files WHERE repo_root = ?1")
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![repo_root], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(storage_err)?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (path, hash) = row.map_err(storage_err)?;
+            out.insert(path, hash);
+        }
+        Ok(out)
+    }
+
+    /// Replaces all index records for a single file inside one transaction.
+    pub fn replace_indexed_file(
+        &self,
+        repo_root: &str,
+        file: &IndexedFileInput,
+    ) -> Result<(), CoreError> {
+        let now = now_unix_secs();
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        tx.execute(
+            "INSERT INTO indexed_files (repo_root, rel_path, blake3_hash, lang, size_bytes, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(repo_root, rel_path) DO UPDATE SET
+                 blake3_hash = excluded.blake3_hash,
+                 lang = excluded.lang,
+                 size_bytes = excluded.size_bytes,
+                 updated_at = excluded.updated_at",
+            params![
+                repo_root,
+                file.rel_path,
+                file.blake3_hash,
+                file.lang,
+                file.size_bytes as i64,
+                now,
+            ],
+        )
+        .map_err(storage_err)?;
+
+        tx.execute(
+            "DELETE FROM symbol_defs WHERE repo_root = ?1 AND rel_path = ?2",
+            params![repo_root, file.rel_path],
+        )
+        .map_err(storage_err)?;
+        tx.execute(
+            "DELETE FROM symbol_refs WHERE repo_root = ?1 AND rel_path = ?2",
+            params![repo_root, file.rel_path],
+        )
+        .map_err(storage_err)?;
+        tx.execute(
+            "DELETE FROM file_imports WHERE repo_root = ?1 AND from_path = ?2",
+            params![repo_root, file.rel_path],
+        )
+        .map_err(storage_err)?;
+        tx.execute(
+            "DELETE FROM fts_code WHERE repo_root = ?1 AND rel_path = ?2",
+            params![repo_root, file.rel_path],
+        )
+        .map_err(storage_err)?;
+
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO symbol_defs (repo_root, rel_path, name, kind, start_line, end_line, snippet)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                )
+                .map_err(storage_err)?;
+            for def in &file.defs {
+                stmt.execute(params![
+                    repo_root,
+                    file.rel_path,
+                    def.name,
+                    def.kind,
+                    def.start_line as i64,
+                    def.end_line as i64,
+                    def.snippet,
+                ])
+                .map_err(storage_err)?;
+            }
+        }
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO symbol_refs (repo_root, rel_path, line, symbol, snippet)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .map_err(storage_err)?;
+            for r in &file.refs {
+                stmt.execute(params![
+                    repo_root,
+                    file.rel_path,
+                    r.line as i64,
+                    r.symbol,
+                    r.snippet,
+                ])
+                .map_err(storage_err)?;
+            }
+        }
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO file_imports (repo_root, from_path, to_spec)
+                     VALUES (?1, ?2, ?3)",
+                )
+                .map_err(storage_err)?;
+            for imp in &file.imports {
+                stmt.execute(params![repo_root, file.rel_path, imp])
+                    .map_err(storage_err)?;
+            }
+        }
+        let symbol_blob = file
+            .defs
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        tx.execute(
+            "INSERT INTO fts_code (repo_root, rel_path, symbols, content)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![repo_root, file.rel_path, symbol_blob, file.fts_content],
+        )
+        .map_err(storage_err)?;
+
+        tx.commit().map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Removes deleted/excluded files from all index tables for `repo_root`.
+    pub fn remove_indexed_files(
+        &self,
+        repo_root: &str,
+        rel_paths: &[String],
+    ) -> Result<(), CoreError> {
+        if rel_paths.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(storage_err)?;
+        for rel in rel_paths {
+            tx.execute(
+                "DELETE FROM indexed_files WHERE repo_root = ?1 AND rel_path = ?2",
+                params![repo_root, rel],
+            )
+            .map_err(storage_err)?;
+            tx.execute(
+                "DELETE FROM symbol_defs WHERE repo_root = ?1 AND rel_path = ?2",
+                params![repo_root, rel],
+            )
+            .map_err(storage_err)?;
+            tx.execute(
+                "DELETE FROM symbol_refs WHERE repo_root = ?1 AND rel_path = ?2",
+                params![repo_root, rel],
+            )
+            .map_err(storage_err)?;
+            tx.execute(
+                "DELETE FROM file_imports WHERE repo_root = ?1 AND from_path = ?2",
+                params![repo_root, rel],
+            )
+            .map_err(storage_err)?;
+            tx.execute(
+                "DELETE FROM fts_code WHERE repo_root = ?1 AND rel_path = ?2",
+                params![repo_root, rel],
+            )
+            .map_err(storage_err)?;
+        }
+        tx.commit().map_err(storage_err)?;
+        Ok(())
+    }
+
+    /// Returns aggregate index statistics for `repo_root`.
+    pub fn repo_index_stats(&self, repo_root: &str) -> Result<RepoIndexStats, CoreError> {
+        let conn = self.lock_conn()?;
+        let total_files: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM indexed_files WHERE repo_root = ?1",
+                params![repo_root],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(storage_err)?
+            .max(0) as usize;
+        let total_defs: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM symbol_defs WHERE repo_root = ?1",
+                params![repo_root],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(storage_err)?
+            .max(0) as usize;
+        let total_refs: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM symbol_refs WHERE repo_root = ?1",
+                params![repo_root],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(storage_err)?
+            .max(0) as usize;
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT lang FROM indexed_files WHERE repo_root = ?1 ORDER BY lang")
+            .map_err(storage_err)?;
+        let languages = stmt
+            .query_map(params![repo_root], |row| row.get::<_, String>(0))
+            .map_err(storage_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_err)?;
+        Ok(RepoIndexStats {
+            total_files,
+            total_defs,
+            total_refs,
+            languages,
+        })
+    }
+
+    /// Returns true if `name` is defined anywhere in the indexed files for `repo_root`.
+    pub fn has_indexed_symbol(&self, repo_root: &str, name: &str) -> Result<bool, CoreError> {
+        let conn = self.lock_conn()?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM symbol_defs WHERE repo_root = ?1 AND name = ?2 LIMIT 1",
+                params![repo_root, name],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        Ok(exists.is_some())
+    }
+
+    /// Returns true if `rel_path` exists in the indexed files for `repo_root`.
+    pub fn has_indexed_file(&self, repo_root: &str, rel_path: &str) -> Result<bool, CoreError> {
+        let conn = self.lock_conn()?;
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM indexed_files WHERE repo_root = ?1 AND rel_path = ?2 LIMIT 1",
+                params![repo_root, rel_path],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_err)?;
+        Ok(exists.is_some())
+    }
+
+    /// Lists all indexed `(rel_path, lang)` pairs for `repo_root` sorted by path.
+    pub fn list_indexed_files(&self, repo_root: &str) -> Result<Vec<(String, String)>, CoreError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT rel_path, lang FROM indexed_files WHERE repo_root = ?1 ORDER BY rel_path",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![repo_root], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(storage_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)
+    }
+
+    /// Lists symbol call/reference sites recorded for a single indexed file.
+    pub fn load_file_symbol_refs(
+        &self,
+        repo_root: &str,
+        rel_path: &str,
+        limit: usize,
+    ) -> Result<Vec<IndexedSymbolRef>, CoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT rel_path, line, symbol, snippet
+                 FROM symbol_refs
+                 WHERE repo_root = ?1 AND rel_path = ?2
+                 ORDER BY line
+                 LIMIT ?3",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![repo_root, rel_path, limit as i64], |row| {
+                Ok(IndexedSymbolRef {
+                    rel_path: row.get(0)?,
+                    line: row.get::<_, i64>(1)?.max(1) as usize,
+                    symbol: row.get(2)?,
+                    snippet: row.get(3)?,
+                })
+            })
+            .map_err(storage_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)
+    }
+
+    /// Finds `(rel_path, start_line, end_line, kind)` definitions matching `name`.
+    pub fn find_symbol_def_locations(
+        &self,
+        repo_root: &str,
+        name: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, usize, usize, String)>, CoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT rel_path, start_line, end_line, kind
+                 FROM symbol_defs
+                 WHERE repo_root = ?1 AND name = ?2
+                 ORDER BY rel_path, start_line
+                 LIMIT ?3",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![repo_root, name, limit as i64], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.max(1) as usize,
+                    row.get::<_, i64>(2)?.max(1) as usize,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(storage_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)
+    }
+
+    /// Finds symbol call/reference sites in files outside `exclude_files`.
+    pub fn find_external_callers(
+        &self,
+        repo_root: &str,
+        symbols: &[String],
+        exclude_files: &HashSet<String>,
+        limit: usize,
+    ) -> Result<Vec<IndexedSymbolRef>, CoreError> {
+        if symbols.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT rel_path, line, symbol, snippet
+                 FROM symbol_refs
+                 WHERE repo_root = ?1 AND symbol = ?2
+                 ORDER BY rel_path, line",
+            )
+            .map_err(storage_err)?;
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for sym in symbols {
+            if out.len() >= limit {
+                break;
+            }
+            let rows = stmt
+                .query_map(params![repo_root, sym], |row| {
+                    Ok(IndexedSymbolRef {
+                        rel_path: row.get(0)?,
+                        line: row.get::<_, i64>(1)?.max(1) as usize,
+                        symbol: row.get(2)?,
+                        snippet: row.get(3)?,
+                    })
+                })
+                .map_err(storage_err)?;
+            for row in rows {
+                let r = row.map_err(storage_err)?;
+                if exclude_files.contains(&r.rel_path) {
+                    continue;
+                }
+                if seen.insert((r.rel_path.clone(), r.line, r.symbol.clone())) {
+                    out.push(r);
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Searches the SQLite FTS5 index for matching `(rel_path, symbols)` entries.
+    pub fn search_indexed_code_fts(
+        &self,
+        repo_root: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>, CoreError> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Escape as a quoted FTS5 phrase so arbitrary punctuation never errors.
+        let safe_query = format!("\"{}\"", trimmed.replace('"', "\"\""));
+        let conn = self.lock_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT rel_path, symbols
+                 FROM fts_code
+                 WHERE repo_root = ?1 AND fts_code MATCH ?2
+                 LIMIT ?3",
+            )
+            .map_err(storage_err)?;
+        let rows = stmt
+            .query_map(params![repo_root, safe_query, limit as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(storage_err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(storage_err)
+    }
+
     fn lock_conn(&self) -> Result<MutexGuard<'_, Connection>, CoreError> {
         self.conn
             .lock()
@@ -1065,11 +1565,13 @@ fn init_connection(conn: &Connection) -> Result<(), CoreError> {
          );
 
          CREATE TABLE IF NOT EXISTS hunk_reviews (
-             content_hash TEXT PRIMARY KEY,
+             session_id TEXT NOT NULL,
+             content_hash TEXT NOT NULL,
              repo_id TEXT,
              file_path TEXT,
              reviewed INTEGER NOT NULL,
-             updated_at INTEGER
+             updated_at INTEGER,
+             PRIMARY KEY (session_id, content_hash)
          );
 
          CREATE TABLE IF NOT EXISTS review_notes (
@@ -1125,7 +1627,69 @@ fn init_connection(conn: &Connection) -> Result<(), CoreError> {
          CREATE TABLE IF NOT EXISTS app_settings (
              key TEXT PRIMARY KEY,
              value TEXT NOT NULL
+         );
+
+         CREATE TABLE IF NOT EXISTS indexed_files (
+             repo_root TEXT NOT NULL,
+             rel_path TEXT NOT NULL,
+             blake3_hash TEXT NOT NULL,
+             lang TEXT NOT NULL,
+             size_bytes INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL,
+             PRIMARY KEY (repo_root, rel_path)
+         );
+
+         CREATE TABLE IF NOT EXISTS symbol_defs (
+             repo_root TEXT NOT NULL,
+             rel_path TEXT NOT NULL,
+             name TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             start_line INTEGER NOT NULL,
+             end_line INTEGER NOT NULL,
+             snippet TEXT NOT NULL
+         );
+
+         CREATE INDEX IF NOT EXISTS idx_symbol_defs_repo_name
+             ON symbol_defs (repo_root, name);
+         CREATE INDEX IF NOT EXISTS idx_symbol_defs_repo_path
+             ON symbol_defs (repo_root, rel_path);
+
+         CREATE TABLE IF NOT EXISTS symbol_refs (
+             repo_root TEXT NOT NULL,
+             rel_path TEXT NOT NULL,
+             line INTEGER NOT NULL,
+             symbol TEXT NOT NULL,
+             snippet TEXT NOT NULL
+         );
+
+         CREATE INDEX IF NOT EXISTS idx_symbol_refs_repo_sym
+             ON symbol_refs (repo_root, symbol);
+         CREATE INDEX IF NOT EXISTS idx_symbol_refs_repo_path
+             ON symbol_refs (repo_root, rel_path);
+
+         CREATE TABLE IF NOT EXISTS file_imports (
+             repo_root TEXT NOT NULL,
+             from_path TEXT NOT NULL,
+             to_spec TEXT NOT NULL
+         );
+
+         CREATE INDEX IF NOT EXISTS idx_file_imports_repo_from
+             ON file_imports (repo_root, from_path);
+
+         CREATE VIRTUAL TABLE IF NOT EXISTS fts_code USING fts5(
+             repo_root UNINDEXED,
+             rel_path UNINDEXED,
+             symbols,
+             content
          );",
+    )
+    .map_err(storage_err)?;
+
+    migrate_hunk_reviews_session_id(conn)?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_hunk_reviews_session_reviewed
+         ON hunk_reviews (session_id, reviewed)",
+        [],
     )
     .map_err(storage_err)?;
 
@@ -1153,6 +1717,41 @@ fn init_connection(conn: &Connection) -> Result<(), CoreError> {
     .map_err(storage_err)?;
     backfill_verification_parent_ids(conn)?;
 
+    Ok(())
+}
+
+fn migrate_hunk_reviews_session_id(conn: &Connection) -> Result<(), CoreError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(hunk_reviews)")
+        .map_err(storage_err)?;
+    let existing = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(storage_err)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_err)?;
+    drop(stmt);
+
+    if existing.iter().any(|name| name == "session_id") {
+        return Ok(());
+    }
+
+    conn.execute_batch(
+        "CREATE TABLE hunk_reviews_v2 (
+             session_id TEXT NOT NULL,
+             content_hash TEXT NOT NULL,
+             repo_id TEXT,
+             file_path TEXT,
+             reviewed INTEGER NOT NULL,
+             updated_at INTEGER,
+             PRIMARY KEY (session_id, content_hash)
+         );
+         INSERT INTO hunk_reviews_v2 (session_id, content_hash, repo_id, file_path, reviewed, updated_at)
+         SELECT '', content_hash, repo_id, file_path, reviewed, updated_at
+         FROM hunk_reviews;
+         DROP TABLE hunk_reviews;
+         ALTER TABLE hunk_reviews_v2 RENAME TO hunk_reviews;",
+    )
+    .map_err(storage_err)?;
     Ok(())
 }
 
@@ -1355,6 +1954,140 @@ fn recent_review_matches(row: &RecentReviewRow, needle: &str) -> bool {
         .any(|item| item.name.to_lowercase().contains(needle))
 }
 
+/// One symbol definition stored in the incremental SQLite index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexedSymbolDef {
+    pub name: String,
+    pub kind: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub snippet: String,
+}
+
+/// One symbol call/reference stored in the incremental SQLite index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexedSymbolRef {
+    pub rel_path: String,
+    pub line: usize,
+    pub symbol: String,
+    pub snippet: String,
+}
+
+/// Full per-file index payload persisted in one transaction.
+#[derive(Debug, Clone)]
+pub struct IndexedFileInput {
+    pub rel_path: String,
+    pub blake3_hash: String,
+    pub lang: String,
+    pub size_bytes: u64,
+    pub defs: Vec<IndexedSymbolDef>,
+    pub refs: Vec<IndexedSymbolRef>,
+    pub imports: Vec<String>,
+    pub fts_content: String,
+}
+
+/// Aggregate counters for a repository's persistent SQLite index.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RepoIndexStats {
+    pub total_files: usize,
+    pub total_defs: usize,
+    pub total_refs: usize,
+    pub languages: Vec<String>,
+}
+
+/// Returns the hex-encoded BLAKE3 digest of `bytes`.
+pub fn blake3_hex(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
 fn storage_err(err: rusqlite::Error) -> CoreError {
     CoreError::Storage(err.to_string())
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    #[test]
+    fn incremental_index_upsert_fts_external_callers_and_prune() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = StateStore::open(&dir.path().join("state.db")).expect("open store");
+        let repo = "/tmp/demo-repo";
+
+        store
+            .replace_indexed_file(
+                repo,
+                &IndexedFileInput {
+                    rel_path: "src/auth.rs".to_string(),
+                    blake3_hash: blake3_hex(b"fn rotate_token() {}"),
+                    lang: "rust".to_string(),
+                    size_bytes: 20,
+                    defs: vec![IndexedSymbolDef {
+                        name: "rotate_token".to_string(),
+                        kind: "fn".to_string(),
+                        start_line: 1,
+                        end_line: 1,
+                        snippet: "pub fn rotate_token() {}".to_string(),
+                    }],
+                    refs: Vec::new(),
+                    imports: vec!["crate::store".to_string()],
+                    fts_content: "pub fn rotate_token() {}".to_string(),
+                },
+            )
+            .expect("insert auth");
+        store
+            .replace_indexed_file(
+                repo,
+                &IndexedFileInput {
+                    rel_path: "src/worker.rs".to_string(),
+                    blake3_hash: blake3_hex(b"rotate_token()"),
+                    lang: "rust".to_string(),
+                    size_bytes: 14,
+                    defs: Vec::new(),
+                    refs: vec![IndexedSymbolRef {
+                        rel_path: "src/worker.rs".to_string(),
+                        line: 12,
+                        symbol: "rotate_token".to_string(),
+                        snippet: "auth::rotate_token();".to_string(),
+                    }],
+                    imports: Vec::new(),
+                    fts_content: "auth::rotate_token();".to_string(),
+                },
+            )
+            .expect("insert worker");
+
+        assert!(store.has_indexed_symbol(repo, "rotate_token").unwrap());
+        assert!(!store.has_indexed_symbol(repo, "nonexistent").unwrap());
+        assert!(store.has_indexed_file(repo, "src/auth.rs").unwrap());
+
+        let hashes = store.load_indexed_file_hashes(repo).unwrap();
+        assert_eq!(hashes.len(), 2);
+
+        let mut exclude = HashSet::new();
+        exclude.insert("src/auth.rs".to_string());
+        let callers = store
+            .find_external_callers(repo, &["rotate_token".to_string()], &exclude, 20)
+            .unwrap();
+        assert_eq!(callers.len(), 1);
+        assert_eq!(callers[0].rel_path, "src/worker.rs");
+
+        let hits = store.search_indexed_code_fts(repo, "rotate_token", 10).unwrap();
+        assert!(!hits.is_empty());
+
+        let stats = store.repo_index_stats(repo).unwrap();
+        assert_eq!(stats.total_files, 2);
+        assert_eq!(stats.total_defs, 1);
+        assert_eq!(stats.total_refs, 1);
+
+        store
+            .remove_indexed_files(repo, &["src/worker.rs".to_string()])
+            .unwrap();
+        assert_eq!(store.repo_index_stats(repo).unwrap().total_files, 1);
+        assert!(
+            store
+                .find_external_callers(repo, &["rotate_token".to_string()], &exclude, 20)
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

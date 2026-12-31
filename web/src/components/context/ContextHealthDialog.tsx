@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Markdown } from "../../lib/markdown";
 import { copyTextToClipboard } from "../../lib/clipboard";
-import type { ContextSyncResponse, RepoContextHealth } from "../../types/api";
+import type { ContextSyncResponse, DocDriftReport, RepoContextHealth } from "../../types/api";
 import { Badge, Button, Dialog, InlineAlert, LoadingState, PanelHeader, Select } from "../ui";
 import {
   IconAlertTriangle,
@@ -16,6 +16,7 @@ export interface ContextHealthDialogProps {
   open: boolean;
   onClose: () => void;
   loadHealth: () => Promise<RepoContextHealth>;
+  loadDrift?: () => Promise<DocDriftReport>;
   onSyncContext?: (targetFile: string) => Promise<ContextSyncResponse>;
 }
 
@@ -23,9 +24,12 @@ export function ContextHealthDialog({
   open,
   onClose,
   loadHealth,
+  loadDrift,
   onSyncContext,
 }: ContextHealthDialogProps) {
   const [data, setData] = useState<RepoContextHealth | null>(null);
+  const [drift, setDrift] = useState<DocDriftReport | null>(null);
+  const [driftLoading, setDriftLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,6 +54,18 @@ export function ContextHealthDialog({
         setLoading(false);
       }
     );
+    if (loadDrift) {
+      setDriftLoading(true);
+      loadDrift().then(
+        (res) => {
+          setDrift(res);
+          setDriftLoading(false);
+        },
+        () => {
+          setDriftLoading(false);
+        }
+      );
+    }
   };
 
   useEffect(() => {
@@ -135,20 +151,122 @@ export function ContextHealthDialog({
 
         {data && (
           <>
-            <div className="grid grid-cols-3 gap-2.5">
-              <div className="rounded-lg border border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] p-3">
-                <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-success-text)]">{data.fresh_count}</div>
-                <div className="text-[11px] font-medium text-[var(--hw-success-text)]">Fresh docs</div>
+            {drift ? (
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3">
+                  <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-text)]">
+                    {drift.index_stats.total_files}
+                  </div>
+                  <div className="text-[11px] font-medium text-[var(--hw-muted)]">Files indexed (SQLite)</div>
+                </div>
+                <div className="rounded-lg border border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] p-3">
+                  <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-success-text)]">
+                    {drift.verified_refs}
+                  </div>
+                  <div className="text-[11px] font-medium text-[var(--hw-success-text)]">Verified refs</div>
+                </div>
+                <div
+                  className={`rounded-lg border p-3 ${
+                    drift.findings.length > 0
+                      ? "border-[var(--hw-warning-border)] bg-[var(--hw-warning-bg)]"
+                      : "border-[var(--hw-success-border)] bg-[var(--hw-success-bg)]"
+                  }`}
+                >
+                  <div
+                    className={`font-mono text-lg font-bold tabular-nums ${
+                      drift.findings.length > 0
+                        ? "text-[var(--hw-warning-text)]"
+                        : "text-[var(--hw-success-text)]"
+                    }`}
+                  >
+                    {drift.findings.length}
+                  </div>
+                  <div
+                    className={`text-[11px] font-medium ${
+                      drift.findings.length > 0
+                        ? "text-[var(--hw-warning-text)]"
+                        : "text-[var(--hw-success-text)]"
+                    }`}
+                  >
+                    Drifted refs
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] p-3">
+                  <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-success-text)]">
+                    {drift.llm_tokens_used} tok
+                  </div>
+                  <div className="text-[11px] font-medium text-[var(--hw-success-text)]">LLM tokens spent</div>
+                </div>
               </div>
-              <div className="rounded-lg border border-[var(--hw-warning-border)] bg-[var(--hw-warning-bg)] p-3">
-                <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-warning-text)]">{data.stale_count}</div>
-                <div className="text-[11px] font-medium text-[var(--hw-warning-text)]">Stale (10+ commits)</div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-lg border border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] p-3">
+                  <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-success-text)]">{data.fresh_count}</div>
+                  <div className="text-[11px] font-medium text-[var(--hw-success-text)]">Fresh docs</div>
+                </div>
+                <div className="rounded-lg border border-[var(--hw-warning-border)] bg-[var(--hw-warning-bg)] p-3">
+                  <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-warning-text)]">{data.stale_count}</div>
+                  <div className="text-[11px] font-medium text-[var(--hw-warning-text)]">Stale (10+ commits)</div>
+                </div>
+                <div className="rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3">
+                  <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-text)]">{data.missing_module_count}</div>
+                  <div className="text-[11px] font-medium text-[var(--hw-muted)]">Modules lacking docs</div>
+                </div>
               </div>
-              <div className="rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3">
-                <div className="font-mono text-lg font-bold tabular-nums text-[var(--hw-text)]">{data.missing_module_count}</div>
-                <div className="text-[11px] font-medium text-[var(--hw-muted)]">Modules lacking docs</div>
-              </div>
-            </div>
+            )}
+
+            {driftLoading && !drift && (
+              <LoadingState label="Verifying doc references against SQLite symbol index (0 tokens)…" inline />
+            )}
+
+            {drift && (
+              <section
+                data-testid="doc-drift-section"
+                className="space-y-2 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
+                    Deterministic Doc Drift Check
+                  </h3>
+                  {data.config_file && (
+                    <Badge tone="neutral" mono>
+                      {data.config_file}
+                    </Badge>
+                  )}
+                </div>
+                {drift.findings.length === 0 ? (
+                  <div className="rounded-md border border-[var(--hw-success-border)] bg-[var(--hw-success-bg)] px-3 py-2 text-xs text-[var(--hw-success-text)]">
+                    All <strong>{drift.verified_refs}</strong> file &amp; symbol references verified across{" "}
+                    {drift.checked_docs} doc{drift.checked_docs === 1 ? "" : "s"} —{" "}
+                    <strong>0 LLM tokens needed</strong>.
+                  </div>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {drift.findings.map((f, idx) => (
+                      <li
+                        key={`${f.doc_path}:${f.line}:${f.reference}:${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2.5 py-2 text-xs"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-semibold text-[var(--hw-text)]">
+                              {f.doc_path}:{f.line}
+                            </span>
+                            <Badge tone={f.kind === "missing_file" ? "danger" : "warning"}>
+                              {f.kind === "missing_file" ? "Missing file" : "Missing symbol"}
+                            </Badge>
+                          </div>
+                          <p className="text-[11.5px] text-[var(--hw-text-secondary)]">{f.detail}</p>
+                        </div>
+                        <Badge tone="neutral" mono>
+                          0 tok AST check
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
 
             <section className="space-y-2 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-3.5">
               <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-muted)]">

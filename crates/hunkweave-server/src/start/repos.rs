@@ -6,9 +6,9 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use hunkweave_core::discover::{
-    CommitSummary, DiffSize, RECENT_COMMIT_LIMIT, ScopeChoice, WorkingState, branches,
+    CommitPage, CommitSummary, DiffSize, RECENT_COMMIT_LIMIT, ScopeChoice, WorkingState, branches,
     current_branch, default_base_branch, derive_repo_slug, detect_default_scope, disambiguate_slug,
-    quick_size, recent_commits, repo_toplevel, working_state,
+    list_commits_page, quick_size, recent_commits, repo_toplevel, working_state,
 };
 use hunkweave_core::git::RepoInput;
 use hunkweave_core::selection::{ReviewSelection, normalize_exclude_globs};
@@ -234,12 +234,24 @@ pub(super) fn selection_for_options(
             "invalid model identifier: {model_id}"
         )));
     }
+    let effort = options
+        .effort
+        .as_deref()
+        .and_then(|e| hunkweave_ai::normalize_effort(Some(e)));
+    if let Some(ref raw_effort) = clean(&options.effort)
+        && !hunkweave_ai::is_valid_effort(raw_effort)
+    {
+        return Err(ApiError::bad_request(format!(
+            "invalid effort level: {raw_effort}"
+        )));
+    }
     Ok(ReviewSelection {
         spec_paths: canonical_spec_paths_with_globs(&options.spec_paths, custom_sensitive_globs)?,
         intent: clean(&options.intent),
         strategy: options.strategy.trim().to_string(),
         provider: clean(&options.provider),
         model,
+        effort,
         exclude_globs: normalize_exclude_globs(&options.exclude_globs),
         ..ReviewSelection::default()
     })
@@ -284,6 +296,41 @@ pub fn canonical_spec_paths_with_globs(
             Ok(path)
         })
         .collect()
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RepoCommitsBody {
+    pub path: String,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// `POST /api/repos/commits {path, query?, offset?, limit?}` — paginated commit list for range selection.
+pub async fn list_repo_commits(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<RepoCommitsBody>,
+) -> Result<Json<CommitPage>, ApiError> {
+    let page = blocking_bounded(
+        state.probe_jobs.clone(),
+        INSPECT_TIMEOUT,
+        "loading commits",
+        move || {
+            let root = canonical_repo(&body.path)?;
+            Ok(list_commits_page(
+                &root,
+                body.query.as_deref(),
+                body.offset,
+                body.limit.unwrap_or(25),
+            ))
+        },
+    )
+    .await?;
+    Ok(Json(page))
 }
 
 /// `POST /api/repos/preview {path, scope}` — file and line counts from `git diff --numstat`

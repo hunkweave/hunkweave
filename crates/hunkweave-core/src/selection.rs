@@ -25,6 +25,8 @@ pub struct ReviewSelection {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude_globs: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

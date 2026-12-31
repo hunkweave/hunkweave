@@ -2,77 +2,41 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderCodeContent } from "./diffCodeRender";
 
-describe("renderCodeContent", () => {
-  it("renders wavy diagnostic underlines on plain and Shiki-highlighted lines", () => {
+describe("diffCodeRender semantic diagnostic tags", () => {
+  it("dims unnecessary/unused ranges and strikes through deprecated ranges", () => {
     const { container } = render(
-      <pre>
-        {renderCodeContent(
-          "let x = bad_call();",
-          [
-            { content: "let ", color: "#00f" },
-            { content: "x = ", color: "#111" },
-            { content: "bad_call", color: "#900" },
-            { content: "();", color: "#111" },
-          ],
-          undefined,
-          undefined,
-          [
-            {
-              line: 1,
-              startCol: 9,
-              endCol: 17,
-              severity: "error",
-              message: "cannot find function bad_call",
-            },
-          ]
-        )}
-      </pre>
+      <div>
+        {renderCodeContent("let unused_var = old_api();", undefined, undefined, undefined, [
+          {
+            line: 1,
+            startCol: 5,
+            endCol: 15,
+            severity: "info",
+            message: "Variable 'unused_var' is never used",
+            tags: ["unnecessary"],
+          },
+          {
+            line: 1,
+            startCol: 18,
+            endCol: 25,
+            severity: "warning",
+            message: "'old_api' is deprecated",
+            tags: ["deprecated"],
+          },
+        ])}
+      </div>
     );
 
-    const errSpan = container.querySelector('[data-diag-severity="error"]') as HTMLElement | null;
-    expect(errSpan).not.toBeNull();
-    expect(errSpan?.textContent).toBe("bad_call");
-    expect(errSpan?.className).toContain("decoration-wavy");
-    expect(errSpan?.className).toContain("decoration-rose-500");
-    expect(errSpan?.getAttribute("title")).toBe("cannot find function bad_call");
-  });
+    const unused = container.querySelector('[data-diag-unnecessary="true"]');
+    expect(unused).not.toBeNull();
+    expect(unused?.textContent).toBe("unused_var");
+    expect(unused?.className).toContain("opacity-50");
+    expect(unused?.getAttribute("title")).toBe("Variable 'unused_var' is never used");
 
-  it("preserves wavy diagnostic underlines on modified lines with intraline word-diff highlights", () => {
-    const { container } = render(
-      <pre>
-        {renderCodeContent(
-          "let count = new_val + 1;",
-          [
-            { content: "let count = ", color: "#111" },
-            { content: "new_val", color: "#070" },
-            { content: " + 1;", color: "#111" },
-          ],
-          [
-            { text: "let count = ", changed: false },
-            { text: "new_val", changed: true },
-            { text: " + 1;", changed: false },
-          ],
-          "bg-emerald-200/80",
-          [
-            {
-              line: 1,
-              startCol: 13,
-              endCol: 20,
-              severity: "warning",
-              message: "unused variable warning",
-            },
-          ]
-        )}
-      </pre>
-    );
-
-    const mark = container.querySelector("mark") as HTMLElement | null;
-    expect(mark).not.toBeNull();
-    expect(mark?.textContent).toBe("new_val");
-    expect(mark?.className).toContain("bg-emerald-200/80");
-    expect(mark?.className).toContain("decoration-wavy");
-    expect(mark?.className).toContain("decoration-amber-500");
-    expect(mark?.getAttribute("data-diag-severity")).toBe("warning");
-    expect(mark?.getAttribute("title")).toBe("unused variable warning");
+    const deprecated = container.querySelector('[data-diag-deprecated="true"]');
+    expect(deprecated).not.toBeNull();
+    expect(deprecated?.textContent).toBe("old_api");
+    expect(deprecated?.className).toContain("line-through");
+    expect(deprecated?.getAttribute("title")).toBe("'old_api' is deprecated");
   });
 });

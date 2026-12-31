@@ -3,7 +3,7 @@ import type { PreviewFileItem, ScopeChoice, StartContext, StartOptions, StartPre
 export const reviewUrl = (id: string) => `/r/${encodeURIComponent(id)}`;
 export const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export type Analysis = Pick<StartOptions, "strategy" | "provider" | "model">;
+export type Analysis = Pick<StartOptions, "strategy" | "provider" | "model" | "effort">;
 
 /** The configured default provider when it is installed, else null. */
 export function installedDefault(ctx: StartContext): string | null {
@@ -16,13 +16,25 @@ export function initialAnalysis(ctx: StartContext): Analysis {
   const base: Analysis =
     ctx.last_analysis ??
     (ctx.auto_provider
-      ? { strategy: "digest-ai", provider: installedDefault(ctx) ?? "auto", model: ctx.defaults.model }
-      : { strategy: "none", provider: ctx.defaults.provider, model: ctx.defaults.model });
+      ? {
+          strategy: "digest-ai",
+          provider: installedDefault(ctx) ?? "auto",
+          model: ctx.defaults.model,
+          ...(ctx.defaults.effort ? { effort: ctx.defaults.effort } : {}),
+        }
+      : {
+          strategy: "none",
+          provider: ctx.defaults.provider,
+          model: ctx.defaults.model,
+          ...(ctx.defaults.effort ? { effort: ctx.defaults.effort } : {}),
+        });
   const { flags_given: given, defaults } = ctx;
-  const out = {
+  const effectiveEffort = base.effort ?? defaults.effort ?? null;
+  const out: Analysis = {
     strategy: given.strategy ? defaults.strategy : base.strategy,
     provider: given.provider ? defaults.provider : base.provider,
     model: given.model ? defaults.model : base.model,
+    ...(effectiveEffort ? { effort: effectiveEffort } : {}),
   };
   if (!given.strategy && out.strategy !== "none" && !resolveProvider(ctx, out.provider)) out.strategy = "none";
   return out;

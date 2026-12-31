@@ -749,6 +749,11 @@ export function createDemoHunkweaveApi(): HunkweaveApi {
       state.reviewed_hashes = [...set];
       return { chapter_id: chapterId, reviewed, updated_count: hashes.length };
     },
+    resetReviewedProgress: async () => {
+      const cleared = state.reviewed_hashes.length;
+      state.reviewed_hashes = [];
+      return { cleared_count: cleared };
+    },
     createNote: async (draft) => {
       const note: ReviewNote = {
         id: `demo-note-${noteCounter++}`,

@@ -50,13 +50,17 @@ use crate::routes::{
     api_health, api_not_found, auth_handshake, check_cli_upgrade, close_ask_chat_session,
     close_review, create_note, delete_note, explain_chat_stream, explain_selection,
     explain_selection_stream, export_agent_prompt, export_markdown, file_summary_stream,
-    generate_walkthrough, get_call_sites, get_explain_widget, get_file_context, get_file_folding,
+    generate_walkthrough, get_blast_radius, get_call_sites, get_explain_widget, get_file_context,
+    get_file_folding, get_review_doc_drift, get_start_doc_drift, hydrate_context,
+    sync_review_index, sync_start_index,
     get_review_context_health,
     get_review_repo_map, get_revision, get_session, get_start_context_health, get_start_repo_map,
+    locate_explore_task, preview_explore, start_explore,
     list_prompts, list_reviews,
-    refresh_review, rerun_analysis, reset_all_prompts, reset_prompt, resolve_all_notes,
-    run_cli_upgrade, set_chapter_reviewed, set_hunk_status, static_spa_handler, stream_analysis,
-    summarize_file, sync_context_from_review, update_note, update_prompt, watch_review,
+    refresh_review, rerun_analysis, reset_all_prompts, reset_prompt, reset_review_progress,
+    resolve_all_notes, run_cli_upgrade, set_chapter_reviewed, set_hunk_status, static_spa_handler,
+    stream_analysis, summarize_file, sync_context_from_review, update_note, update_prompt,
+    watch_review,
 };
 use crate::selection::ReviewSelection;
 
@@ -791,6 +795,9 @@ impl AppState {
         if selection.model.is_some() {
             config.default_model = selection.model.clone();
         }
+        if selection.effort.is_some() {
+            config.default_effort = selection.effort.clone();
+        }
 
         let title = self
             .store
@@ -859,10 +866,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/repo-map", get(get_review_repo_map))
         .route("/context-health", get(get_review_context_health))
         .route("/context-sync", post(sync_context_from_review))
+        .route("/context/hydrate", post(hydrate_context))
+        .route("/context/drift", get(get_review_doc_drift))
+        .route("/index/sync", post(sync_review_index))
+        .route("/blast-radius", get(get_blast_radius))
         .route("/walkthrough", post(generate_walkthrough))
         .route("/folding", post(get_file_folding))
         .route("/hunks/{content_hash}/status", put(set_hunk_status))
         .route("/chapters/{id}/reviewed", post(set_chapter_reviewed))
+        .route("/reviewed/reset", post(reset_review_progress))
         .route("/notes", post(create_note))
         .route("/notes/resolve-all", post(resolve_all_notes))
         .route("/notes/{id}", patch(update_note).delete(delete_note))
@@ -905,6 +917,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/start/context", get(crate::start::start_context))
         .route("/start/repo-map", get(get_start_repo_map))
         .route("/start/context-health", get(get_start_context_health))
+        .route("/start/context-drift", get(get_start_doc_drift))
+        .route("/start/index/sync", post(sync_start_index))
+        .route("/start/explore/preview", post(preview_explore))
+        .route("/start/explore/locate", post(locate_explore_task))
+        .route("/start/explore/start", post(start_explore))
         .route(
             "/start/draft",
             get(crate::start::get_context_draft)
@@ -917,6 +934,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/repos/forget", post(crate::start::forget_repo))
         .route("/repos/inspect", post(crate::start::inspect_repo))
+        .route("/repos/commits", post(crate::start::list_repo_commits))
         .route("/repos/preview", post(crate::start::preview_repo))
         .route(
             "/start/preview",

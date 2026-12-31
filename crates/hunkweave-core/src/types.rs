@@ -513,6 +513,8 @@ pub struct AnalyzeOptions {
     pub provider: Option<String>,
     pub model: Option<String>,
     #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
     pub refresh: bool,
     #[serde(default)]
     pub exclude_globs: Option<Vec<String>>,

@@ -1,6 +1,7 @@
 package dev.hunkweave.jetbrains
 
 import com.intellij.codeInsight.daemon.impl.HighlightInfo
+import com.intellij.codeInsight.daemon.impl.HighlightInfoType
 import com.intellij.lang.LanguageDocumentation
 import com.intellij.lang.folding.FoldingBuilderEx
 import com.intellij.lang.folding.LanguageFolding
@@ -226,14 +227,30 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
             val normRepoRoot = FileUtil.toSystemIndependentName(Path.of(repoRoot).normalize().toString()).trimEnd('/')
             val externalUrls = collectExternalUrls(docProvider, target, leaf)
             val sourceTarget = resolveSourceLocation(target, normRepoRoot)
+            val symbolKind = classifyPsiSymbolKind(target)
+            val hasDefinition = sourceTarget != null
+            val isAtDefinition = refTarget == null || (
+                sourceTarget != null &&
+                    sourceTarget["repoRelPath"] == relPath &&
+                    ((sourceTarget["line"] as? Int)?.let { kotlin.math.abs(it - line) <= 1 } == true)
+                )
 
             if (signature == null && docsHtml == null && externalUrls.isEmpty()) {
-                return@compute mapOf("symbolName" to symbolName, "sourceTarget" to sourceTarget)
+                return@compute mapOf(
+                    "symbolName" to symbolName,
+                    "symbolKind" to symbolKind,
+                    "isAtDefinition" to isAtDefinition,
+                    "hasDefinition" to hasDefinition,
+                    "sourceTarget" to sourceTarget
+                )
             }
             mapOf(
                 "signature" to signature,
                 "docsHtml" to docsHtml,
                 "symbolName" to symbolName,
+                "symbolKind" to symbolKind,
+                "isAtDefinition" to isAtDefinition,
+                "hasDefinition" to hasDefinition,
                 "externalUrls" to externalUrls,
                 "sourceTarget" to sourceTarget
             )
@@ -277,6 +294,9 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
                 "signature" to signature,
                 "docsHtml" to docsHtml,
                 "symbolName" to symbolName,
+                "symbolKind" to classifyPsiSymbolKind(resolved),
+                "isAtDefinition" to false,
+                "hasDefinition" to (sourceTarget != null),
                 "externalUrls" to externalUrls,
                 "sourceTarget" to sourceTarget
             )
@@ -411,9 +431,11 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
                     if (markupItems.size >= 200) break
                     val info = HighlightInfo.fromRangeHighlighter(highlighter) ?: continue
                     val desc = info.description?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                    val tags = classifyDiagnosticTags(info)
                     val severity = when {
                         info.severity.compareTo(HighlightSeverity.ERROR) >= 0 -> "error"
                         info.severity.compareTo(HighlightSeverity.WEAK_WARNING) >= 0 -> "warning"
+                        tags.isNotEmpty() -> "info"
                         else -> continue
                     }
                     val startOffset = highlighter.startOffset.coerceIn(0, document.textLength)
@@ -430,7 +452,8 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
                             endCol = endCol.coerceAtLeast(startCol),
                             severity = severity,
                             message = desc,
-                            source = info.inspectionToolId
+                            source = info.inspectionToolId,
+                            tags = tags
                         )
                     )
                 }
@@ -473,7 +496,7 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
             }
 
             val merged = mergeDiagnostics(markupItems, syntaxItems).map { item ->
-                mapOf(
+                val map = mutableMapOf<String, Any?>(
                     "line" to item.line,
                     "startCol" to item.startCol,
                     "endCol" to item.endCol,
@@ -481,6 +504,10 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
                     "message" to item.message,
                     "source" to item.source
                 )
+                if (item.tags.isNotEmpty()) {
+                    map["tags"] = item.tags
+                }
+                map
             }
             mapOf("diagnostics" to merged, "indexing" to indexing)
         }
@@ -688,8 +715,47 @@ class HunkweaveIdeIntelligenceService(private val project: Project) {
         val endCol: Int,
         val severity: String,
         val message: String,
-        val source: String?
+        val source: String?,
+        val tags: List<String> = emptyList()
     )
+
+    private fun classifyDiagnosticTags(info: HighlightInfo): List<String> {
+        val tags = mutableListOf<String>()
+        val attrName = info.type.attributesKey?.externalName?.uppercase().orEmpty()
+        if (info.type == HighlightInfoType.UNUSED_SYMBOL ||
+            attrName.contains("UNUSED") ||
+            attrName.contains("DEAD_CODE")
+        ) {
+            tags.add("unnecessary")
+        }
+        if (info.type == HighlightInfoType.DEPRECATED ||
+            info.type == HighlightInfoType.MARKED_FOR_REMOVAL ||
+            attrName.contains("DEPRECATED")
+        ) {
+            tags.add("deprecated")
+        }
+        return tags
+    }
+
+    private fun classifyPsiSymbolKind(element: PsiElement): String? {
+        val name = element.javaClass.simpleName.lowercase()
+        return when {
+            name.contains("method") -> "method"
+            name.contains("function") || name.contains("funcdecl") || name.contains("ktfn") -> "function"
+            name.contains("struct") -> "struct"
+            name.contains("interface") -> "interface"
+            name.contains("trait") -> "trait"
+            name.contains("enum") -> "enum"
+            name.contains("class") || name.contains("objectdeclaration") || name.contains("record") -> "class"
+            name.contains("typealias") || name.contains("typespec") -> "type"
+            name.contains("macro") -> "macro"
+            name.contains("const") -> "constant"
+            name.contains("field") || name.contains("property") -> "field"
+            name.contains("moditem") || name.contains("module") || name.contains("package") -> "module"
+            name.contains("variable") || name.contains("parameter") || name.contains("patident") -> "variable"
+            else -> null
+        }
+    }
 
     internal data class FoldCandidate(
         val startLine: Int,

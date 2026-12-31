@@ -233,14 +233,14 @@ async fn cli_passthrough_uses_stdin_strips_fences_repairs_once_and_times_out() {
     let count_file = tmp.path().join("calls.count");
     let stdin_capture = tmp.path().join("stdin.txt");
 
-    // 1. Mock script: checks exact argc == 10 (hardened claude flags), reads prompt via stdin `cat`,
+    // 1. Mock script: checks exact argc == 12 (hardened streaming claude flags), reads prompt via stdin `cat`,
     //    returns fenced JSON on call 1, or malformed -> repaired on subsequent test.
     let fence_script = write_executable_script(
         tmp.path(),
         "mock_claude_fence.sh",
         &format!(
             r#"#!/bin/sh
-if [ "$#" -ne 10 ]; then
+if [ "$#" -ne 12 ]; then
   echo "unexpected argc: $#" >&2
   exit 2
 fi
@@ -272,7 +272,7 @@ echo '```'
         "mock_claude_repair.sh",
         &format!(
             r#"#!/bin/sh
-if [ "$#" -ne 10 ]; then
+if [ "$#" -ne 12 ]; then
   exit 2
 fi
 BODY=$(cat)
@@ -1849,7 +1849,9 @@ echo '{{"ok": true}}'
         [
             "arg=[-p]",
             "arg=[--output-format]",
-            "arg=[text]",
+            "arg=[stream-json]",
+            "arg=[--verbose]",
+            "arg=[--include-partial-messages]",
             "arg=[--tools]",
             "arg=[]",
             "arg=[--strict-mcp-config]",
@@ -2415,5 +2417,155 @@ async fn agy_auth_prompt_fails_fast_without_waiting_for_timeout() {
     assert!(
         matches!(pool_err, AiError::AuthRequired { .. }),
         "expected AuthRequired from session pool, got {pool_err:?}"
+    );
+}
+
+#[tokio::test]
+async fn cli_kind_claude_streams_partial_text_deltas_and_parses_usage_and_errors() {
+    let dir = TempDir::new().unwrap();
+    let stream_script = write_executable_script(
+        dir.path(),
+        "mock_claude_stream.sh",
+        r#"#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"sess-claude-1","model":"claude-sonnet-4-6"}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_1"}}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Checking callers..."}}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello "}}}'
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"world!"}}}'
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"Hello world!"}],"usage":{"input_tokens":120,"output_tokens":45}}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"sess-claude-1","result":"Hello world!","usage":{"input_tokens":123,"output_tokens":46}}'
+"#,
+    );
+
+    let progress_events = Arc::new(Mutex::new(Vec::<String>::new()));
+    let delta_chunks = Arc::new(Mutex::new(Vec::<String>::new()));
+    let p_clone = Arc::clone(&progress_events);
+    let d_clone = Arc::clone(&delta_chunks);
+
+    let resp = CliPassthroughProvider::new(CliKind::Claude, &stream_script)
+        .complete_text_stream(
+            "SYS",
+            "USER",
+            Some(Arc::new(move |msg| p_clone.lock().unwrap().push(msg))),
+            Some(Arc::new(move |chunk| d_clone.lock().unwrap().push(chunk))),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.text, "Hello world!");
+    assert_eq!(resp.usage.input_tokens, Some(123));
+    assert_eq!(resp.usage.output_tokens, Some(46));
+    assert_eq!(resp.session_id.as_deref(), Some("sess-claude-1"));
+    assert_eq!(*delta_chunks.lock().unwrap(), vec!["Hello ", "world!"]);
+
+    let logs = progress_events.lock().unwrap().clone();
+    assert!(
+        logs.iter().any(|m| m.contains("claude session initialized")),
+        "expected init progress: {logs:?}"
+    );
+    assert!(
+        logs.iter().any(|m| m.contains("claude thinking")),
+        "expected thinking progress: {logs:?}"
+    );
+    assert!(
+        logs.iter().any(|m| m.contains("claude streaming response")),
+        "expected streaming progress: {logs:?}"
+    );
+    assert!(
+        logs.iter().any(|m| m.contains("tokens=123/46")),
+        "expected finish token progress: {logs:?}"
+    );
+
+    let err_script = write_executable_script(
+        dir.path(),
+        "mock_claude_err.sh",
+        r#"#!/bin/sh
+cat >/dev/null
+printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"rate limit exceeded"}'
+"#,
+    );
+    let err = CliPassthroughProvider::new(CliKind::Claude, &err_script)
+        .complete_text_stream("SYS", "USER", None, None)
+        .await
+        .unwrap_err();
+    match err {
+        AiError::CliFailed { stderr, .. } => {
+            assert!(stderr.contains("rate limit exceeded"), "{stderr}");
+        }
+        other => panic!("expected CliFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn agy_suffixed_model_omits_conflicting_effort_and_providers_map_effort() {
+    let dir = TempDir::new().expect("tempdir");
+    let args_file = dir.path().join("args.txt");
+    let agy_script = write_executable_script(
+        dir.path(),
+        "mock_agy_effort.sh",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\ncat >/dev/null\nprintf '%s\\n' '{{\"event\":\"result\",\"result\":{{\"status\":\"SUCCESS\",\"response\":\"{{\\\"ok\\\":true}}\"}}}}'\n",
+            args_file.display()
+        ),
+    );
+    let schema = json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]});
+
+    // 1. Suffixed agy model in complete_json_fast must NOT pass --effort low.
+    CliPassthroughProvider::new(CliKind::Agy, &agy_script)
+        .with_model(Some("gemini-helium-medium".to_string()))
+        .complete_json_fast("SYS", "USER", &schema, None)
+        .await
+        .expect("agy suffixed fast json");
+    let recorded = std::fs::read_to_string(&args_file).expect("read args");
+    assert!(recorded.contains("--model\ngemini-helium-medium\n"), "{recorded}");
+    assert!(!recorded.contains("--effort"), "must not conflict: {recorded}");
+
+    // 2. Non-suffixed agy model in complete_json_fast keeps --effort low.
+    CliPassthroughProvider::new(CliKind::Agy, &agy_script)
+        .with_model(Some("gemini-custom".to_string()))
+        .complete_json_fast("SYS", "USER", &schema, None)
+        .await
+        .expect("agy plain fast json");
+    let recorded = std::fs::read_to_string(&args_file).expect("read args");
+    assert!(recorded.contains("--effort\nlow\n"), "{recorded}");
+
+    // 3. Claude passes --effort high.
+    let claude_script = write_executable_script(
+        dir.path(),
+        "mock_claude_effort.sh",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\ncat >/dev/null\nprintf '%s\\n' '{{\"type\":\"result\",\"result\":\"ok\",\"is_error\":false}}'\n",
+            args_file.display()
+        ),
+    );
+    CliPassthroughProvider::new(CliKind::Claude, &claude_script)
+        .with_model(Some("sonnet".to_string()))
+        .with_effort(Some("high".to_string()))
+        .complete_text("SYS", "USER")
+        .await
+        .expect("claude effort");
+    let recorded = std::fs::read_to_string(&args_file).expect("read args");
+    assert!(recorded.contains("--effort\nhigh\n"), "{recorded}");
+
+    // 4. Codex passes -c model_reasoning_effort=high.
+    let codex_script = write_executable_script(
+        dir.path(),
+        "mock_codex_effort.sh",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\ncat >/dev/null\nprintf '%s\\n' 'ok'\n",
+            args_file.display()
+        ),
+    );
+    CliPassthroughProvider::new(CliKind::Codex, &codex_script)
+        .with_model(Some("o3".to_string()))
+        .with_effort(Some("high".to_string()))
+        .complete_text("SYS", "USER")
+        .await
+        .expect("codex effort");
+    let recorded = std::fs::read_to_string(&args_file).expect("read args");
+    assert!(
+        recorded.contains("-c\nmodel_reasoning_effort=high\n"),
+        "{recorded}"
     );
 }

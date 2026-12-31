@@ -17,10 +17,17 @@ import type {
   ExplainDepth,
   ExplainPayload,
   ExplainUiMode,
+  HydratedContextItem,
   WalkthroughResponse,
 } from "../../types/api";
 import { ElapsedTimer, TokenUsageBadge } from "../analysis/AnalysisProgressTree";
 import { Badge, Button, Input, SegmentedControl, Spinner, Textarea } from "../ui";
+import {
+  EffortPicker,
+  providerSupportsEffort,
+  splitEffortModel,
+  type EffortLevel,
+} from "../ui/EffortPicker";
 import {
   IconBook,
   IconBookmark,
@@ -28,8 +35,11 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconComment,
+  IconCpu,
+  IconCrosshair,
   IconExternalLink,
   IconFileSummary,
+  IconListOrdered,
   IconMaximize,
   IconPin,
   IconRefresh,
@@ -55,6 +65,7 @@ export interface ExplainRunOptions {
   question?: string;
   followUp?: string;
   refresh?: boolean;
+  hydratedContext?: HydratedContextItem[];
 }
 
 export interface AskChatTurn {
@@ -87,16 +98,21 @@ export interface ExplainDrawerProps {
   walkthroughData?: WalkthroughResponse | null;
   walkthroughLoading?: boolean;
   walkthroughError?: string | null;
-  walkthroughScope?: "full" | "diff";
-  onWalkthroughScopeChange?: (scope: "full" | "diff") => void;
+  walkthroughScope?: "full" | "diff" | "trace";
+  onWalkthroughScopeChange?: (scope: "full" | "diff" | "trace") => void;
   onSelectWalkthroughPanel?: () => void;
-  onRunWalkthrough?: (scope: "full" | "diff") => void;
+  onRunWalkthrough?: (scope: "full" | "diff" | "trace") => void;
   activeWalkthroughStepId?: string | null;
   onSelectWalkthroughStep?: (stepId: string) => void;
   onSelectWalkthroughRange?: (repoId: string, filePath: string, startLine: number, endLine: number) => void;
   depth?: ExplainDepth;
   onDepthChange?: (depth: ExplainDepth) => void;
+  runtimeProvider?: string;
+  runtimeModel?: string;
+  effort?: string | null;
+  onEffortChange?: (effort: string | null) => void;
   selection: ExplainSelectionContext | null;
+  contextPillsNode?: ReactNode;
   repoRoot?: string | null;
   mode: ExplainUiMode;
   loading: boolean;
@@ -183,7 +199,12 @@ export function ExplainDrawer({
   onSelectWalkthroughRange,
   depth = "guided",
   onDepthChange,
+  runtimeProvider,
+  runtimeModel,
+  effort = null,
+  onEffortChange,
   selection,
+  contextPillsNode,
   repoRoot,
   mode,
   loading,
@@ -457,6 +478,32 @@ export function ExplainDrawer({
   };
 
   const latestProgress = progressLogs.length > 0 ? progressLogs[progressLogs.length - 1] : null;
+  const modelSuffixEffort = runtimeModel ? splitEffortModel(runtimeModel).effort : null;
+  const compactEffortValue: EffortLevel = modelSuffixEffort
+    ? modelSuffixEffort
+    : (["auto", "low", "medium", "high"] as EffortLevel[]).includes(
+        (effort ?? "auto").toLowerCase() as EffortLevel
+      )
+    ? ((effort ?? "auto").toLowerCase() as EffortLevel)
+    : "auto";
+  const compactEffortControl =
+    onEffortChange && providerSupportsEffort(runtimeProvider) ? (
+      <span
+        title={
+          modelSuffixEffort
+            ? `Effort is set by model ID (${runtimeModel}) — change it in Settings`
+            : undefined
+        }
+      >
+        <EffortPicker
+          compact
+          disabled={Boolean(modelSuffixEffort)}
+          ariaLabel="Reasoning effort"
+          value={compactEffortValue}
+          onChange={(next) => onEffortChange(next === "auto" ? null : next)}
+        />
+      </span>
+    ) : null;
 
   const activeTargetPath =
     isSummaryView || isWalkthroughView
@@ -626,9 +673,9 @@ export function ExplainDrawer({
         </div>
       </div>
 
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-card)] px-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--hw-border)] bg-[var(--hw-subtle)] px-2 py-1.5">
         <div
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto whitespace-nowrap"
+          className="flex min-w-0 flex-1 items-center gap-1"
           role="group"
           aria-label="Explanation mode"
         >
@@ -639,15 +686,16 @@ export function ExplainDrawer({
               aria-pressed={isSummaryView}
               title="File Summary — Concise overview of this file change"
               onClick={onSelectSummaryPanel}
-              className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
+              className={`inline-flex h-7 flex-1 min-w-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition ${
                 isSummaryView
-                  ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
-                  : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+                  ? "border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-text)] shadow-2xs"
+                  : "border-transparent bg-transparent text-[var(--hw-text-secondary)] hover:bg-[var(--hw-card)]/60 hover:text-[var(--hw-text)]"
               }`}
             >
-              <span>Summary</span>
+              <IconFileSummary className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Summary</span>
               {summaryState?.summary && (
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
               )}
             </button>
           )}
@@ -658,51 +706,70 @@ export function ExplainDrawer({
               aria-pressed={isWalkthroughView}
               title="Walkthrough — Line-mapped step-by-step guide"
               onClick={onSelectWalkthroughPanel}
-              className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
+              className={`inline-flex h-7 flex-1 min-w-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition ${
                 isWalkthroughView
-                  ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
-                  : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+                  ? "border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-text)] shadow-2xs"
+                  : "border-transparent bg-transparent text-[var(--hw-text-secondary)] hover:bg-[var(--hw-card)]/60 hover:text-[var(--hw-text)]"
               }`}
             >
-              <span>Walkthrough</span>
+              <IconListOrdered className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Walkthrough</span>
               {walkthroughData && (
-                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
               )}
             </button>
           )}
-          {MODE_TABS.map((tab) => {
-            const active = !isSummaryView && !isWalkthroughView && !isUsagesView && mode === tab.mode;
-            const hasCached =
-              tab.mode === "ask" ? askTurns.length > 0 : availableModes?.includes(tab.mode) ?? false;
-            const shortLabel =
-              tab.mode === "auto"
-                ? "Explain"
-                : tab.mode === "example"
-                ? "Example"
-                : tab.mode === "interactive_html"
-                ? "Widget"
-                : tab.label;
+          {(() => {
+            const explainActive =
+              !isSummaryView && !isWalkthroughView && !isUsagesView && mode !== "ask";
+            const hasAnyExplainCached = Boolean(
+              availableModes?.some((m) => m !== "ask")
+            );
             return (
               <button
-                key={tab.mode}
                 type="button"
-                aria-label={tab.label}
-                aria-pressed={active}
-                title={`${tab.label} — ${tab.help}`}
-                onClick={() => onModeChange(tab.mode)}
-                className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
-                  active
-                    ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
-                    : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+                aria-label="Explain"
+                aria-pressed={explainActive}
+                title="Explain — Auto, Worked Example, Diagram, Widget, or Slides"
+                onClick={() => onModeChange(mode === "ask" ? "auto" : mode)}
+                className={`inline-flex h-7 flex-1 min-w-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition ${
+                  explainActive
+                    ? "border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-text)] shadow-2xs"
+                    : "border-transparent bg-transparent text-[var(--hw-text-secondary)] hover:bg-[var(--hw-card)]/60 hover:text-[var(--hw-text)]"
                 }`}
               >
-                <span>{shortLabel}</span>
-                {hasCached && (
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <IconCpu className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Explain</span>
+                {hasAnyExplainCached && (
+                  <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
                 )}
               </button>
             );
-          })}
+          })()}
+          {(() => {
+            const askActive =
+              !isSummaryView && !isWalkthroughView && !isUsagesView && mode === "ask";
+            return (
+              <button
+                type="button"
+                aria-label="Ask"
+                aria-pressed={askActive}
+                title="Ask — Interactive chat about this code"
+                onClick={() => onModeChange("ask")}
+                className={`inline-flex h-7 flex-1 min-w-0 items-center justify-center gap-1.5 rounded-md border px-2 text-[11.5px] font-medium transition ${
+                  askActive
+                    ? "border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-text)] shadow-2xs"
+                    : "border-transparent bg-transparent text-[var(--hw-text-secondary)] hover:bg-[var(--hw-card)]/60 hover:text-[var(--hw-text)]"
+                }`}
+              >
+                <IconComment className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Ask</span>
+                {askTurns.length > 0 && (
+                  <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                )}
+              </button>
+            );
+          })()}
           {usagesContent && onSelectUsagesPanel && (
             <button
               type="button"
@@ -710,13 +777,14 @@ export function ExplainDrawer({
               aria-pressed={isUsagesView}
               title="Docked symbol usages & references"
               onClick={onSelectUsagesPanel}
-              className={`inline-flex h-9 shrink-0 items-center gap-1 border-b-2 px-2 text-xs font-medium transition ${
+              className={`inline-flex h-7 flex-1 min-w-0 items-center justify-center gap-1 rounded-md border px-2 text-[11.5px] font-medium transition ${
                 isUsagesView
-                  ? "border-[var(--hw-accent)] text-[var(--hw-accent-text)]"
-                  : "border-transparent text-[var(--hw-muted)] hover:text-[var(--hw-text)]"
+                  ? "border-[var(--hw-border)] bg-[var(--hw-card)] text-[var(--hw-text)] shadow-2xs"
+                  : "border-transparent bg-transparent text-[var(--hw-text-secondary)] hover:bg-[var(--hw-card)]/60 hover:text-[var(--hw-text)]"
               }`}
             >
-              <span>Usages{usagesCount !== null ? ` (${usagesCount})` : ""}</span>
+              <IconCrosshair className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Usages{usagesCount !== null ? ` (${usagesCount})` : ""}</span>
             </button>
           )}
         </div>
@@ -834,6 +902,18 @@ export function ExplainDrawer({
                 >
                   Diff hunks
                 </button>
+                <button
+                  type="button"
+                  aria-pressed={walkthroughScope === "trace"}
+                  onClick={() => onWalkthroughScopeChange("trace")}
+                  className={`rounded px-2 py-0.5 font-medium transition ${
+                    walkthroughScope === "trace"
+                      ? "bg-[var(--hw-card)] text-[var(--hw-accent-text)] shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Trace flow
+                </button>
               </div>
             )}
             {walkSteps.length > 0 && (
@@ -893,6 +973,14 @@ export function ExplainDrawer({
 
             {!walkthroughLoading && walkthroughData && (
               <>
+                {walkthroughData.mermaid_sequence && (
+                  <pre
+                    data-testid="walkthrough-trace-sequence"
+                    className="overflow-x-auto rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-2.5 font-mono text-[10.5px] leading-relaxed text-[var(--hw-text-secondary)]"
+                  >
+                    {walkthroughData.mermaid_sequence}
+                  </pre>
+                )}
                 <div className="space-y-2">
                   {walkSteps.map((step, idx) => {
                     const active = activeWalkStep?.id === step.id || (!activeWalkStep && idx === 0);
@@ -928,7 +1016,7 @@ export function ExplainDrawer({
                             <span>{step.title}</span>
                           </span>
                           <span className="shrink-0 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                            L{step.start_line}–{step.end_line}
+                            {step.file_path ? `${splitPath(step.file_path).name}:` : ""}L{step.start_line}–{step.end_line}
                           </span>
                         </div>
                         <p className="mt-1.5 text-[11.5px] leading-relaxed text-slate-700">
@@ -1037,6 +1125,7 @@ export function ExplainDrawer({
             className="flex-1 space-y-2.5 overflow-y-auto p-3"
           >
             {snippetCard}
+            {contextPillsNode}
             {askTurns.length === 0 && (
               <div className="rounded-lg border border-dashed border-[var(--hw-border-strong)] bg-[var(--hw-card)] p-3 text-xs text-[var(--hw-muted)]">
                 Ask anything about this code — e.g.{" "}
@@ -1198,7 +1287,7 @@ export function ExplainDrawer({
           </form>
           <div
             data-testid="ask-session-bar"
-            className="flex h-[26px] shrink-0 items-center justify-between gap-2 border-t border-[var(--hw-border)] bg-[var(--hw-subtle)] px-3 font-mono text-[10.5px] text-[var(--hw-muted)]"
+            className="flex min-h-[30px] shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[var(--hw-border)] bg-[var(--hw-subtle)] px-3 py-1 font-mono text-[10.5px] text-[var(--hw-muted)]"
           >
             <div className="flex min-w-0 items-center gap-2">
               {askSessionActive ? (
@@ -1214,7 +1303,8 @@ export function ExplainDrawer({
                 <span>{pinned ? "Pinned" : "Auto-sync ON"}</span>
               )}
             </div>
-            <div className="shrink-0">
+            <div className="flex shrink-0 items-center gap-2">
+              {compactEffortControl}
               {askTotals ? (
                 <TokenUsageBadge testId="ask-total-token-usage" usage={askTotals} />
               ) : (
@@ -1225,7 +1315,42 @@ export function ExplainDrawer({
         </div>
       ) : (
         <div className="flex-1 space-y-3 overflow-y-auto bg-[var(--hw-canvas)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SegmentedControl<ExplainUiMode>
+              size="xs"
+              ariaLabel="Explanation format"
+              value={mode}
+              onChange={(nextMode) => onModeChange(nextMode)}
+              options={MODE_TABS.filter((tab) => tab.mode !== "ask").map((tab) => ({
+                value: tab.mode,
+                ariaLabel: tab.label,
+                title: `${tab.label} — ${tab.help}`,
+                label: (
+                  <span className="inline-flex items-center gap-1">
+                    <span>
+                      {tab.mode === "auto"
+                        ? "Auto"
+                        : tab.mode === "example"
+                        ? "Example"
+                        : tab.mode === "interactive_html"
+                        ? "Widget"
+                        : tab.label}
+                    </span>
+                    {availableModes?.includes(tab.mode) && (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                      />
+                    )}
+                  </span>
+                ),
+              }))}
+            />
+            {compactEffortControl}
+          </div>
+
           {snippetCard}
+          {contextPillsNode}
 
           {!loading && !error && !payload && (
             <div className="rounded-md border border-slate-200 bg-white p-4 text-xs text-slate-600">

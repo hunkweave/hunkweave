@@ -37,11 +37,32 @@ export interface IdeSourceTarget {
   column: number;
 }
 
+export type IdeSymbolKind =
+  | "function"
+  | "method"
+  | "struct"
+  | "class"
+  | "interface"
+  | "trait"
+  | "enum"
+  | "type"
+  | "field"
+  | "variable"
+  | "constant"
+  | "module"
+  | "macro"
+  | "other";
+
+export type IdeDiagnosticTag = "unnecessary" | "deprecated";
+
 export interface IdeHoverResponse {
   signature?: string | null;
   docsHtml?: string | null;
   docsMarkdown?: string | null;
   symbolName?: string | null;
+  symbolKind?: IdeSymbolKind | null;
+  isAtDefinition?: boolean;
+  hasDefinition?: boolean;
   externalUrls?: string[];
   sourceTarget?: IdeSourceTarget | null;
   indexing?: boolean;
@@ -70,6 +91,7 @@ export interface IdeDiagnostic {
   severity: "error" | "warning" | "info";
   message: string;
   source?: string | null;
+  tags?: IdeDiagnosticTag[];
 }
 
 export interface IdeDiagnosticsResponse {

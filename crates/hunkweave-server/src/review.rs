@@ -47,6 +47,7 @@ pub struct Review {
     pub strategy: RwLock<StrategyKind>,
     pub active_provider_name: RwLock<String>,
     pub active_model_name: RwLock<Option<String>>,
+    pub active_effort: RwLock<Option<String>>,
     pub base_config: Config,
     /// Active built-in prompt overrides synced from `AppState`.
     pub prompt_overrides: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
@@ -97,6 +98,7 @@ impl Review {
             strategy: RwLock::new(strategy),
             active_provider_name: RwLock::new(active_provider_name),
             active_model_name: RwLock::new(base_config.default_model.clone()),
+            active_effort: RwLock::new(base_config.default_effort.clone()),
             editor_uri_template: base_config.editor_uri_template.clone(),
             prompt_overrides: std::sync::RwLock::new(base_config.prompts.clone()),
             base_config,
@@ -176,6 +178,7 @@ impl Review {
         *self.provider.write().await = other.provider.read().await.clone();
         *self.active_provider_name.write().await = other.active_provider_name.read().await.clone();
         *self.active_model_name.write().await = other.active_model_name.read().await.clone();
+        *self.active_effort.write().await = other.active_effort.read().await.clone();
     }
 
     /// A consistent snapshot of the diff; cheap to clone.

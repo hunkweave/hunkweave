@@ -37,9 +37,9 @@ pub use launch::{
 };
 pub use prs::{PrBody, PrPreview, list_open_prs, lookup_pr};
 pub use repos::{
-    ForgetResponse, PathBody, RepoDetail, RepoScopeBody, RepoSummary, add_repo,
-    canonical_spec_paths, canonical_spec_paths_with_globs, forget_repo, inspect_repo, list_repos,
-    preview_repo, summarize_each,
+    ForgetResponse, PathBody, RepoCommitsBody, RepoDetail, RepoScopeBody, RepoSummary, add_repo,
+    canonical_spec_paths, canonical_spec_paths_with_globs, forget_repo, inspect_repo,
+    list_repo_commits, list_repos, preview_repo, summarize_each,
 };
 
 pub const INSPECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -66,6 +66,8 @@ pub struct StartOptions {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exclude_globs: Vec<String>,
 }
@@ -102,6 +104,8 @@ pub struct AnalysisChoice {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

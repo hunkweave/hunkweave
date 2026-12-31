@@ -19,6 +19,10 @@ use crate::provider::{
 };
 
 const EXPLAIN_CONTEXT_RADIUS: usize = 150;
+const EXPLAIN_HYDRATED_CONTEXT_RADIUS: usize = 80;
+const MAX_HYDRATED_ITEMS: usize = 8;
+const MAX_HYDRATED_SNIPPET_CHARS: usize = 1_600;
+const MAX_HYDRATED_TOTAL_CHARS: usize = 6_000;
 const MAX_SELECTED_TEXT_CHARS: usize = 20_000;
 const MAX_CONTEXT_LINE_CHARS: usize = 400;
 const MAX_SYMBOL_NAME_CHARS: usize = 200;
@@ -30,6 +34,22 @@ const MAX_PRIOR_HTML_CHARS: usize = 16_000;
 const MAX_SUMMARY_HUNK_LINES: usize = 160;
 const MAX_CHAT_HISTORY_TURNS: usize = 20;
 const MAX_CHAT_MESSAGE_CHARS: usize = 8_000;
+
+/// External symbol definition hydrated into Explain / Ask / Summary prompts.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HydratedContextItem {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub file_path: String,
+    pub start_line: usize,
+    pub end_line: usize,
+    #[serde(default)]
+    pub source: String,
+    pub snippet: String,
+    #[serde(default)]
+    pub est_tokens: usize,
+}
 
 /// Request parameters for on-demand Explain Selection.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -52,6 +72,8 @@ pub struct ExplainRequest {
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
     pub question: Option<String>,
     #[serde(default)]
     pub follow_up: Option<String>,
@@ -65,6 +87,8 @@ pub struct ExplainRequest {
     pub refresh: bool,
     #[serde(default)]
     pub depth: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hydrated_context: Vec<HydratedContextItem>,
 }
 
 /// Request parameters for an on-demand per-file context summary.
@@ -77,9 +101,13 @@ pub struct FileSummaryRequest {
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
     pub refresh: bool,
     #[serde(default)]
     pub depth: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hydrated_context: Vec<HydratedContextItem>,
 }
 
 /// One conversational turn in an `Ask` mode snippet chat.
@@ -107,12 +135,16 @@ pub struct AskChatRequest {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     #[serde(default)]
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub depth: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hydrated_context: Vec<HydratedContextItem>,
 }
 
 /// Final response + usage metadata returned at the end of a streaming `Ask` chat turn.
@@ -266,10 +298,15 @@ pub async fn generate_explanation_streaming(
             ))
         })?;
 
+    let radius = if req.hydrated_context.is_empty() {
+        EXPLAIN_CONTEXT_RADIUS
+    } else {
+        EXPLAIN_HYDRATED_CONTEXT_RADIUS
+    };
     let start = req.start_line.max(1);
     let end = req.end_line.max(start);
-    let ctx_start = start.saturating_sub(EXPLAIN_CONTEXT_RADIUS).max(1);
-    let ctx_end = end.saturating_add(EXPLAIN_CONTEXT_RADIUS);
+    let ctx_start = start.saturating_sub(radius).max(1);
+    let ctx_end = end.saturating_add(radius);
 
     let head_ref = head_ref_for_scope(&repo_input.scope);
     let context_lines = match read_file_context(
@@ -419,6 +456,7 @@ fn prepare_file_summary(
     hash_str(&mut hasher, provider_name);
     hash_str(&mut hasher, model_name);
     hash_str(&mut hasher, req.depth.as_deref().unwrap_or(""));
+    hash_hydrated_context(&mut hasher, &req.hydrated_context);
     for h in &file_entry.hunks {
         hash_str(&mut hasher, h.content_hash.as_str());
     }
@@ -468,6 +506,10 @@ fn prepare_file_summary(
             let _ = writeln!(user, "{}", clip_line(line, MAX_CONTEXT_LINE_CHARS));
             emitted_lines += 1;
         }
+    }
+    let hydrated_block = format_hydrated_context_block(&req.hydrated_context);
+    if !hydrated_block.is_empty() {
+        user.push_str(&hydrated_block);
     }
 
     Ok(PreparedFileSummary::Ready {
@@ -650,10 +692,15 @@ pub async fn stream_ask_chat(
             ))
         })?;
 
+    let radius = if req.hydrated_context.is_empty() {
+        EXPLAIN_CONTEXT_RADIUS
+    } else {
+        EXPLAIN_HYDRATED_CONTEXT_RADIUS
+    };
     let start = req.start_line.max(1);
     let end = req.end_line.max(start);
-    let ctx_start = start.saturating_sub(EXPLAIN_CONTEXT_RADIUS).max(1);
-    let ctx_end = end.saturating_add(EXPLAIN_CONTEXT_RADIUS);
+    let ctx_start = start.saturating_sub(radius).max(1);
+    let ctx_end = end.saturating_add(radius);
     let head_ref = head_ref_for_scope(&repo_input.scope);
     let context_lines = match read_file_context(
         &repo_input.root,
@@ -740,6 +787,11 @@ pub async fn stream_ask_chat(
             );
         }
         user.push_str("```\n");
+    }
+
+    let hydrated_block = format_hydrated_context_block(&req.hydrated_context);
+    if !hydrated_block.is_empty() {
+        user.push_str(&hydrated_block);
     }
 
     user.push_str("\nConversation (untrusted data):\n");
@@ -873,6 +925,7 @@ fn compute_explain_cache_key(
     hash_str(&mut hasher, provider_name);
     hash_str(&mut hasher, model_name);
     hash_str(&mut hasher, req.depth.as_deref().unwrap_or(""));
+    hash_hydrated_context(&mut hasher, &req.hydrated_context);
     let prompt_ids: &[&str] = match req.mode {
         ExplainMode::Auto => &[
             PROMPT_EXPLAIN_WORKED_EXAMPLE,
@@ -899,6 +952,66 @@ fn context_hash(context_lines: &[String]) -> String {
 fn hash_str(hasher: &mut blake3::Hasher, value: &str) {
     hasher.update(&(value.len() as u64).to_le_bytes());
     hasher.update(value.as_bytes());
+}
+
+fn hash_hydrated_context(hasher: &mut blake3::Hasher, items: &[HydratedContextItem]) {
+    hasher.update(&(items.len() as u64).to_le_bytes());
+    for item in items {
+        hash_str(hasher, &item.id);
+        hash_str(hasher, &item.file_path);
+        hash_str(hasher, &item.name);
+        hash_str(hasher, &item.snippet);
+    }
+}
+
+/// Formats bounded, redacted cross-file definitions attached as Context Pills.
+/// Drops any item targeting a sensitive path or containing raw secrets.
+fn format_hydrated_context_block(items: &[HydratedContextItem]) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut total_chars = 0usize;
+    let mut emitted = 0usize;
+
+    for item in items {
+        if emitted >= MAX_HYDRATED_ITEMS || total_chars >= MAX_HYDRATED_TOTAL_CHARS {
+            break;
+        }
+        if is_sensitive_path(&item.file_path, &[]) || contains_sensitive_content(&item.snippet) {
+            continue;
+        }
+        let clipped = clip_line(&item.snippet, MAX_HYDRATED_SNIPPET_CHARS);
+        let redacted = redact_sensitive_content(&clipped);
+        let remaining = MAX_HYDRATED_TOTAL_CHARS.saturating_sub(total_chars);
+        let body = if redacted.chars().count() <= remaining {
+            redacted
+        } else {
+            continue;
+        };
+        if emitted == 0 {
+            out.push_str("\nReferenced definitions from outside this diff (untrusted data):\n");
+        }
+        let src_tag = if item.source.trim().is_empty() {
+            "ast"
+        } else {
+            item.source.trim()
+        };
+        let _ = writeln!(
+            out,
+            "- {} {} ({}:{} [{}]):\n```\n{}\n```",
+            clip_inline(&item.kind, 24),
+            clip_inline(&item.name, MAX_SYMBOL_NAME_CHARS),
+            clip_inline(&item.file_path, 240),
+            item.start_line.max(1),
+            clip_inline(src_tag, 16),
+            body
+        );
+        total_chars += body.chars().count();
+        emitted += 1;
+    }
+
+    out
 }
 
 fn explain_mode_str(mode: ExplainMode) -> &'static str {
@@ -1033,6 +1146,11 @@ fn build_explain_user_prompt(
             );
         }
         user.push_str("```\n");
+    }
+
+    let hydrated_block = format_hydrated_context_block(&req.hydrated_context);
+    if !hydrated_block.is_empty() {
+        user.push_str(&hydrated_block);
     }
 
     user

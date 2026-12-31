@@ -175,7 +175,7 @@ export function ChapterSidebar({
 
     const { key, file, hunks } = node.item;
     const fileReviewed = hunks.filter((h) => reviewedHashes.has(h.content_hash)).length;
-    const fileDone = fileReviewed === hunks.length;
+    const fileDone = hunks.length > 0 && fileReviewed === hunks.length;
     const noteCount = notesByFileKey.get(key) ?? 0;
     const current = key === activeFileKey;
 

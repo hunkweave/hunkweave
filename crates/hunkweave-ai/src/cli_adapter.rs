@@ -173,6 +173,7 @@ pub struct CliPassthroughProvider {
     cli_kind: CliKind,
     bin: PathBuf,
     model: Option<String>,
+    effort: Option<String>,
     timeout: Duration,
     session_pool: Option<Arc<AgySessionPool>>,
 }
@@ -183,6 +184,7 @@ impl std::fmt::Debug for CliPassthroughProvider {
             .field("cli_kind", &self.cli_kind)
             .field("bin", &self.bin)
             .field("model", &self.model)
+            .field("effort", &self.effort)
             .field("timeout", &self.timeout)
             .field("has_session_pool", &self.session_pool.is_some())
             .finish()
@@ -196,6 +198,7 @@ impl CliPassthroughProvider {
             cli_kind,
             bin: bin.into(),
             model: None,
+            effort: None,
             timeout: Duration::from_secs(DEFAULT_CLI_TIMEOUT_SECS),
             session_pool: None,
         }
@@ -215,6 +218,12 @@ impl CliPassthroughProvider {
         self
     }
 
+    /// Sets an optional reasoning effort level (`low`, `medium`, `high`, `xhigh`).
+    pub fn with_effort(mut self, effort: Option<String>) -> Self {
+        self.effort = crate::models::normalize_effort(effort.as_deref());
+        self
+    }
+
     /// Overrides the per-call subprocess execution timeout.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout.max(Duration::from_millis(1));
@@ -228,10 +237,14 @@ impl CliPassthroughProvider {
     ) -> Vec<String> {
         let mut args = match self.cli_kind {
             // No tools, MCP servers, skills, settings files (hooks) or saved session.
+            // Use `stream-json --verbose --include-partial-messages` so token deltas and
+            // thinking updates stream live instead of blocking until the full turn completes.
             CliKind::Claude => [
                 "-p",
                 "--output-format",
-                "text",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -289,11 +302,34 @@ impl CliPassthroughProvider {
                 }
             }
         }
-        if let Some(effort) = effort_override
-            && self.cli_kind == CliKind::Agy
-        {
-            args.push("--effort".to_string());
-            args.push(effort.to_string());
+        let effective_effort =
+            crate::models::normalize_effort(effort_override.or(self.effort.as_deref()));
+        let model_has_effort = self
+            .model
+            .as_deref()
+            .is_some_and(crate::models::model_has_effort_suffix);
+        if let Some(effort) = effective_effort.as_deref() {
+            match self.cli_kind {
+                CliKind::Agy => {
+                    // Never pass --effort alongside an effort-suffixed agy model ID (e.g. gemini-helium-medium).
+                    if !model_has_effort {
+                        args.push("--effort".to_string());
+                        args.push(effort.to_string());
+                    }
+                }
+                CliKind::Claude => {
+                    let mapped = if effort == "xhigh" { "high" } else { effort };
+                    args.push("--effort".to_string());
+                    args.push(mapped.to_string());
+                }
+                CliKind::Codex => {
+                    let mapped = if effort == "xhigh" { "high" } else { effort };
+                    let dash_idx = args.len().saturating_sub(1);
+                    args.insert(dash_idx, "-c".to_string());
+                    args.insert(dash_idx + 1, format!("model_reasoning_effort={mapped}"));
+                }
+                CliKind::Copilot => {}
+            }
         }
         if let Some(session_id) = resume_session_id
             && self.cli_kind == CliKind::Agy
@@ -403,6 +439,7 @@ impl CliPassthroughProvider {
 
         let (auth_tx, auth_rx) = tokio::sync::oneshot::channel::<String>();
         let auth_tx = Arc::new(std::sync::Mutex::new(Some(auth_tx)));
+        let auth_tx_stdout = Arc::clone(&auth_tx);
         let auth_tx_stderr = Arc::clone(&auth_tx);
 
         let io_fut = async move {
@@ -558,6 +595,203 @@ impl CliPassthroughProvider {
                                         );
                                     }
                                     _ => {}
+                                }
+                            }
+                        } else if cli_kind == CliKind::Claude {
+                            let parsed_ev =
+                                serde_json::from_str::<Value>(line.trim()).ok().filter(|obj| {
+                                    matches!(
+                                        obj.get("type").and_then(Value::as_str),
+                                        Some(
+                                            "system"
+                                                | "stream_event"
+                                                | "assistant"
+                                                | "result"
+                                                | "error"
+                                        )
+                                    )
+                                });
+                            if let Some(obj) = parsed_ev {
+                                match obj.get("type").and_then(Value::as_str) {
+                                    Some("system") => {
+                                        if obj.get("subtype").and_then(Value::as_str)
+                                            == Some("init")
+                                        {
+                                            let model_note = obj
+                                                .get("model")
+                                                .and_then(Value::as_str)
+                                                .map(|m| format!(" (model={m})"))
+                                                .unwrap_or_default();
+                                            let msg =
+                                                format!("claude session initialized{model_note}");
+                                            last_step_msg = msg.clone();
+                                            emit_progress(
+                                                &progress_stdout,
+                                                &activity_stdout,
+                                                msg,
+                                            );
+                                        }
+                                    }
+                                    Some("stream_event") => {
+                                        let ev = obj.get("event").unwrap_or(&obj);
+                                        match ev.get("type").and_then(Value::as_str) {
+                                            Some("message_start") => {
+                                                let msg = "claude generating response…".to_string();
+                                                if msg != last_step_msg {
+                                                    last_step_msg = msg.clone();
+                                                    emit_progress(
+                                                        &progress_stdout,
+                                                        &activity_stdout,
+                                                        msg,
+                                                    );
+                                                }
+                                            }
+                                            Some("content_block_delta") => {
+                                                let delta = ev.get("delta").unwrap_or(ev);
+                                                match delta.get("type").and_then(Value::as_str) {
+                                                    Some("text_delta") => {
+                                                        let delta_text = delta
+                                                            .get("text")
+                                                            .and_then(Value::as_str);
+                                                        if let (Some(cb), Some(text)) =
+                                                            (&delta_stdout, delta_text)
+                                                            && !text.is_empty()
+                                                        {
+                                                            cb(text.to_string());
+                                                        }
+                                                        let delta_len =
+                                                            delta_text.map_or(0, str::len);
+                                                        streamed_chars = streamed_chars
+                                                            .saturating_add(delta_len);
+                                                        let first_chunk = delta_len > 0
+                                                            && last_reported_chars == 0;
+                                                        let enough_chars = streamed_chars
+                                                            .saturating_sub(last_reported_chars)
+                                                            >= 400;
+                                                        let enough_time = last_delta_emit.elapsed()
+                                                            >= Duration::from_millis(1500);
+                                                        if streamed_chars > 0
+                                                            && (first_chunk
+                                                                || enough_chars
+                                                                || enough_time)
+                                                        {
+                                                            last_reported_chars = streamed_chars;
+                                                            last_delta_emit = Instant::now();
+                                                            let msg = format!(
+                                                                "claude streaming response ({streamed_chars} chars)…"
+                                                            );
+                                                            last_step_msg = msg.clone();
+                                                            emit_progress(
+                                                                &progress_stdout,
+                                                                &activity_stdout,
+                                                                msg,
+                                                            );
+                                                        }
+                                                    }
+                                                    Some("thinking_delta")
+                                                        if last_delta_emit.elapsed()
+                                                            >= Duration::from_millis(1500) =>
+                                                    {
+                                                        last_delta_emit = Instant::now();
+                                                        let msg = "claude thinking…".to_string();
+                                                        last_step_msg = msg.clone();
+                                                        emit_progress(
+                                                            &progress_stdout,
+                                                            &activity_stdout,
+                                                            msg,
+                                                        );
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                    Some("assistant") => {
+                                        if streamed_chars == 0
+                                            && last_delta_emit.elapsed()
+                                                >= Duration::from_millis(1500)
+                                        {
+                                            last_delta_emit = Instant::now();
+                                            let msg = "claude receiving response…".to_string();
+                                            last_step_msg = msg.clone();
+                                            emit_progress(
+                                                &progress_stdout,
+                                                &activity_stdout,
+                                                msg,
+                                            );
+                                        }
+                                    }
+                                    Some("result") => {
+                                        let is_err = obj
+                                            .get("is_error")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false)
+                                            || obj
+                                                .get("subtype")
+                                                .and_then(Value::as_str)
+                                                .is_some_and(|s| s.starts_with("error"));
+                                        if is_err
+                                            && let Some(msg) = value_as_message(obj.get("result"))
+                                                .or_else(|| value_as_message(obj.get("error")))
+                                            && detect_auth_required_line(&msg)
+                                            && let Some(tx) = auth_tx_stdout
+                                                .lock()
+                                                .ok()
+                                                .and_then(|mut g| g.take())
+                                        {
+                                            let _ = tx.send(msg);
+                                        }
+                                        let usage = obj.get("usage");
+                                        let in_tok = usage
+                                            .and_then(|u| u.get("input_tokens"))
+                                            .and_then(Value::as_u64)
+                                            .map(|v| v.to_string())
+                                            .unwrap_or_else(|| "?".to_string());
+                                        let out_tok = usage
+                                            .and_then(|u| u.get("output_tokens"))
+                                            .and_then(Value::as_u64)
+                                            .map(|v| v.to_string())
+                                            .unwrap_or_else(|| "?".to_string());
+                                        emit_progress(
+                                            &progress_stdout,
+                                            &activity_stdout,
+                                            format!(
+                                                "claude finished (tokens={in_tok}/{out_tok})"
+                                            ),
+                                        );
+                                    }
+                                    Some("error") => {
+                                        if let Some(msg) = value_as_message(obj.get("error"))
+                                            .or_else(|| value_as_message(obj.get("message")))
+                                            && detect_auth_required_line(&msg)
+                                            && let Some(tx) = auth_tx_stdout
+                                                .lock()
+                                                .ok()
+                                                .and_then(|mut g| g.take())
+                                        {
+                                            let _ = tx.send(msg);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            } else {
+                                if let Some(cb) = &delta_stdout {
+                                    cb(format!("{line}\n"));
+                                }
+                                stdout_bytes = stdout_bytes.saturating_add(line.len() + 1);
+                                if stdout_bytes.saturating_sub(last_raw_bytes) >= 512
+                                    || last_raw_emit.elapsed() >= Duration::from_secs(1)
+                                {
+                                    last_raw_bytes = stdout_bytes;
+                                    last_raw_emit = Instant::now();
+                                    emit_progress(
+                                        &progress_stdout,
+                                        &activity_stdout,
+                                        format!(
+                                            "{cli_name} receiving output ({stdout_bytes} bytes)…"
+                                        ),
+                                    );
                                 }
                             }
                         } else {
@@ -726,6 +960,23 @@ impl CliPassthroughProvider {
             });
         }
 
+        if self.cli_kind == CliKind::Claude
+            && let Some(parsed) = parse_claude_stream_json_output(
+                &stdout,
+                &self.bin.display().to_string(),
+            )?
+        {
+            return Ok(AiTextResponse {
+                text: parsed.text,
+                usage: AiUsage {
+                    input_tokens: parsed.input_tokens,
+                    output_tokens: parsed.output_tokens,
+                    prompt_bytes,
+                },
+                session_id: parsed.session_id,
+            });
+        }
+
         Ok(AiTextResponse {
             text: stdout,
             usage: AiUsage {
@@ -785,6 +1036,171 @@ struct AgyParsedOutput {
     input_tokens: Option<u64>,
     output_tokens: Option<u64>,
     session_id: Option<String>,
+}
+
+fn parse_claude_stream_json_output(
+    stdout: &str,
+    command: &str,
+) -> Result<Option<AgyParsedOutput>, AiError> {
+    let mut saw_claude_event = false;
+    let mut result_response: Option<String> = None;
+    let mut delta_buf = String::new();
+    let mut assistant_text = String::new();
+    let mut input_tokens: Option<u64> = None;
+    let mut output_tokens: Option<u64> = None;
+    let mut session_id: Option<String> = None;
+    let mut error_msg: Option<String> = None;
+
+    for raw_line in stdout.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(obj) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(event_type) = obj.get("type").and_then(Value::as_str) else {
+            continue;
+        };
+        if !matches!(
+            event_type,
+            "system" | "stream_event" | "assistant" | "result" | "error"
+        ) {
+            continue;
+        }
+        saw_claude_event = true;
+
+        match event_type {
+            "system" => {
+                if session_id.is_none() {
+                    session_id = extract_valid_session_id([obj.get("session_id")]);
+                }
+            }
+            "stream_event" => {
+                let ev = obj.get("event").unwrap_or(&obj);
+                if ev.get("type").and_then(Value::as_str) == Some("content_block_delta") {
+                    let delta = ev.get("delta").unwrap_or(ev);
+                    if delta.get("type").and_then(Value::as_str) == Some("text_delta")
+                        && let Some(text) = delta.get("text").and_then(Value::as_str)
+                    {
+                        delta_buf.push_str(text);
+                    }
+                }
+            }
+            "assistant" => {
+                if let Some(msg) = obj.get("message") {
+                    if let Some(content) = msg.get("content").and_then(Value::as_array) {
+                        for block in content {
+                            if block.get("type").and_then(Value::as_str) == Some("text")
+                                && let Some(text) = block.get("text").and_then(Value::as_str)
+                            {
+                                assistant_text.push_str(text);
+                            }
+                        }
+                    }
+                    if let Some(usage) = msg.get("usage") {
+                        if input_tokens.is_none() {
+                            input_tokens = usage.get("input_tokens").and_then(Value::as_u64);
+                        }
+                        if output_tokens.is_none() {
+                            output_tokens = usage.get("output_tokens").and_then(Value::as_u64);
+                        }
+                    }
+                }
+            }
+            "result" => {
+                if session_id.is_none() {
+                    session_id = extract_valid_session_id([obj.get("session_id")]);
+                }
+                let is_err = obj
+                    .get("is_error")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || obj
+                        .get("subtype")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.starts_with("error"));
+                if is_err {
+                    let err_detail = value_as_message(obj.get("result"))
+                        .or_else(|| value_as_message(obj.get("error")))
+                        .or_else(|| value_as_message(obj.get("message")))
+                        .unwrap_or_else(|| "claude result reported an error".to_string());
+                    if detect_auth_required_line(&err_detail) {
+                        return Err(AiError::AuthRequired {
+                            provider: CliKind::Claude.as_str().to_string(),
+                            login_command: CliKind::Claude.login_command().to_string(),
+                            detail: err_detail,
+                        });
+                    }
+                    return Err(AiError::CliFailed {
+                        command: command.to_string(),
+                        status: Some(0),
+                        stderr: err_detail,
+                    });
+                }
+                if let Some(resp) = obj.get("result").and_then(Value::as_str)
+                    && !resp.is_empty()
+                {
+                    result_response = Some(resp.to_string());
+                }
+                if let Some(usage) = obj.get("usage") {
+                    if let Some(tok) = usage.get("input_tokens").and_then(Value::as_u64) {
+                        input_tokens = Some(tok);
+                    }
+                    if let Some(tok) = usage.get("output_tokens").and_then(Value::as_u64) {
+                        output_tokens = Some(tok);
+                    }
+                }
+            }
+            "error" => {
+                error_msg = value_as_message(obj.get("error"))
+                    .or_else(|| value_as_message(obj.get("message")));
+            }
+            _ => {}
+        }
+    }
+
+    if !saw_claude_event {
+        return Ok(None);
+    }
+
+    if let Some(text) = result_response {
+        return Ok(Some(AgyParsedOutput {
+            text,
+            input_tokens,
+            output_tokens,
+            session_id,
+        }));
+    }
+    if !delta_buf.is_empty() {
+        return Ok(Some(AgyParsedOutput {
+            text: delta_buf,
+            input_tokens,
+            output_tokens,
+            session_id,
+        }));
+    }
+    if !assistant_text.is_empty() {
+        return Ok(Some(AgyParsedOutput {
+            text: assistant_text,
+            input_tokens,
+            output_tokens,
+            session_id,
+        }));
+    }
+    if let Some(msg) = error_msg {
+        return Err(AiError::CliFailed {
+            command: command.to_string(),
+            status: Some(0),
+            stderr: msg,
+        });
+    }
+    Ok(Some(AgyParsedOutput {
+        text: String::new(),
+        input_tokens,
+        output_tokens,
+        session_id,
+    }))
 }
 
 fn parse_agy_stream_json_output(
@@ -993,7 +1409,13 @@ impl AiProvider for CliPassthroughProvider {
         json_schema: &Value,
         on_progress: Option<ProgressCallback>,
     ) -> Result<AiJsonResponse, AiError> {
-        let effort = (self.cli_kind == CliKind::Agy).then_some("low");
+        let effort = (self.cli_kind == CliKind::Agy
+            && self.effort.is_none()
+            && !self
+                .model
+                .as_deref()
+                .is_some_and(crate::models::model_has_effort_suffix))
+        .then_some("low");
         let (sys, usr) = build_json_prompts(system, user, json_schema);
         let initial = self
             .run_prompt(&sys, &usr, effort, None, on_progress.clone(), None)
@@ -1113,6 +1535,7 @@ mod tests {
             cli_kind: CliKind::Claude,
             bin: script,
             model: None,
+            effort: None,
             timeout: Duration::from_secs(10),
             session_pool: None,
         };

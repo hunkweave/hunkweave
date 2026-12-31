@@ -33,6 +33,8 @@ pub struct SessionResponse {
     pub active_provider: String,
     #[serde(default)]
     pub active_model: Option<String>,
+    #[serde(default)]
+    pub active_effort: Option<String>,
     pub review_id: String,
     pub verification_parent: Option<ReviewVersionLink>,
     pub verification_versions: Vec<ReviewVersionLink>,
@@ -98,7 +100,9 @@ pub struct RerunResponse {
 pub async fn get_session(ReopenCtx(review): ReopenCtx) -> Result<Json<SessionResponse>, ApiError> {
     let data = review.data();
     let all_hashes = collect_all_content_hashes(&data.ledger);
-    let reviewed_set = review.store.load_reviewed_hashes(&all_hashes)?;
+    let reviewed_set = review
+        .store
+        .load_reviewed_hashes_for_session(&review.id, &all_hashes)?;
     let loaded_notes = review
         .store
         .load_notes_for_session(&review.id, &data.ledger)?;
@@ -142,6 +146,7 @@ pub async fn get_session(ReopenCtx(review): ReopenCtx) -> Result<Json<SessionRes
         active_strategy: review.strategy.read().await.to_string(),
         active_provider: review.active_provider_name.read().await.clone(),
         active_model: review.active_model_name.read().await.clone(),
+        active_effort: review.active_effort.read().await.clone(),
         review_id: review.id.clone(),
         verification_parent,
         verification_versions,
@@ -161,7 +166,7 @@ pub(crate) fn record_progress(review: &Review) {
     let hashes = collect_all_content_hashes(&data.ledger);
     let loaded = review
         .store
-        .load_reviewed_hashes(&hashes)
+        .load_reviewed_hashes_for_session(&review.id, &hashes)
         .and_then(|reviewed| {
             let notes = review
                 .store
@@ -394,6 +399,28 @@ pub async fn rerun_analysis(
         Some(next) => next.clone(),
         None => review.active_model_name.read().await.clone(),
     };
+    let requested_effort = opts.effort.as_deref().map(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("auto")
+            || trimmed.eq_ignore_ascii_case("default")
+        {
+            None
+        } else {
+            hunkweave_ai::normalize_effort(Some(trimmed))
+        }
+    });
+    if let Some(raw) = opts.effort.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        && !hunkweave_ai::is_valid_effort(raw)
+    {
+        return Err(ApiError::bad_request(format!(
+            "invalid effort level: {raw}"
+        )));
+    }
+    let effective_effort = match &requested_effort {
+        Some(next) => next.clone(),
+        None => review.active_effort.read().await.clone(),
+    };
     let requested_provider = opts
         .provider
         .as_deref()
@@ -401,6 +428,8 @@ pub async fn rerun_analysis(
         .filter(|s| !s.is_empty());
 
     // Resolve everything fallible before touching shared state.
+    let mut provider_cfg = state.base_config.clone();
+    provider_cfg.default_effort = effective_effort.clone();
     let mut next_provider: Option<(Option<Arc<dyn AiProvider>>, String)> = None;
     if let Some(provider_str) = requested_provider {
         if provider_str.eq_ignore_ascii_case("none") {
@@ -408,16 +437,16 @@ pub async fn rerun_analysis(
         } else {
             let choice = ProviderChoice::from_str(provider_str)?;
             let resolved = state
-                .resolve_provider(choice, effective_model.as_deref())
+                .resolve_provider_with_config(choice, effective_model.as_deref(), &provider_cfg)
                 .await?;
             let name = resolved.name().to_string();
             next_provider = Some((Some(resolved), name));
         }
-    } else if requested_model.is_some() {
+    } else if requested_model.is_some() || requested_effort.is_some() {
         let current_name = review.active_provider_name.read().await.clone();
         if let Ok(choice) = ProviderChoice::from_str(&current_name) {
             let resolved = state
-                .resolve_provider(choice, effective_model.as_deref())
+                .resolve_provider_with_config(choice, effective_model.as_deref(), &provider_cfg)
                 .await?;
             let name = resolved.name().to_string();
             next_provider = Some((Some(resolved), name));
@@ -456,6 +485,9 @@ pub async fn rerun_analysis(
 
     if let Some(model) = requested_model {
         *review.active_model_name.write().await = model;
+    }
+    if let Some(effort) = requested_effort {
+        *review.active_effort.write().await = effort;
     }
     if let Some((provider, name)) = next_provider {
         *review.provider.write().await = provider;
@@ -517,6 +549,7 @@ async fn save_choices(review: &Review, strategy: StrategyKind) -> Result<(), Api
     saved.strategy = strategy.as_str().to_string();
     saved.provider = Some(review.active_provider_name.read().await.clone());
     saved.model = review.active_model_name.read().await.clone();
+    saved.effort = review.active_effort.read().await.clone();
     review.set_selection(saved);
     Ok(review.persist_selection()?)
 }

@@ -2583,3 +2583,229 @@ async fn context_fork_of_verification_review_clears_verification_parent_id() {
         .collect();
     assert_eq!(children, vec![verify_id.as_str()]);
 }
+
+#[tokio::test]
+async fn context_hydrate_returns_cross_file_ast_defs_and_skips_sensitive() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("hydraterepo"));
+    fs::create_dir_all(repo.join("src")).expect("mkdir src");
+    fs::write(
+        repo.join("src/auth.rs"),
+        "/// Rotates session tokens.\npub fn rotate_token(id: &str) -> bool {\n    true\n}\n",
+    )
+    .expect("write auth.rs");
+    fs::write(
+        repo.join("src/caller.rs"),
+        "pub fn run() {\n    rotate_token(\"u1\");\n}\n",
+    )
+    .expect("write caller.rs");
+    fs::write(
+        repo.join(".env.local"),
+        "API_KEY=secret\npub fn leaked_secret() {}\n",
+    )
+    .expect("write .env.local");
+    fs::write(
+        repo.join("src/secrets.rs"),
+        "pub fn leaked_secret() {}\n",
+    )
+    .expect("write src/secrets.rs");
+
+    let (status, body) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let review_id = body["review_id"].as_str().unwrap();
+
+    let (hs, hbody) = env
+        .post(
+            &format!("/api/r/{review_id}/context/hydrate"),
+            json!({
+                "repo_id": "hydraterepo",
+                "file_path": "src/caller.rs",
+                "selected_text": "rotate_token(\"u1\");\nleaked_secret();"
+            }),
+        )
+        .await;
+    assert_eq!(hs, 200, "{hbody}");
+    let syms = hbody["symbols"].as_array().unwrap();
+    let names: Vec<&str> = syms.iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert!(names.contains(&"rotate_token"), "{hbody}");
+    assert!(!names.contains(&"leaked_secret"), "{hbody}");
+    assert!(hbody["skipped_sensitive"].as_u64().unwrap() >= 1, "{hbody}");
+
+    // Sensitive target file returns empty immediately.
+    let (ss, sbody) = env
+        .post(
+            &format!("/api/r/{review_id}/context/hydrate"),
+            json!({
+                "repo_id": "hydraterepo",
+                "file_path": ".env.local",
+                "selected_text": "rotate_token(\"u1\");"
+            }),
+        )
+        .await;
+    assert_eq!(ss, 200, "{sbody}");
+    assert!(sbody["symbols"].as_array().unwrap().is_empty());
+    assert_eq!(sbody["skipped_sensitive"].as_u64().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn index_sync_doc_drift_and_blast_radius_routes_work() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("phase2repo"));
+    fs::create_dir_all(repo.join("src")).expect("mkdir src");
+    fs::write(
+        repo.join("src/auth.rs"),
+        "pub fn rotate_token(id: &str) -> bool {\n    true\n}\n",
+    )
+    .expect("write auth.rs");
+    fs::write(
+        repo.join("src/caller.rs"),
+        "pub fn handle_req() {\n    rotate_token(\"u1\");\n}\n",
+    )
+    .expect("write caller.rs");
+    // Commit caller.rs + auth.rs, then modify auth.rs so caller.rs is OUTSIDE the diff.
+    git(&repo, &["add", "src/auth.rs", "src/caller.rs"]);
+    git(&repo, &["commit", "-m", "add auth and caller"]);
+    fs::write(
+        repo.join("src/auth.rs"),
+        "pub fn rotate_token(id: &str) -> bool {\n    !id.is_empty()\n}\n",
+    )
+    .expect("modify auth.rs");
+    fs::write(
+        repo.join("AGENTS.md"),
+        "Use `src/auth.rs` and `rotate_token()`. Legacy `src/gone.rs` had `MissingType`.\n",
+    )
+    .expect("write AGENTS.md");
+
+    let (status, body) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let review_id = body["review_id"].as_str().unwrap();
+
+    // 1) Incremental index sync
+    let (is1, ib1) = env
+        .post(&format!("/api/r/{review_id}/index/sync"), json!({}))
+        .await;
+    assert_eq!(is1, 200, "{ib1}");
+    assert!(ib1["total_files"].as_u64().unwrap() >= 2, "{ib1}");
+
+    let (is2, ib2) = env
+        .post(&format!("/api/r/{review_id}/index/sync"), json!({}))
+        .await;
+    assert_eq!(is2, 200, "{ib2}");
+    assert_eq!(ib2["reparsed_files"].as_u64().unwrap(), 0, "{ib2}");
+
+    // 2) Deterministic 0-token doc drift check
+    let (ds, dbody) = env
+        .get(&format!("/api/r/{review_id}/context/drift"))
+        .await;
+    assert_eq!(ds, 200, "{dbody}");
+    assert_eq!(dbody["llm_tokens_used"].as_u64().unwrap(), 0);
+    assert!(dbody["verified_refs"].as_u64().unwrap() >= 2, "{dbody}");
+    let kinds: Vec<&str> = dbody["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"missing_file"), "{dbody}");
+    assert!(kinds.contains(&"missing_symbol"), "{dbody}");
+
+    // 3) Blast radius returns caller.rs outside the diff
+    let (bs, bbody) = env
+        .get(&format!("/api/r/{review_id}/blast-radius"))
+        .await;
+    assert_eq!(bs, 200, "{bbody}");
+    assert!(bbody["index_stats"]["total_files"].as_u64().unwrap() >= 2, "{bbody}");
+}
+
+#[tokio::test]
+async fn explore_preview_locate_start_and_trace_walkthrough_work() {
+    let env = Env::offline().await;
+    let repo = dirty_repo(&env.path("explorerepo"));
+    fs::create_dir_all(repo.join("src/routes")).expect("mkdir routes");
+    fs::write(repo.join("Cargo.toml"), "[package]\nname = \"explorerepo\"\n").expect("Cargo.toml");
+    fs::write(
+        repo.join("src/main.rs"),
+        "fn main() { serve_explore(); }\n",
+    )
+    .expect("main.rs");
+    fs::write(
+        repo.join("src/routes/explore.rs"),
+        "pub fn serve_explore() { load_tour(); }\n",
+    )
+    .expect("explore.rs");
+    fs::write(
+        repo.join("src/store.rs"),
+        "pub fn load_tour() {}\n",
+    )
+    .expect("store.rs");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "initial explore repo"]);
+
+    let (ps, pbody) = env
+        .post(
+            "/api/start/explore/preview",
+            json!({ "repo_path": repo, "preset": "arch" }),
+        )
+        .await;
+    assert_eq!(ps, 200, "{pbody}");
+    assert!(!pbody["chapters"].as_array().unwrap().is_empty(), "{pbody}");
+    assert!(!pbody["entrypoints"].as_array().unwrap().is_empty(), "{pbody}");
+
+    let (ls, lbody) = env
+        .post(
+            "/api/start/explore/locate",
+            json!({ "repo_path": repo, "query": "serve explore tour" }),
+        )
+        .await;
+    assert_eq!(ls, 200, "{lbody}");
+    assert!(!lbody["files"].as_array().unwrap().is_empty(), "{lbody}");
+
+    let (ss, sbody) = env
+        .post(
+            "/api/start/explore/start",
+            json!({ "repo_path": repo, "preset": "onboarding" }),
+        )
+        .await;
+    assert_eq!(ss, 200, "{sbody}");
+    assert!(sbody["review_id"].as_str().is_some(), "{sbody}");
+
+    // Cross-file walkthrough `scope: "trace"` on a review with the same repo.
+    fs::write(
+        repo.join("src/main.rs"),
+        "fn main() { serve_explore(); /* tweak */ }\n",
+    )
+    .expect("dirty main");
+    let (_, rev) = env
+        .post(
+            "/api/start",
+            json!({"repos": [uncommitted(&repo)], "strategy": "none"}),
+        )
+        .await;
+    let rid = rev["review_id"].as_str().unwrap();
+    let (ws, wbody) = env
+        .post(
+            &format!("/api/r/{rid}/walkthrough"),
+            json!({ "repo_id": "explorerepo", "file_path": "src/main.rs", "scope": "trace" }),
+        )
+        .await;
+    assert_eq!(ws, 200, "{wbody}");
+    assert_eq!(wbody["scope"].as_str().unwrap(), "trace");
+    assert!(wbody["steps"].as_array().unwrap().len() >= 2, "{wbody}");
+    assert!(
+        wbody["mermaid_sequence"]
+            .as_str()
+            .unwrap()
+            .contains("sequenceDiagram"),
+        "{wbody}"
+    );
+}

@@ -29,6 +29,32 @@ pub fn is_valid_model_id(raw: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '/' | '-' | '[' | ']'))
 }
 
+/// Returns true when `effort` is a recognized reasoning effort level (or `"auto"`/`"default"`).
+pub fn is_valid_effort(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "low" | "medium" | "high" | "xhigh" | "auto" | "default"
+    )
+}
+
+/// Normalizes an optional reasoning effort setting, dropping empty, `"auto"`, or `"default"`.
+pub fn normalize_effort(raw: Option<&str>) -> Option<String> {
+    let lower = raw?.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "low" | "medium" | "high" | "xhigh" => Some(lower),
+        _ => None,
+    }
+}
+
+/// Returns true when an `agy` model ID already encodes an effort level suffix
+/// (e.g. `gemini-helium-medium`), where passing `--effort` triggers a CLI conflict.
+pub fn model_has_effort_suffix(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    ["-low", "-medium", "-high", "-xhigh"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+}
+
 const MODEL_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 use crate::cli_adapter::SESSION_MARKER_ENV;

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import type { ProviderModels } from "../../types/api";
 import { Button } from "./Button";
+import {
+  EFFORT_SUFFIXES,
+  EffortPicker,
+  groupEffortModels,
+  providerSupportsEffort,
+  splitEffortModel,
+  type ConcreteEffortLevel,
+  type EffortLevel,
+} from "./EffortPicker";
 import { IconRefresh } from "./Icons";
 import { Input } from "./Input";
 import { Select } from "./Select";
@@ -9,22 +18,28 @@ interface ModelPickerProps {
   id: string;
   provider: string | null;
   value: string;
+  effort?: string | null;
   disabled?: boolean;
   compact?: boolean;
+  showEffortCaption?: boolean;
   selectLabel?: string;
   fetchModels?: (provider: string, refresh?: boolean) => Promise<ProviderModels>;
   onChange: (model: string) => void;
+  onEffortChange?: (effort: string | null) => void;
 }
 
 export function ModelPicker({
   id,
   provider,
   value,
+  effort = null,
   disabled = false,
   compact = false,
+  showEffortCaption = false,
   selectLabel = "Pick discovered model",
   fetchModels,
   onChange,
+  onEffortChange,
 }: ModelPickerProps) {
   const datalistId = useId();
   const [discovery, setDiscovery] = useState<ProviderModels | null>(null);
@@ -78,9 +93,82 @@ export function ModelPicker({
   }, [disabled, provider, fetchModels]);
 
   const models = discovery?.models ?? [];
-  const selectedPreset = models.some((m) => m.id === value) ? value : "";
+  const groupedFamilies = onEffortChange ? groupEffortModels(models) : [];
+  const hasGroupedFamilies = groupedFamilies.some((f) => f.isSuffixed);
+  const splitCurrent = splitEffortModel(value);
+  const activeFamily = hasGroupedFamilies
+    ? groupedFamilies.find(
+        (f) => f.baseId === splitCurrent.baseId || f.defaultId === value || Object.values(f.variants).includes(value)
+      ) ?? null
+    : null;
+
+  const selectedPreset = hasGroupedFamilies
+    ? activeFamily?.baseId ?? ""
+    : models.some((m) => m.id === value)
+    ? value
+    : "";
   const hasRefresh = Boolean(fetchModels && !disabled && provider && provider !== "none");
   const showSelect = models.length > 0 && !disabled;
+
+  const supportsEffort = providerSupportsEffort(provider);
+  const effortSteps: EffortLevel[] = activeFamily?.isSuffixed
+    ? EFFORT_SUFFIXES.filter((s) => Boolean(activeFamily.variants[s]))
+    : supportsEffort
+    ? ["auto", "low", "medium", "high"]
+    : ["auto"];
+  const normalizedEffort: EffortLevel = (() => {
+    if (activeFamily?.isSuffixed) {
+      if (splitCurrent.effort && activeFamily.variants[splitCurrent.effort]) {
+        return splitCurrent.effort;
+      }
+      if (effort && effortSteps.includes(effort as EffortLevel)) {
+        return effort as EffortLevel;
+      }
+      return activeFamily.variants.medium ? "medium" : effortSteps[0];
+    }
+    const lower = (effort ?? "auto").trim().toLowerCase();
+    return effortSteps.includes(lower as EffortLevel) ? (lower as EffortLevel) : "auto";
+  })();
+
+  const handleSelectChange = (picked: string) => {
+    if (!hasGroupedFamilies || !onEffortChange) {
+      onChange(picked);
+      return;
+    }
+    if (!picked) {
+      onChange("");
+      onEffortChange(null);
+      return;
+    }
+    const fam = groupedFamilies.find((f) => f.baseId === picked);
+    if (!fam) {
+      onChange(picked);
+      return;
+    }
+    if (!fam.isSuffixed) {
+      onChange(fam.defaultId);
+      return;
+    }
+    const preferred =
+      (normalizedEffort !== "auto" && fam.variants[normalizedEffort as ConcreteEffortLevel]) ||
+      fam.variants.medium ||
+      fam.defaultId;
+    onChange(preferred);
+    onEffortChange(null);
+  };
+
+  const handleEffortStep = (next: EffortLevel) => {
+    if (!onEffortChange) return;
+    if (activeFamily?.isSuffixed && next !== "auto") {
+      const variantId = activeFamily.variants[next as ConcreteEffortLevel];
+      if (variantId) {
+        onChange(variantId);
+        onEffortChange(null);
+        return;
+      }
+    }
+    onEffortChange(next === "auto" ? null : next);
+  };
 
   const refreshBtn = hasRefresh ? (
     <Button
@@ -100,16 +188,21 @@ export function ModelPicker({
       ariaLabel={selectLabel}
       title="Choose a model discovered from the CLI"
       value={selectedPreset}
-      searchable={models.length >= 8}
-      onChange={onChange}
+      searchable={(hasGroupedFamilies ? groupedFamilies.length : models.length) >= 8}
+      onChange={handleSelectChange}
       size={compact ? "sm" : "md"}
       className={compact ? "flex-1" : "max-w-[14rem]"}
       options={[
         { value: "", label: "CLI default" },
-        ...models.map((m) => ({
-          value: m.id,
-          label: m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id,
-        })),
+        ...(hasGroupedFamilies
+          ? groupedFamilies.map((f) => ({
+              value: f.baseId,
+              label: f.label,
+            }))
+          : models.map((m) => ({
+              value: m.id,
+              label: m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id,
+            }))),
       ]}
     />
   ) : null;
@@ -157,6 +250,17 @@ export function ModelPicker({
           </option>
         ))}
       </datalist>
+      {onEffortChange && (
+        <div className="pt-1">
+          <EffortPicker
+            value={normalizedEffort}
+            steps={effortSteps}
+            disabled={disabled || !supportsEffort}
+            showCaption={showEffortCaption}
+            onChange={handleEffortStep}
+          />
+        </div>
+      )}
       {disabled ? (
         <p className="text-[11px] leading-snug text-[var(--hw-muted)]">
           Model selection is inactive in Offline mode.

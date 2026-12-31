@@ -159,6 +159,22 @@ export function IconChevronRight(props: IconProps) {
   );
 }
 
+export function IconChevronsLeft(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M11 6l-6 6 6 6M18 6l-6 6 6 6" />
+    </IconBase>
+  );
+}
+
+export function IconChevronsRight(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 6l6 6-6 6M13 6l6 6-6 6" />
+    </IconBase>
+  );
+}
+
 export function IconSkipBack(props: IconProps) {
   return (
     <IconBase {...props}>

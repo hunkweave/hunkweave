@@ -527,6 +527,7 @@ async fn launch_start_screen(
                 .model
                 .clone()
                 .or_else(|| config.default_model.clone()),
+            effort: config.default_effort.clone(),
             exclude_globs: normalize_exclude_globs(&review.exclude),
         },
         flags_given: FlagsGiven {
@@ -667,6 +668,7 @@ async fn launch_review_server(
         strategy: strategy.to_string(),
         provider: provider.as_ref().map(|p| p.name().to_string()),
         model: effective_model.clone(),
+        effort: config.default_effort.clone(),
         exclude_globs: normalize_exclude_globs(&review.exclude),
         ignore_whitespace: false,
         verification_parent_id: None,

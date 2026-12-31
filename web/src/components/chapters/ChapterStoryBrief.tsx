@@ -2,6 +2,7 @@ import { hunkRefLabel } from "../../lib/diff";
 import { renderInline } from "../../lib/markdown";
 import type {
   Chapter,
+  ExternalCallerGroup,
   FileEntry,
   HunkEntry,
   ReviewNoteDraft,
@@ -63,6 +64,8 @@ export interface ChapterStoryBriefProps {
   onToggleVerifiedCheck: (id: string) => void;
   onSelectHunk: (hunkId: string, scroll?: boolean) => void;
   onCreateNote: (draft: ReviewNoteDraft) => Promise<void>;
+  externalCallers?: ExternalCallerGroup[];
+  onOpenExternalCaller?: (repoId: string, filePath: string, line: number) => void;
 }
 
 /**
@@ -81,6 +84,8 @@ export function ChapterStoryBrief({
   onToggleVerifiedCheck,
   onSelectHunk,
   onCreateNote,
+  externalCallers = [],
+  onOpenExternalCaller,
 }: ChapterStoryBriefProps) {
   return (
     <>
@@ -207,6 +212,87 @@ export function ChapterStoryBrief({
                     <span>Flag as Note</span>
                   </button>
                 </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {externalCallers.length > 0 && (
+        <div
+          data-testid="blast-radius-card"
+          className="mt-3 space-y-2 rounded-lg border border-[var(--hw-warning-border)] bg-[var(--hw-warning-bg)] p-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--hw-warning-text)]">
+              <IconAlertTriangle className="h-3.5 w-3.5" />
+              <span>
+                External Callers Outside This Diff (
+                {externalCallers.reduce((sum, g) => sum + g.callers.length, 0)})
+              </span>
+            </span>
+            <span className="rounded border border-[var(--hw-warning-border)] bg-[var(--hw-card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--hw-warning-text)]">
+              SQLite index
+            </span>
+          </div>
+          <div className="space-y-2">
+            {externalCallers.map((group) => (
+              <div key={`${group.repo_id}:${group.symbol}`} className="space-y-1">
+                <div className="text-[11.5px] text-[var(--hw-text-secondary)]">
+                  Modified symbol{" "}
+                  <code className="rounded bg-[var(--hw-card)] px-1 font-mono text-[11px] font-semibold text-[var(--hw-text)]">
+                    {group.symbol}
+                  </code>{" "}
+                  has {group.callers.length} caller{group.callers.length === 1 ? "" : "s"} outside
+                  this diff:
+                </div>
+                <ul className="space-y-1">
+                  {group.callers.slice(0, 6).map((caller) => (
+                    <li
+                      key={`${caller.repo_id}:${caller.file_path}:${caller.line}`}
+                      className="flex items-center justify-between gap-2 rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-1 font-mono text-[11px]"
+                    >
+                      <span className="shrink-0 font-semibold text-[var(--hw-accent-text)]">
+                        {caller.file_path}:{caller.line}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[var(--hw-text-secondary)]">
+                        {caller.snippet}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {onOpenExternalCaller && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenExternalCaller(caller.repo_id, caller.file_path, caller.line)
+                            }
+                            className="rounded border border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] px-1.5 py-0.5 font-sans text-[10px] font-medium text-[var(--hw-text)] hover:bg-[var(--hw-card)]"
+                          >
+                            Open in IDE
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onCreateNote({
+                              chapter_id: chapter.id,
+                              hunk_id: null,
+                              content_hash: null,
+                              repo_id: group.repo_id,
+                              file_path: group.defined_in,
+                              line_start: null,
+                              body: `[Blast radius] Verify external caller \`${caller.file_path}:${caller.line}\` for modified \`${group.symbol}\`: \`${caller.snippet}\``,
+                              severity: "warning",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-[var(--hw-border-strong)] bg-[var(--hw-subtle)] px-1.5 py-0.5 font-sans text-[10px] font-medium text-[var(--hw-text)] hover:bg-[var(--hw-card)]"
+                        >
+                          <IconComment className="h-2.5 w-2.5" />
+                          <span>Note</span>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ))}
           </div>

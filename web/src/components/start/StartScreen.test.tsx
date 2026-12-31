@@ -315,7 +315,7 @@ describe("StartScreen", () => {
     expect(screen.getByRole("checkbox", { name: "Include new untracked files" })).toBeChecked();
   });
 
-  it("branch scope uses the detected base and recent commits picks the oldest commit", async () => {
+  it("branch scope uses the detected base and commit range picks a commit dynamically", async () => {
     const api = makeApi();
     await renderScreen(api);
 
@@ -327,12 +327,14 @@ describe("StartScreen", () => {
       include_uncommitted: false,
     });
 
-    selectOption(screen.getByRole("combobox", { name: "Scope" }), "recent");
-    selectOption(screen.getByRole("combobox", { name: "Oldest commit to include" }), "sha2");
+    selectOption(screen.getByRole("combobox", { name: "Scope" }), "custom");
+    fireEvent.click(screen.getByRole("button", { name: "Pick commits…" }));
+    fireEvent.click(screen.getByRole("option", { name: /s2 older/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply range" }));
     await flush();
     expect(api.previewRepo).toHaveBeenLastCalledWith("/r/app", {
-      kind: "recent",
-      oldest: "sha2",
+      kind: "custom",
+      range: "s2^..s2",
       include_uncommitted: false,
     });
   });
@@ -1441,5 +1443,21 @@ describe("StartScreen", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("start-settings-drawer")).toBeNull();
+  });
+
+  it("resets the Start button and refreshes recent reviews when navigate keeps StartScreen mounted", async () => {
+    const api = makeApi();
+    vi.mocked(api.start).mockResolvedValue({ review_id: "rv-new-tab" } as never);
+    const navigate = await renderScreen(api);
+    const initialRecentCalls = vi.mocked(api.listRecent).mock.calls.length;
+
+    fireEvent.click(startButton());
+    await flush();
+
+    expect(navigate).toHaveBeenCalledWith("/r/rv-new-tab");
+    const btn = startButton();
+    expect(btn).not.toHaveTextContent("Starting…");
+    expect(btn).toBeEnabled();
+    expect(vi.mocked(api.listRecent).mock.calls.length).toBeGreaterThan(initialRecentCalls);
   });
 });

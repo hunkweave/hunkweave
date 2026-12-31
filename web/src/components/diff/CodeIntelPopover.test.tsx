@@ -136,4 +136,54 @@ describe("CodeIntelPopover (HOV-1..HOV-5)", () => {
     expect(clean).toContain('href="https://doc.rust-lang.org/std/"');
     expect(clean).toContain('rel="noopener noreferrer"');
   });
+
+  it("hides Peek Def / Go to Def at definition and hides Explain fn on non-callables", () => {
+    const { rerender } = renderPopover({
+      symbolWord: "ReviewSession",
+      hover: {
+        symbolName: "ReviewSession",
+        symbolKind: "struct",
+        isAtDefinition: true,
+        hasDefinition: true,
+        signature: "pub struct ReviewSession",
+      },
+      onExplainFunction: vi.fn(),
+    });
+
+    expect(screen.getByTestId("hover-symbol-kind")).toHaveTextContent("struct");
+    expect(screen.getByText("At def")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Peek Def" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Go to Def" })).toBeNull();
+    expect(screen.queryByTestId("hover-explain-fn-btn")).toBeNull();
+    expect(screen.getByRole("button", { name: "Usages" })).toBeInTheDocument();
+
+    rerender(
+      <CodeIntelPopover
+        x={100}
+        y={100}
+        symbolWord="validate_scope"
+        loading={false}
+        hover={{
+          symbolName: "validate_scope",
+          symbolKind: "function",
+          isAtDefinition: false,
+          hasDefinition: true,
+          signature: "pub fn validate_scope()",
+        }}
+        diagnostics={[]}
+        canIdeNavigate
+        onPeekDef={vi.fn()}
+        onGoToDef={vi.fn()}
+        onFindUsages={vi.fn()}
+        onExplain={vi.fn()}
+        onExplainFunction={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId("hover-symbol-kind")).toHaveTextContent("fn");
+    expect(screen.getByRole("button", { name: "Peek Def" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Go to Def" })).toBeInTheDocument();
+    expect(screen.getByTestId("hover-explain-fn-btn")).toBeInTheDocument();
+  });
 });

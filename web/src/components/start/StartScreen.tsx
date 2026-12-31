@@ -22,6 +22,7 @@ import type {
   StartRequest,
 } from "../../types/start";
 import { AnalysisOptionsPanel } from "./AnalysisOptionsPanel";
+import { ExploreCodebasePanel } from "./ExploreCodebasePanel";
 import { FileDiffModal } from "./FileDiffModal";
 import { GroupDialog } from "./GroupDialog";
 import { PullRequests } from "./PullRequests";
@@ -112,7 +113,7 @@ export function StartScreen({
   const fileDiffCacheRef = useRef<Record<string, FileEntry>>({});
   const [prs, setPrs] = useState<PrPreview[]>([]);
   const prMode = prs.length > 0;
-  const [targetTab, setTargetTab] = useState<"repos" | "prs" | "recent">("repos");
+  const [targetTab, setTargetTab] = useState<"repos" | "prs" | "explore" | "recent">("repos");
   const [repoQuery, setRepoQuery] = useState("");
   useEffect(() => {
     if (prMode) setTargetTab("prs");
@@ -373,6 +374,7 @@ export function StartScreen({
     };
     if (excludeGlobs.length > 0) base.exclude_globs = excludeGlobs;
     else delete base.exclude_globs;
+    if (!base.effort) delete base.effort;
     return base;
   }, [options, isAi, providerName, startRepos, prUrls, prMode, groupId, current, excludeGlobs, contextItems]);
   const canStart =
@@ -658,6 +660,14 @@ export function StartScreen({
         }
       }
       navigate(reviewUrl(review_id));
+      const reqId = ++recentRequestRef.current;
+      api.listRecent(recentQueryRef.current).then(
+        (items) => {
+          if (reqId === recentRequestRef.current) setRecent(items);
+        },
+        () => {}
+      );
+      setStarting(false);
     } catch (err) {
       // Another 409 (an analysis already running) is reported as it is.
       if (err instanceof HttpError && err.status === 409 && err.message === "changed since preview") {
@@ -733,6 +743,14 @@ export function StartScreen({
         }
       }
       navigate(reviewUrl(review_id));
+      setForkDialog(null);
+      const reqId = ++recentRequestRef.current;
+      api.listRecent(recentQueryRef.current).then(
+        (items) => {
+          if (reqId === recentRequestRef.current) setRecent(items);
+        },
+        () => {}
+      );
     } catch (err) {
       setForkDialog((dialog) =>
         dialog?.requestId === current.requestId
@@ -974,6 +992,20 @@ export function StartScreen({
               <button
                 type="button"
                 role="tab"
+                aria-selected={targetTab === "explore"}
+                onClick={() => setTargetTab("explore")}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  targetTab === "explore"
+                    ? "bg-[var(--hw-card)] text-[var(--hw-accent-text)] shadow-2xs ring-1 ring-[var(--hw-border)]"
+                    : "text-slate-600 hover:bg-[var(--hw-subtle)] hover:text-slate-900"
+                }`}
+              >
+                <IconGitBranch className="h-3.5 w-3.5" />
+                <span>Explore</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={targetTab === "recent"}
                 onClick={() => setTargetTab("recent")}
                 className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
@@ -1120,6 +1152,11 @@ export function StartScreen({
                     disabled={prMode}
                     onShowPrs={repo.missing ? undefined : () => api.listOpenPrs(repo.path)}
                     onPickPr={(url) => void pickPrUrl(url)}
+                    onListCommits={
+                      api.listRepoCommits
+                        ? (opts) => api.listRepoCommits!(repo.path, opts)
+                        : undefined
+                    }
                     pickingPrs={pickingPrs}
                   />
                 ))}
@@ -1214,6 +1251,17 @@ export function StartScreen({
               className="rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] p-4 shadow-2xs"
             >
               <PullRequests api={api} prs={prs} repos={repos} onAdd={addPr} onRemove={removePr} />
+            </div>
+
+            <div hidden={targetTab !== "explore"}>
+              <ExploreCodebasePanel
+                api={api}
+                repos={repos}
+                onOpenedReview={(id) => {
+                  navigate(reviewUrl(id));
+                  reloadRecent();
+                }}
+              />
             </div>
 
             <div hidden={targetTab !== "recent"}>

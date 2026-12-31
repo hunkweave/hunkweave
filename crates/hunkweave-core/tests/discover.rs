@@ -705,3 +705,39 @@ fn quick_size_of_an_unborn_repository_counts_staged_and_untracked_files() {
     assert_eq!((quick.files, quick.added, quick.removed), (2, 3, 0));
     assert_eq!(quick, full_size(&repo));
 }
+
+#[test]
+fn list_commits_page_paginates_parses_refs_and_filters() {
+    let dir = TempDir::new().expect("tempdir");
+    let root = dir.path().join("repo");
+    init_repo(&root);
+    commit_file(&root, "a.txt", "1\n", "alpha initial");
+    git(&root, &["tag", "v0.1.0"]);
+    commit_file(&root, "b.txt", "2\n", "beta feature");
+    commit_file(&root, "c.txt", "3\n", "gamma fixup");
+    commit_file(&root, "d.txt", "4\n", "delta polish");
+
+    let page1 = hunkweave_core::discover::list_commits_page(&root, None, 0, 2);
+    assert_eq!(page1.commits.len(), 2);
+    assert!(page1.has_more);
+    assert_eq!(page1.commits[0].subject, "delta polish");
+    assert_eq!(page1.commits[1].subject, "gamma fixup");
+    assert!(page1.commits[0].refs.iter().any(|r| r.contains("HEAD")));
+
+    let page2 = hunkweave_core::discover::list_commits_page(&root, None, 2, 2);
+    assert_eq!(page2.commits.len(), 2);
+    assert!(!page2.has_more);
+    assert_eq!(page2.commits[0].subject, "beta feature");
+    assert_eq!(page2.commits[1].subject, "alpha initial");
+    assert!(page2.commits[1].refs.contains(&"v0.1.0".to_string()));
+
+    let by_subject = hunkweave_core::discover::list_commits_page(&root, Some("beta"), 0, 10);
+    assert_eq!(by_subject.commits.len(), 1);
+    assert_eq!(by_subject.commits[0].subject, "beta feature");
+    assert!(!by_subject.has_more);
+
+    let short = &page2.commits[1].short_sha;
+    let by_sha = hunkweave_core::discover::list_commits_page(&root, Some(short), 0, 10);
+    assert_eq!(by_sha.commits.len(), 1);
+    assert_eq!(by_sha.commits[0].sha, page2.commits[1].sha);
+}

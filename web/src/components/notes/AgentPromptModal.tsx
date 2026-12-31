@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReviewNote } from "../../types/api";
 import { copyTextToClipboard } from "../../lib/clipboard";
+import { Markdown } from "../../lib/markdown";
 import type { ForkContextPreview } from "../../types/start";
-import { Dialog, Textarea } from "../ui";
-import { IconCheck } from "../ui/Icons";
+import { Button, Dialog, SegmentedControl, Textarea } from "../ui";
+import { IconCheck, IconCopy } from "../ui/Icons";
 
 export interface AgentPromptModalProps {
   open: boolean;
@@ -45,6 +46,7 @@ export function AgentPromptModal({
 }: AgentPromptModalProps) {
   const [exportedText, setExportedText] = useState<string | null>(null);
   const [exportKind, setExportKind] = useState<"prompt" | "markdown" | "digest" | null>(null);
+  const [exportViewMode, setExportViewMode] = useState<"rendered" | "raw">("rendered");
   const [exportedNoteId, setExportedNoteId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -58,6 +60,7 @@ export function AgentPromptModal({
     if (open) {
       setExportedText(null);
       setExportKind(null);
+      setExportViewMode("rendered");
       setExportedNoteId(null);
       setCopied(false);
       setError(null);
@@ -206,24 +209,19 @@ export function AgentPromptModal({
 
   return (
     <Dialog open={open} label="Review Notes and Export" onClose={onClose}>
-      <div className="flex max-h-[90vh] min-h-0 flex-col overflow-hidden bg-white text-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3">
+      <div className="flex max-h-[90vh] min-h-0 flex-col overflow-hidden bg-[var(--hw-card)] text-[var(--hw-text)]">
+        <div className="flex items-center justify-between border-b border-[var(--hw-border)] bg-[var(--hw-chrome)] px-5 py-3">
           <div>
-            <h1 className="text-sm font-semibold text-slate-900">
+            <h1 className="text-sm font-semibold text-[var(--hw-text)]">
               Review Notes &amp; Agent Fix Export
             </h1>
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-[var(--hw-text-secondary)]">
               {unresolvedTotalCount} unresolved note(s) · {unresolvedChangedNotes.length} changed since last run
             </p>
           </div>
-          <button
-            type="button"
-            autoFocus
-            onClick={onClose}
-            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-100"
-          >
+          <Button variant="secondary" size="xs" autoFocus onClick={onClose}>
             Close
-          </button>
+          </Button>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -272,7 +270,9 @@ export function AgentPromptModal({
                           {note.line_start ? `:${note.line_start}` : ""}
                         </div>
                       )}
-                      <p className="mt-1 text-slate-800">{note.body}</p>
+                      <div className="mt-1 text-xs text-[var(--hw-text-secondary)]">
+                        <Markdown text={note.body} />
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {!note.resolved && (
@@ -395,7 +395,9 @@ export function AgentPromptModal({
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 whitespace-pre-wrap">{note.body}</p>
+                      <div className="mt-1 text-xs text-[var(--hw-text-secondary)]">
+                        <Markdown text={note.body} />
+                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {!note.resolved && (
@@ -431,31 +433,62 @@ export function AgentPromptModal({
           </section>
 
           {exportedText !== null && (
-            <section className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold uppercase tracking-wide text-slate-500">
-                  {exportKind === "prompt"
-                    ? `${exportedNoteId ? "Focused " : ""}Agent Fix Prompt${agentProvider ? ` · ${agentProvider} CLI` : ""}`
-                    : exportKind === "digest"
-                    ? "PR Review Digest (ready to paste)"
-                    : "Markdown Review Export"}
-                </span>
-                {copied && (
-                  <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                    <span>Copied to clipboard</span>
-                    <IconCheck className="h-3.5 w-3.5" />
+            <section className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold uppercase tracking-wide text-[var(--hw-muted)]">
+                    {exportKind === "prompt"
+                      ? `${exportedNoteId ? "Focused " : ""}Agent Fix Prompt${agentProvider ? ` · ${agentProvider} CLI` : ""}`
+                      : exportKind === "digest"
+                      ? "PR Review Digest (ready to paste)"
+                      : "Markdown Review Export"}
                   </span>
-                )}
+                  {copied && (
+                    <span className="inline-flex items-center gap-1 font-medium text-[var(--hw-success-text)]">
+                      <span>Copied to clipboard</span>
+                      <IconCheck className="h-3.5 w-3.5" />
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <SegmentedControl<"rendered" | "raw">
+                    size="xs"
+                    ariaLabel="Export view mode"
+                    value={exportViewMode}
+                    onChange={setExportViewMode}
+                    options={[
+                      { value: "rendered", label: "Rendered" },
+                      { value: "raw", label: "Raw" },
+                    ]}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    leadingIcon={copied ? <IconCheck className="h-3 w-3" /> : <IconCopy className="h-3 w-3" />}
+                    onClick={() => void copyToClipboard(exportedText)}
+                  >
+                    {copied ? "Copied" : "Copy"}
+                  </Button>
+                </div>
               </div>
-              <Textarea
-                readOnly
-                mono
-                rows={12}
-                value={exportedText}
-                className="w-full p-3"
-              />
+              {exportViewMode === "rendered" ? (
+                <div
+                  data-testid="exported-prompt-rendered"
+                  className="max-h-80 overflow-y-auto rounded-md border border-[var(--hw-border)] bg-[var(--hw-sidebar)] p-3 text-xs text-[var(--hw-text)]"
+                >
+                  <Markdown text={exportedText} />
+                </div>
+              ) : (
+                <Textarea
+                  readOnly
+                  mono
+                  rows={12}
+                  value={exportedText}
+                  className="w-full p-3"
+                />
+              )}
               {exportKind === "prompt" && (
-                <p className="text-[11px] text-slate-600">
+                <p className="text-[11px] text-[var(--hw-text-secondary)]">
                   Paste this prompt into the selected CLI in the repository. After applying the fix, return here and preview verification against the current diff.
                 </p>
               )}
@@ -463,7 +496,35 @@ export function AgentPromptModal({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--hw-border)] bg-[var(--hw-chrome)] px-5 py-3">
+          {notes.length > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const lines = notes.map((n, idx) => {
+                  const loc = n.file_path
+                    ? `${n.file_path}${n.line_start ? `:${n.line_start}` : ""}`
+                    : "general";
+                  return `${idx + 1}. \`${loc}\` — ${n.body.trim()}`;
+                });
+                const md = `## Questions for Mentor\n\n${lines.join("\n")}\n`;
+                setExportKind("markdown");
+                setExportedNoteId(null);
+                setExportedText(md);
+                setExportViewMode("rendered");
+                void copyTextToClipboard(md).then((ok) => {
+                  if (ok) {
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1800);
+                  }
+                });
+              }}
+              className="rounded border border-[var(--hw-border-strong)] bg-[var(--hw-card)] px-3 py-1.5 text-xs font-medium text-[var(--hw-text)] hover:bg-[var(--hw-subtle)] disabled:opacity-50"
+            >
+              Copy Mentor Questions
+            </button>
+          )}
           {onExportPrDigest && (
             <button
               type="button"

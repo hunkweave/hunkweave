@@ -325,7 +325,17 @@ async fn two_reviews_are_isolated_but_share_reviewed_marks() {
         )
         .await;
     assert_eq!(res.status(), reqwest::StatusCode::OK);
-    assert_eq!(api.session(&b.id).await["reviewed_hashes"], json!([shared]));
+    // Reviewed marks are strictly isolated per review session and can be reset per session.
+    assert_eq!(api.session(&a.id).await["reviewed_hashes"], json!([shared]));
+    assert_eq!(api.session(&b.id).await["reviewed_hashes"], json!([]));
+
+    let reset = api
+        .post(&format!("/api/r/{}/reviewed/reset", a.id), json!({}))
+        .await;
+    assert_eq!(reset.status(), reqwest::StatusCode::OK);
+    let reset_json: serde_json::Value = reset.json().await.expect("reset json");
+    assert_eq!(reset_json["cleared_count"], json!(1));
+    assert_eq!(api.session(&a.id).await["reviewed_hashes"], json!([]));
 }
 
 #[tokio::test]

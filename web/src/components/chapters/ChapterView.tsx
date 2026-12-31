@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { copyTextToClipboard } from "../../lib/clipboard";
 import type {
   Chapter,
+  ExternalCallerGroup,
   FileContextResponse,
   FileEntry,
   HunkEntry,
@@ -97,6 +98,9 @@ export interface ChapterViewProps {
   onNavigateFocusItem?: (item: FocusFileItem) => void;
   onApproveFocusFile?: (item: FocusFileItem) => void;
   onOpenNotes?: () => void;
+  unresolvedNotesCount?: number;
+  onResetProgress?: () => Promise<void> | void;
+  onCloseAndDelete?: () => Promise<void> | void;
   notes: ReviewNote[];
   noteComposerOpen: boolean;
   editorUriTemplate: string;
@@ -135,6 +139,8 @@ export interface ChapterViewProps {
     line: number;
     node: ReactNode;
   } | null;
+  externalCallers?: ExternalCallerGroup[];
+  onOpenExternalCaller?: (repoId: string, filePath: string, line: number) => void;
   walkthroughTarget?: { repoId: string; filePath: string } | null;
   walkthroughSteps?: WalkthroughStep[];
   activeWalkthroughStepId?: string | null;
@@ -329,6 +335,9 @@ export function ChapterView(props: ChapterViewProps) {
     onNavigateFocusItem,
     onApproveFocusFile,
     onOpenNotes,
+    unresolvedNotesCount = 0,
+    onResetProgress,
+    onCloseAndDelete,
     notes,
     noteComposerOpen,
     editorUriTemplate,
@@ -630,7 +639,7 @@ export function ChapterView(props: ChapterViewProps) {
       {filesToRender.map(({ key, file, hunks }, fileIdx) => {
           const repo = reposById.get(file.repo_id) ?? undefined;
           const fileReviewed = hunks.filter((h) => reviewedHashes.has(h.content_hash)).length;
-          const fileDone = fileReviewed === hunks.length;
+          const fileDone = hunks.length > 0 && fileReviewed === hunks.length;
           const isCollapsed = focusMode ? false : collapsed.has(key);
           const summaryState = fileSummaries?.[key];
           const visibleHunks =
@@ -1032,7 +1041,8 @@ export function ChapterView(props: ChapterViewProps) {
     specItems.length > 0 ||
     chapter.key_decisions.length > 0 ||
     Boolean(chapter.verification_questions?.length) ||
-    Boolean(chapter.drift_alerts?.length);
+    Boolean(chapter.drift_alerts?.length) ||
+    Boolean(props.externalCallers?.length);
 
   const storyBriefContent = hasStoryBrief ? (
     <ChapterStoryBrief
@@ -1047,6 +1057,8 @@ export function ChapterView(props: ChapterViewProps) {
       onToggleVerifiedCheck={toggleVerifiedCheck}
       onSelectHunk={onSelectHunk}
       onCreateNote={props.onCreateNote}
+      externalCallers={props.externalCallers}
+      onOpenExternalCaller={props.onOpenExternalCaller}
     />
   ) : null;
 
@@ -1118,6 +1130,16 @@ export function ChapterView(props: ChapterViewProps) {
           activeFileHasSummary={Boolean(focusSummaryState?.summary)}
           viewMode={viewMode}
           ribbonFullFile={ribbonFullFile}
+          showMarkdownPreview={focusFileKey ? (markdownModeOverrides[focusFileKey] ?? markdownPreview) : false}
+          onToggleMarkdownPreview={
+            focusFile && isMarkdownPath(focusFile.rel_path) && !focusFile.is_binary
+              ? () =>
+                  setMarkdownModeOverrides((prev) => ({
+                    ...prev,
+                    [focusFileKey]: !(prev[focusFileKey] ?? markdownPreview),
+                  }))
+              : undefined
+          }
           aiDockOpen={props.aiDockOpen}
           onToggleSidebar={() => onToggleSidebar?.()}
           onToggleStoryBrief={() => setFocusStoryBriefOpen((v) => !v)}
@@ -1150,8 +1172,11 @@ export function ChapterView(props: ChapterViewProps) {
           {focusComplete || !currentFocusItem ? (
             <FocusCompleteCard
               totalFiles={focusItems.length}
+              unresolvedNotesCount={unresolvedNotesCount}
               onOpenNotes={onOpenNotes}
               onExit={() => onPauseFocus?.()}
+              onResetProgress={onResetProgress}
+              onCloseAndDelete={onCloseAndDelete}
             />
           ) : (
             fileListContent

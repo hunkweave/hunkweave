@@ -16,6 +16,7 @@ export interface StartOptions {
   strategy: string;
   provider: string | null;
   model: string | null;
+  effort?: string | null;
   exclude_globs?: string[];
 }
 
@@ -34,6 +35,7 @@ export interface AnalysisChoice {
   strategy: string;
   provider: string | null;
   model: string | null;
+  effort?: string | null;
 }
 
 export interface StartContext {
@@ -59,6 +61,12 @@ export interface CommitSummary {
   subject: string;
   author: string;
   unix_time: number;
+  refs?: string[];
+}
+
+export interface CommitPage {
+  commits: CommitSummary[];
+  has_more: boolean;
 }
 
 export interface WorkingState {

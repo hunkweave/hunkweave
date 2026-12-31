@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { DiffSize, OpenPr, RepoDetail, RepoSummary, ScopeChoice, UncommittedPart } from "../../types/start";
-import { Checkbox, Input, Select, Spinner } from "../ui";
+import type { CommitPage, DiffSize, OpenPr, RepoDetail, RepoSummary, ScopeChoice, UncommittedPart } from "../../types/start";
+import { Checkbox, Select, Spinner } from "../ui";
 import { IconGitPullRequest } from "../ui/Icons";
+import { CommitRangePicker } from "./CommitRangePicker";
 
 export interface RowState {
   selected: boolean;
@@ -50,33 +51,51 @@ function defaultFor(kind: ScopeChoice["kind"], detail: RepoDetail | null): Scope
     case "branch":
       return { kind, base: detail?.base_branch ?? "main", include_uncommitted: false };
     case "recent":
-      return { kind, oldest: detail?.recent_commits[0]?.sha ?? "", include_uncommitted: false };
     case "custom":
-      return { kind, range: "HEAD~1..HEAD" };
+      return { kind: "custom", range: "HEAD~1..HEAD", include_uncommitted: false };
   }
 }
 
 function ScopePicker({
+  repoName,
   scope,
   detail,
+  onListCommits,
   onChange,
 }: {
+  repoName: string;
   scope: ScopeChoice;
   detail: RepoDetail | null;
+  onListCommits?: (opts: { query?: string; offset?: number; limit?: number }) => Promise<CommitPage>;
   onChange: (scope: ScopeChoice) => void;
 }) {
+  const selectValue = scope.kind === "recent" ? "custom" : scope.kind;
+  const commitRange =
+    scope.kind === "custom"
+      ? scope.range
+      : scope.kind === "recent"
+      ? scope.oldest
+        ? `${scope.oldest.slice(0, 12)}^..HEAD`
+        : "HEAD~1..HEAD"
+      : "HEAD~1..HEAD";
+  const includeUncommitted =
+    scope.kind === "branch" || scope.kind === "recent"
+      ? scope.include_uncommitted
+      : scope.kind === "custom"
+      ? Boolean(scope.include_uncommitted)
+      : false;
+
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--hw-text-secondary)]">
       <Select
         size="xs"
         ariaLabel="Scope"
-        value={scope.kind}
+        value={selectValue}
         onChange={(next) => onChange(defaultFor(next as ScopeChoice["kind"], detail))}
         options={[
           { value: "uncommitted", label: "Uncommitted" },
           { value: "branch", label: "This branch vs base" },
-          { value: "recent", label: "Recent commits" },
-          { value: "custom", label: "Custom range" },
+          { value: "custom", label: "Commit range" },
         ]}
       />
 
@@ -116,41 +135,24 @@ function ScopePicker({
               label: b,
             }))}
           />
+          <Checkbox
+            label="Also include uncommitted changes"
+            checked={scope.include_uncommitted}
+            onChange={(e) => onChange({ ...scope, include_uncommitted: e.target.checked })}
+          />
         </>
       )}
 
-      {scope.kind === "recent" && (
-        <Select
-          size="xs"
-          ariaLabel="Oldest commit to include"
-          value={scope.oldest}
-          searchable={(detail?.recent_commits?.length ?? 0) >= 8}
-          onChange={(next) => onChange({ ...scope, oldest: next })}
-          className="max-w-[22rem]"
-          options={(detail?.recent_commits ?? []).map((c, idx) => ({
-            value: c.sha,
-            label: `${idx + 1} commit${idx === 0 ? "" : "s"} · ${c.short_sha} ${c.subject}`,
-          }))}
-        />
-      )}
-
-      {(scope.kind === "branch" || scope.kind === "recent") && (
-        <Checkbox
-          label="Also include uncommitted changes"
-          checked={scope.include_uncommitted}
-          onChange={(e) => onChange({ ...scope, include_uncommitted: e.target.checked })}
-        />
-      )}
-
-      {scope.kind === "custom" && (
-        <Input
-          size="xs"
-          mono
-          aria-label="Custom range"
-          value={scope.range}
-          onChange={(e) => onChange({ ...scope, range: e.target.value })}
-          className="w-48"
-          placeholder="v1.2..HEAD"
+      {(scope.kind === "custom" || scope.kind === "recent") && (
+        <CommitRangePicker
+          repoName={repoName}
+          range={commitRange}
+          includeUncommitted={includeUncommitted}
+          initialCommits={detail?.recent_commits ?? []}
+          onListCommits={onListCommits}
+          onChange={({ range, include_uncommitted }) =>
+            onChange({ kind: "custom", range, include_uncommitted })
+          }
         />
       )}
     </div>
@@ -165,12 +167,13 @@ export interface RepoRowProps {
   onForget: () => void;
   onShowPrs?: () => Promise<OpenPr[]>;
   onPickPr?: (url: string) => void;
+  onListCommits?: (opts: { query?: string; offset?: number; limit?: number }) => Promise<CommitPage>;
   disabled?: boolean;
   /** Open-PR URLs whose lookup is running. */
   pickingPrs?: string[];
 }
 
-export function RepoRow({ repo, row, onToggle, onScope, onForget, onShowPrs, onPickPr, disabled, pickingPrs }: RepoRowProps) {
+export function RepoRow({ repo, row, onToggle, onScope, onForget, onShowPrs, onPickPr, onListCommits, disabled, pickingPrs }: RepoRowProps) {
   const selected = Boolean(row?.selected);
   const size = row?.size;
   const [openPrs, setOpenPrs] = useState<OpenPr[] | null>(null);
@@ -256,7 +259,13 @@ export function RepoRow({ repo, row, onToggle, onScope, onForget, onShowPrs, onP
       </div>
       {selected && row?.scope && (
         <div className="mt-1.5 pl-6">
-          <ScopePicker scope={row.scope} detail={row.detail} onChange={onScope} />
+          <ScopePicker
+            repoName={repo.name}
+            scope={row.scope}
+            detail={row.detail}
+            onListCommits={onListCommits}
+            onChange={onScope}
+          />
         </div>
       )}
       {onShowPrs && (prError || openPrs !== null) && (

@@ -284,10 +284,12 @@ async fn resolve_provider_with_options(
         })
         .map(str::to_string);
 
+    let effective_effort = crate::models::normalize_effort(config.default_effort.as_deref());
     let cli_timeout = Duration::from_secs(config.cli_timeout_secs.max(1));
     let build_provider = |kind: CliKind, bin: &str| -> Arc<dyn AiProvider> {
         let mut cli = CliPassthroughProvider::new(kind, bin)
             .with_model(effective_model.clone())
+            .with_effort(effective_effort.clone())
             .with_timeout(cli_timeout);
         if kind == CliKind::Agy
             && let Some(pool) = &session_pool

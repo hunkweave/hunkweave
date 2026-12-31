@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import type { RepoMap } from "../../types/api";
-import { Badge, Dialog, InlineAlert, LoadingState } from "../ui";
+import type { IndexSyncReport, RepoMap } from "../../types/api";
+import { Badge, Button, Dialog, InlineAlert, LoadingState } from "../ui";
 import { IconBook, IconFile, IconGitBranch, IconRefresh, IconX } from "../ui/Icons";
 
 export interface CodebaseMapDialogProps {
   open: boolean;
   onClose: () => void;
   loadMap: () => Promise<RepoMap>;
+  syncIndex?: () => Promise<IndexSyncReport>;
   title?: string;
 }
 
@@ -20,9 +21,12 @@ export function CodebaseMapDialog({
   open,
   onClose,
   loadMap,
+  syncIndex,
   title = "Living Codebase Map",
 }: CodebaseMapDialogProps) {
   const [data, setData] = useState<RepoMap | null>(null);
+  const [indexReport, setIndexReport] = useState<IndexSyncReport | null>(null);
+  const [indexing, setIndexing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -45,8 +49,25 @@ export function CodebaseMapDialog({
     );
   };
 
+  const runIndexSync = () => {
+    if (!syncIndex) return;
+    setIndexing(true);
+    syncIndex().then(
+      (rep) => {
+        setIndexReport(rep);
+        setIndexing(false);
+      },
+      () => {
+        setIndexing(false);
+      }
+    );
+  };
+
   useEffect(() => {
-    if (open) fetchData();
+    if (open) {
+      fetchData();
+      if (syncIndex) runIndexSync();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -90,6 +111,17 @@ export function CodebaseMapDialog({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {syncIndex && (
+            <Button
+              variant="secondary"
+              size="xs"
+              loading={indexing}
+              onClick={runIndexSync}
+              leadingIcon={<IconRefresh className="h-3.5 w-3.5" />}
+            >
+              Re-index
+            </Button>
+          )}
           <button
             type="button"
             disabled={loading}
@@ -119,6 +151,32 @@ export function CodebaseMapDialog({
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           {data && (
             <div className="space-y-3">
+              {indexReport && (
+                <div
+                  data-testid="index-status-strip"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--hw-border)] bg-[var(--hw-card)] px-3 py-2 text-[11px]"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone="neutral" mono>
+                      SQLite · {indexReport.total_files} files
+                    </Badge>
+                    <Badge tone="neutral" mono>
+                      {indexReport.total_defs} defs · {indexReport.total_refs} refs
+                    </Badge>
+                    <Badge tone="success" mono>
+                      {indexReport.reparsed_files} updated · {indexReport.cached_files} cached ·{" "}
+                      {indexReport.elapsed_ms} ms
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {indexReport.languages.map((lang) => (
+                      <Badge key={lang} tone="accent">
+                        {lang}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--hw-muted)]">
                 <span className="font-semibold uppercase tracking-wide">Activity heat:</span>
                 <Badge tone="danger">Hot (6+ recent touches)</Badge>

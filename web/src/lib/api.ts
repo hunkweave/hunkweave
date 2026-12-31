@@ -12,8 +12,13 @@ import type {
   ExportPromptResponse,
   FileContextQuery,
   FileContextResponse,
+  BlastRadiusResponse,
+  DocDriftReport,
   FileSummaryRequest,
   FileSummaryResponse,
+  HydrateContextRequest,
+  HydrateContextResponse,
+  IndexSyncReport,
   HealthResponse,
   CliUpgradeResponse,
   HunkStatusResponse,
@@ -71,8 +76,13 @@ export interface HunkweaveApi {
     repo_id: string;
     file_path: string;
   }): Promise<{ ranges: FoldRange[]; source: "ast" | "heuristic" | string }>;
+  hydrateContext?(req: HydrateContextRequest): Promise<HydrateContextResponse>;
+  syncIndex?(repoId?: string): Promise<IndexSyncReport>;
+  getDocDrift?(repoId?: string): Promise<DocDriftReport>;
+  getBlastRadius?(): Promise<BlastRadiusResponse>;
   setHunkStatus(contentHash: string, reviewed: boolean): Promise<HunkStatusResponse>;
   setChapterReviewed(chapterId: string, reviewed: boolean): Promise<ChapterReviewedResponse>;
+  resetReviewedProgress?(): Promise<{ cleared_count: number }>;
   createNote(draft: ReviewNoteDraft): Promise<ReviewNote>;
   resolveAllNotes(): Promise<ResolveAllNotesResponse>;
   updateNote(id: string, body: UpdateNoteRequest): Promise<ReviewNote>;
@@ -502,6 +512,27 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
       );
     },
 
+    hydrateContext(req) {
+      return requestJson<HydrateContextResponse>(u("/context/hydrate"), {
+        method: "POST",
+        body: JSON.stringify(req),
+      });
+    },
+
+    syncIndex(repoId) {
+      const qs = repoId ? `?repo_id=${encodeURIComponent(repoId)}` : "";
+      return requestJson<IndexSyncReport>(u(`/index/sync${qs}`), { method: "POST" });
+    },
+
+    getDocDrift(repoId) {
+      const qs = repoId ? `?repo_id=${encodeURIComponent(repoId)}` : "";
+      return requestJson<DocDriftReport>(u(`/context/drift${qs}`));
+    },
+
+    getBlastRadius() {
+      return requestJson<BlastRadiusResponse>(u("/blast-radius"));
+    },
+
     setHunkStatus(contentHash, reviewed) {
       return requestJson<HunkStatusResponse>(
         u(`/hunks/${encodeURIComponent(contentHash)}/status`),
@@ -520,6 +551,12 @@ export function createHunkweaveApi(reviewId: string): HunkweaveApi {
           body: JSON.stringify({ reviewed }),
         }
       );
+    },
+
+    resetReviewedProgress() {
+      return requestJson<{ cleared_count: number }>(u("/reviewed/reset"), {
+        method: "POST",
+      });
     },
 
     createNote(draft) {

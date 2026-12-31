@@ -11,6 +11,7 @@ import type {
   ExplainMode,
   ExplainPayload,
   ExplainUiMode,
+  HydratedContextItem,
   SessionResponse,
 } from "../types/api";
 
@@ -43,6 +44,7 @@ export function useExplainAndChat({
   const [explainStreamingText, setExplainStreamingText] = useState<string>("");
   const [explainProvider, setExplainProvider] = useState<string>("auto");
   const [explainModel, setExplainModel] = useState<string>("");
+  const [explainEffort, setExplainEffort] = useState<string>("");
   const [askChatsBySelection, setAskChatsBySelection] = useState<Record<string, AskChatTurn[]>>({});
   const [askSessionBySelection, setAskSessionBySelection] = useState<
     Record<string, { sessionId: string; provider: string; model: string }>
@@ -64,6 +66,7 @@ export function useExplainAndChat({
       resp.active_provider && resp.active_provider !== "none" ? resp.active_provider : "auto"
     );
     setExplainModel(resp.active_model ?? "");
+    setExplainEffort(resp.active_effort ?? "");
   }, []);
 
   const openExplain = useCallback(
@@ -121,6 +124,7 @@ export function useExplainAndChat({
       const runtimeProvider =
         explainProvider && explainProvider !== "none" ? explainProvider : undefined;
       const runtimeModel = explainModel.trim() || undefined;
+      const runtimeEffort = explainEffort.trim() || undefined;
       const isSlidesMode = mode === "slides";
       const reqBody = {
         repo_id: ctx.repoId,
@@ -134,6 +138,10 @@ export function useExplainAndChat({
         symbol_name: ctx.symbolName ?? null,
         ...(runtimeProvider ? { provider: runtimeProvider } : {}),
         ...(runtimeModel ? { model: runtimeModel } : {}),
+        ...(runtimeEffort ? { effort: runtimeEffort } : {}),
+        ...(opts?.hydratedContext && opts.hydratedContext.length > 0
+          ? { hydrated_context: opts.hydratedContext }
+          : {}),
         ...(isSlidesMode
           ? {
               question: buildFunctionExplainPrompt({
@@ -205,11 +213,15 @@ export function useExplainAndChat({
         }
       }
     },
-    [api, depth, explainProvider, explainModel]
+    [api, depth, explainProvider, explainModel, explainEffort]
   );
 
   const sendAskMessage = useCallback(
-    async (ctx: ExplainSelectionContext, text: string) => {
+    async (
+      ctx: ExplainSelectionContext,
+      text: string,
+      hydratedContext?: HydratedContextItem[]
+    ) => {
       const selKey = explainSelectionKey(ctx);
       const trimmed = text.trim();
       if (!trimmed) return;
@@ -250,6 +262,7 @@ export function useExplainAndChat({
       const runtimeProvider =
         explainProvider && explainProvider !== "none" ? explainProvider : undefined;
       const runtimeModel = explainModel.trim() || undefined;
+      const runtimeEffort = explainEffort.trim() || undefined;
       const providerKey = runtimeProvider ?? "auto";
       const modelKey = runtimeModel ?? "";
       const storedSession = askSessionRef.current[selKey];
@@ -274,6 +287,10 @@ export function useExplainAndChat({
               symbol_name: ctx.symbolName ?? null,
               ...(runtimeProvider ? { provider: runtimeProvider } : {}),
               ...(runtimeModel ? { model: runtimeModel } : {}),
+              ...(runtimeEffort ? { effort: runtimeEffort } : {}),
+              ...(hydratedContext && hydratedContext.length > 0
+                ? { hydrated_context: hydratedContext }
+                : {}),
               ...(activeSessionId ? { session_id: activeSessionId } : {}),
               messages: nextHistory,
               depth,
@@ -343,6 +360,10 @@ export function useExplainAndChat({
             symbol_name: ctx.symbolName ?? null,
             ...(runtimeProvider ? { provider: runtimeProvider } : {}),
             ...(runtimeModel ? { model: runtimeModel } : {}),
+            ...(runtimeEffort ? { effort: runtimeEffort } : {}),
+            ...(hydratedContext && hydratedContext.length > 0
+              ? { hydrated_context: hydratedContext }
+              : {}),
             question: trimmed,
             depth,
           });
@@ -386,7 +407,7 @@ export function useExplainAndChat({
         }));
       }
     },
-    [api, depth, explainProvider, explainModel]
+    [api, depth, explainProvider, explainModel, explainEffort]
   );
 
   const stopAskChat = useCallback(() => {
@@ -458,6 +479,8 @@ export function useExplainAndChat({
     setExplainProvider,
     explainModel,
     setExplainModel,
+    explainEffort,
+    setExplainEffort,
     currentExplainPayload,
     availableExplainModes,
     currentAskTurns,

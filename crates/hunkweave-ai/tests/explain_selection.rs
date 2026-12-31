@@ -1056,3 +1056,78 @@ async fn stream_file_summary_and_example_streaming_emit_deltas_and_cache() {
     assert!(ex_cached.cached);
     assert_eq!(provider.call_count(), 2);
 }
+
+#[tokio::test]
+async fn hydrated_context_appears_in_prompt_filters_sensitive_and_invalidates_cache() {
+    let dir = TempDir::new().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("src")).expect("mkdir src");
+    std::fs::write(
+        dir.path().join("src/algo.rs"),
+        "pub fn run() { normalize_effort(None); }\n",
+    )
+    .expect("write algo.rs");
+    let store = StateStore::open(&dir.path().join("state.db")).expect("open store");
+    let (ledger, repos) = fixture_ledger_and_repo(&dir, "src/algo.rs", false);
+    let provider = MockExplainProvider::new(
+        "mock-ai",
+        json!({
+            "format": "example",
+            "markdown": "Uses normalize_effort safely."
+        }),
+    );
+
+    let safe_item = hunkweave_ai::HydratedContextItem {
+        id: "ast:src/models.rs:10:normalize_effort".to_string(),
+        name: "normalize_effort".to_string(),
+        kind: "fn".to_string(),
+        file_path: "src/models.rs".to_string(),
+        start_line: 10,
+        end_line: 14,
+        source: "ast".to_string(),
+        snippet: "pub fn normalize_effort(raw: Option<&str>) -> Option<String> { None }".to_string(),
+        est_tokens: 20,
+    };
+    let sensitive_item = hunkweave_ai::HydratedContextItem {
+        id: "ast:.env:1:SECRET".to_string(),
+        name: "SECRET".to_string(),
+        kind: "const".to_string(),
+        file_path: ".env".to_string(),
+        start_line: 1,
+        end_line: 1,
+        source: "ast".to_string(),
+        snippet: "SECRET_KEY=topsecret123".to_string(),
+        est_tokens: 8,
+    };
+
+    let base_req = ExplainRequest {
+        repo_id: "app".to_string(),
+        file_path: "src/algo.rs".to_string(),
+        start_line: 1,
+        end_line: 1,
+        selected_text: "normalize_effort(None)".to_string(),
+        mode: ExplainMode::Example,
+        ..Default::default()
+    };
+    let _ = generate_explanation(&base_req, &ledger, &repos, &provider, "m1", &store)
+        .await
+        .expect("base explain");
+    assert_eq!(provider.call_count(), 1);
+    assert!(!provider.calls()[0].1.contains("Referenced definitions from outside this diff"));
+
+    // Adding hydrated context invalidates cache, includes safe definition, and drops sensitive item.
+    let hydrated_req = ExplainRequest {
+        hydrated_context: vec![safe_item, sensitive_item],
+        ..base_req
+    };
+    let second = generate_explanation(&hydrated_req, &ledger, &repos, &provider, "m1", &store)
+        .await
+        .expect("hydrated explain");
+    assert!(!second.cached);
+    assert_eq!(provider.call_count(), 2);
+    let prompt = &provider.calls()[1].1;
+    assert!(prompt.contains("Referenced definitions from outside this diff"));
+    assert!(prompt.contains("normalize_effort"));
+    assert!(prompt.contains("src/models.rs:10 [ast]"));
+    assert!(!prompt.contains("topsecret123"));
+    assert!(!prompt.contains(".env"));
+}

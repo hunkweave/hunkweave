@@ -232,28 +232,118 @@ pub struct CommitSummary {
     pub subject: String,
     pub author: String,
     pub unix_time: i64,
+    #[serde(default)]
+    pub refs: Vec<String>,
 }
 
-pub fn recent_commits(root: &Path, limit: usize) -> Vec<CommitSummary> {
-    let count = format!("-n{}", limit.max(1));
-    let Some(out) = git_stdout(
-        root,
-        &["log", &count, "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct"],
-    ) else {
-        return Vec::new();
-    };
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct CommitPage {
+    pub commits: Vec<CommitSummary>,
+    pub has_more: bool,
+}
+
+fn parse_commit_refs(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.strip_prefix("tag: ").unwrap_or(s).to_string())
+        .collect()
+}
+
+fn parse_commit_log(out: &str) -> Vec<CommitSummary> {
     out.lines()
         .filter_map(|line| {
             let mut parts = line.split('\u{1f}');
+            let sha = parts.next()?.to_string();
+            let short_sha = parts.next()?.to_string();
+            let subject = parts.next()?.to_string();
+            let author = parts.next()?.to_string();
+            let unix_time = parts.next()?.parse().unwrap_or(0);
+            let refs = parts.next().map(parse_commit_refs).unwrap_or_default();
             Some(CommitSummary {
-                sha: parts.next()?.to_string(),
-                short_sha: parts.next()?.to_string(),
-                subject: parts.next()?.to_string(),
-                author: parts.next()?.to_string(),
-                unix_time: parts.next()?.parse().unwrap_or(0),
+                sha,
+                short_sha,
+                subject,
+                author,
+                unix_time,
+                refs,
             })
         })
         .collect()
+}
+
+const COMMIT_LOG_FORMAT: &str = "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct%x1f%D";
+
+pub fn recent_commits(root: &Path, limit: usize) -> Vec<CommitSummary> {
+    let count = format!("-n{}", limit.max(1));
+    let Some(out) = git_stdout(root, &["log", &count, COMMIT_LOG_FORMAT]) else {
+        return Vec::new();
+    };
+    parse_commit_log(&out)
+}
+
+/// Paginated, optionally filtered commit list for dynamic range selection.
+pub fn list_commits_page(
+    root: &Path,
+    query: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> CommitPage {
+    let clamped = limit.clamp(1, 100);
+    let fetch = clamped + 1;
+    let count_arg = format!("-n{fetch}");
+    let skip_arg = format!("--skip={offset}");
+    let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
+
+    let mut parsed = if let Some(q) = trimmed {
+        let grep_arg = format!("--grep={q}");
+        let mut args = vec![
+            "log",
+            &count_arg,
+            &skip_arg,
+            "--regexp-ignore-case",
+            "--fixed-strings",
+            &grep_arg,
+            COMMIT_LOG_FORMAT,
+        ];
+        // Also search author names with a simple combined check if grep returns nothing.
+        let mut rows = git_stdout(root, &args)
+            .map(|out| parse_commit_log(&out))
+            .unwrap_or_default();
+
+        if rows.is_empty() && offset == 0 {
+            let author_arg = format!("--author={q}");
+            args[5] = &author_arg;
+            rows = git_stdout(root, &args)
+                .map(|out| parse_commit_log(&out))
+                .unwrap_or_default();
+        }
+
+        if rows.is_empty()
+            && offset == 0
+            && (4..=40).contains(&q.len())
+            && q.chars().all(|c| c.is_ascii_hexdigit())
+            && verify_ref(root, q)
+        {
+            rows = git_stdout(root, &["log", "-n1", COMMIT_LOG_FORMAT, "--end-of-options", q])
+                .map(|out| parse_commit_log(&out))
+                .unwrap_or_default();
+        }
+
+        rows
+    } else {
+        git_stdout(root, &["log", &count_arg, &skip_arg, COMMIT_LOG_FORMAT])
+            .map(|out| parse_commit_log(&out))
+            .unwrap_or_default()
+    };
+
+    let has_more = parsed.len() > clamped;
+    parsed.truncate(clamped);
+    CommitPage {
+        commits: parsed,
+        has_more,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

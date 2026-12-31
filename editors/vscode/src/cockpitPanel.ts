@@ -998,9 +998,19 @@ export class CockpitPanelManager implements vscode.Disposable {
         } catch {
           sourceTarget = null;
         }
+        const symbolKind = classifyHoverSymbolKind(docsMarkdown);
+        const hasDefinition = Boolean(sourceTarget);
+        const isAtDefinition = Boolean(
+          sourceTarget &&
+            normalizeDiagPathKey(sourceTarget.absPath) === normalizeDiagPathKey(uri.fsPath) &&
+            Math.abs(sourceTarget.line - (lineIdx + 1)) <= 1
+        );
         reply(true, {
           docsMarkdown,
           symbolName: wordRange ? doc.getText(wordRange) : null,
+          symbolKind,
+          isAtDefinition,
+          hasDefinition,
           externalUrls,
           sourceTarget,
         });
@@ -1302,6 +1312,41 @@ function normalizeDiagPathKey(fsPath: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+export function classifyHoverSymbolKind(
+  docsMarkdown: string | null | undefined
+):
+  | "function"
+  | "method"
+  | "struct"
+  | "class"
+  | "interface"
+  | "trait"
+  | "enum"
+  | "type"
+  | "field"
+  | "variable"
+  | "constant"
+  | "module"
+  | "macro"
+  | null {
+  if (!docsMarkdown) return null;
+  const sig = docsMarkdown.slice(0, 400);
+  if (/\(method\)|\bmethod\b/i.test(sig)) return "method";
+  if (/\(function\)|\b(pub(?:\([^)]*\))?\s+)?(?:async\s+)?(fn|function|func|def|fun)\s+\w+/i.test(sig)) return "function";
+  if (/\bmacro_rules!\s|\bmacro\s+\w+|^\s*\w+!\s*\(/m.test(sig)) return "macro";
+  if (/\bstruct\s+\w+/i.test(sig)) return "struct";
+  if (/\binterface\s+\w+/i.test(sig)) return "interface";
+  if (/\btrait\s+\w+/i.test(sig)) return "trait";
+  if (/\benum\s+\w+/i.test(sig)) return "enum";
+  if (/\bclass\s+\w+/i.test(sig)) return "class";
+  if (/\btype\s+\w+/i.test(sig)) return "type";
+  if (/\bconst\s+\w+|\bstatic\s+\w+/i.test(sig)) return "constant";
+  if (/\(property\)|\bfield\b/i.test(sig)) return "field";
+  if (/\b(mod|module|namespace|package)\s+\w+/i.test(sig)) return "module";
+  if (/\(parameter\)|\(local\s+var\)|\b(let|var)\s+\w+/i.test(sig)) return "variable";
+  return null;
+}
+
 export function mapVsCodeDiagnostics(
   diags: readonly vscode.Diagnostic[]
 ): Array<{
@@ -1311,25 +1356,36 @@ export function mapVsCodeDiagnostics(
   severity: "error" | "warning" | "info";
   message: string;
   source: string | null;
+  tags?: Array<"unnecessary" | "deprecated">;
 }> {
   const errorKind = vscode.DiagnosticSeverity?.Error ?? 0;
   const warningKind = vscode.DiagnosticSeverity?.Warning ?? 1;
-  return diags.slice(0, 200).map((d) => ({
-    line: d.range.start.line + 1,
-    startCol: d.range.start.character + 1,
-    endCol:
-      d.range.end.line === d.range.start.line
-        ? d.range.end.character + 1
-        : d.range.start.character + 1,
-    severity:
-      d.severity === errorKind
-        ? "error"
-        : d.severity === warningKind
-        ? "warning"
-        : "info",
-    message: d.message,
-    source: d.source ?? null,
-  }));
+  const unnecessaryTag = vscode.DiagnosticTag?.Unnecessary ?? 1;
+  const deprecatedTag = vscode.DiagnosticTag?.Deprecated ?? 2;
+  return diags.slice(0, 200).map((d) => {
+    const tags: Array<"unnecessary" | "deprecated"> = [];
+    if (Array.isArray(d.tags)) {
+      if (d.tags.includes(unnecessaryTag)) tags.push("unnecessary");
+      if (d.tags.includes(deprecatedTag)) tags.push("deprecated");
+    }
+    return {
+      line: d.range.start.line + 1,
+      startCol: d.range.start.character + 1,
+      endCol:
+        d.range.end.line === d.range.start.line
+          ? d.range.end.character + 1
+          : d.range.start.character + 1,
+      severity:
+        d.severity === errorKind
+          ? "error"
+          : d.severity === warningKind
+          ? "warning"
+          : "info",
+      message: d.message,
+      source: d.source ?? null,
+      ...(tags.length > 0 ? { tags } : {}),
+    };
+  });
 }
 
 const DECL_KEYWORD_RE =

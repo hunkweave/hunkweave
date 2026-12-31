@@ -380,6 +380,119 @@ fn notes_are_isolated_per_session_and_clone_with_origin_lineage() {
 }
 
 #[test]
+fn hunk_reviews_are_isolated_per_session_clone_and_reset() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = StateStore::open(&dir.path().join("state.db")).expect("open store");
+    let hashes = vec!["h1".to_string(), "h2".to_string()];
+
+    store
+        .set_hunk_reviewed_for_session("session-a", "h1", "repoA", "src/a.rs", true)
+        .expect("mark h1 in session-a");
+    store
+        .bulk_set_reviewed_for_session(
+            "session-a",
+            &[("h2", "repoA", "src/b.rs")],
+            true,
+        )
+        .expect("bulk mark h2 in session-a");
+
+    // Session B must not see Session A's reviewed hunks.
+    assert_eq!(
+        store
+            .load_reviewed_hashes_for_session("session-a", &hashes)
+            .expect("load session-a"),
+        HashSet::from(["h1".to_string(), "h2".to_string()])
+    );
+    assert!(
+        store
+            .load_reviewed_hashes_for_session("session-b", &hashes)
+            .expect("load session-b")
+            .is_empty()
+    );
+
+    // Clone copies reviewed hashes into fork; unmarking in fork does not affect session-a.
+    assert_eq!(
+        store
+            .clone_reviewed_to_session("session-a", "session-a-fork")
+            .expect("clone reviewed"),
+        2
+    );
+    store
+        .set_hunk_reviewed_for_session("session-a-fork", "h1", "repoA", "src/a.rs", false)
+        .expect("unmark in fork");
+    assert_eq!(
+        store
+            .load_reviewed_hashes_for_session("session-a", &hashes)
+            .expect("reload session-a"),
+        HashSet::from(["h1".to_string(), "h2".to_string()])
+    );
+    assert_eq!(
+        store
+            .load_reviewed_hashes_for_session("session-a-fork", &hashes)
+            .expect("reload fork"),
+        HashSet::from(["h2".to_string()])
+    );
+
+    // Reset clears only session-a.
+    assert_eq!(
+        store
+            .reset_reviewed_for_session("session-a")
+            .expect("reset session-a"),
+        2
+    );
+    assert!(
+        store
+            .load_reviewed_hashes_for_session("session-a", &hashes)
+            .expect("reload session-a after reset")
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .load_reviewed_hashes_for_session("session-a-fork", &hashes)
+            .expect("fork unaffected by reset"),
+        HashSet::from(["h2".to_string()])
+    );
+}
+
+#[test]
+fn migrates_legacy_hunk_reviews_table_without_leaking_to_named_sessions() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("legacy.db");
+    {
+        let conn = Connection::open(&db_path).expect("open legacy db");
+        conn.execute_batch(
+            "CREATE TABLE hunk_reviews (
+                 content_hash TEXT PRIMARY KEY,
+                 repo_id TEXT,
+                 file_path TEXT,
+                 reviewed INTEGER NOT NULL,
+                 updated_at INTEGER
+             );
+             INSERT INTO hunk_reviews (content_hash, repo_id, file_path, reviewed, updated_at)
+             VALUES ('legacy_hash', 'repoA', 'src/lib.rs', 1, 100);",
+        )
+        .expect("seed legacy table");
+    }
+
+    let store = StateStore::open(&db_path).expect("migrate legacy db");
+    let hashes = vec!["legacy_hash".to_string()];
+
+    // Legacy rows live under '' and do not leak into named review sessions.
+    assert!(
+        store
+            .load_reviewed_hashes_for_session("new-review", &hashes)
+            .expect("named session")
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .load_reviewed_hashes(&hashes)
+            .expect("legacy unscoped"),
+        HashSet::from(["legacy_hash".to_string()])
+    );
+}
+
+#[test]
 fn build_agent_fix_prompt_formats_context_and_specs_cleanly() {
     let ledger = sample_ledger(
         "repoA#feat/one",

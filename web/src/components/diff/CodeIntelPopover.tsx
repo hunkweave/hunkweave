@@ -3,8 +3,13 @@ import { createPortal } from "react-dom";
 import { openExternalUrl } from "../../lib/ideBridge";
 import { Markdown } from "../../lib/markdown";
 import type { SymbolReviewContext } from "../../lib/symbolReviewContext";
-import type { IdeDiagnostic, IdeHoverResponse, IdeSourceTarget } from "../../types/ideIntel";
-import { Spinner } from "../ui";
+import type {
+  IdeDiagnostic,
+  IdeHoverResponse,
+  IdeSourceTarget,
+  IdeSymbolKind,
+} from "../../types/ideIntel";
+import { Badge, Spinner } from "../ui";
 import {
   IconAlertTriangle,
   IconArrowLeft,
@@ -23,6 +28,8 @@ export interface CodeIntelPopoverProps {
   x: number;
   y: number;
   symbolWord: string;
+  hoveredFilePath?: string | null;
+  hoveredLine?: number | null;
   loading: boolean;
   hover: IdeHoverResponse | null;
   diagnostics: IdeDiagnostic[];
@@ -123,6 +130,49 @@ export function sanitizeClientHtml(raw: string): string {
   return out.innerHTML;
 }
 
+const SHORT_KIND_LABEL: Partial<Record<IdeSymbolKind, string>> = {
+  function: "fn",
+  method: "method",
+  struct: "struct",
+  class: "class",
+  interface: "interface",
+  trait: "trait",
+  enum: "enum",
+  type: "type",
+  field: "field",
+  variable: "var",
+  constant: "const",
+  module: "mod",
+  macro: "macro",
+};
+
+/** Fallback classifier when an IDE plugin doesn't include `symbolKind` in hover payloads. */
+export function inferSymbolKind(hover: IdeHoverResponse | null): IdeSymbolKind | null {
+  if (!hover) return null;
+  if (hover.symbolKind) return hover.symbolKind;
+  const raw = [hover.signature ?? "", hover.docsMarkdown ?? "", hover.docsHtml ?? ""]
+    .join("\n")
+    .replace(/<[^>]+>/g, " ")
+    .slice(0, 400);
+  if (!raw.trim()) return null;
+  if (/\(method\)|\bmethod\b/i.test(raw)) return "method";
+  if (/\(function\)|\b(pub(?:\([^)]*\))?\s+)?(?:async\s+)?(fn|function|func|def|fun)\s+\w+/i.test(raw)) {
+    return "function";
+  }
+  if (/\bmacro_rules!\s|\bmacro\s+\w+|^\s*\w+!\s*\(/m.test(raw)) return "macro";
+  if (/\bstruct\s+\w+/i.test(raw)) return "struct";
+  if (/\binterface\s+\w+/i.test(raw)) return "interface";
+  if (/\btrait\s+\w+/i.test(raw)) return "trait";
+  if (/\benum\s+\w+/i.test(raw)) return "enum";
+  if (/\bclass\s+\w+/i.test(raw)) return "class";
+  if (/\btype\s+\w+/i.test(raw)) return "type";
+  if (/\bconst\s+\w+|\bstatic\s+\w+/i.test(raw)) return "constant";
+  if (/\(property\)|\bfield\b/i.test(raw)) return "field";
+  if (/\b(mod|module|namespace|package)\s+\w+/i.test(raw)) return "module";
+  if (/\(parameter\)|\(local\s+var\)|\b(let|var)\s+\w+/i.test(raw)) return "variable";
+  return null;
+}
+
 /**
  * Editorial hover card rendered over code tokens showing live IDE signatures,
  * documentation (with interactive `psi_element://` and external links),
@@ -132,6 +182,8 @@ export function CodeIntelPopover({
   x,
   y,
   symbolWord,
+  hoveredFilePath = null,
+  hoveredLine = null,
   loading,
   hover,
   diagnostics,
@@ -293,12 +345,44 @@ export function CodeIntelPopover({
 
   const activeHover = linkedDoc?.hover ?? hover;
   const activeTitle = linkedDoc?.symbolWord ?? hover?.symbolName ?? symbolWord;
+  const resolvedKind = inferSymbolKind(activeHover);
+  const shortKindLabel = resolvedKind ? SHORT_KIND_LABEL[resolvedKind] ?? null : null;
+  const isCallable =
+    resolvedKind === "function" || resolvedKind === "method" || resolvedKind === "macro";
+  const hasDef = activeHover?.hasDefinition ?? Boolean(activeHover?.sourceTarget);
+  const matchesHoveredLocation = Boolean(
+    activeHover?.sourceTarget &&
+      hoveredFilePath &&
+      hoveredLine != null &&
+      (activeHover.sourceTarget.repoRelPath === hoveredFilePath ||
+        activeHover.sourceTarget.absPath.endsWith(`/${hoveredFilePath}`) ||
+        activeHover.sourceTarget.absPath.endsWith(`\\${hoveredFilePath}`)) &&
+      Math.abs(activeHover.sourceTarget.line - hoveredLine) <= 1
+  );
+  const atDef =
+    docHistory.length === 0 && (activeHover?.isAtDefinition ?? matchesHoveredLocation);
   const safeDocsHtml = useMemo(
     () => (activeHover?.docsHtml ? sanitizeClientHtml(activeHover.docsHtml) : null),
     [activeHover?.docsHtml]
   );
   const hasRichDocs = Boolean(activeHover?.docsMarkdown || safeDocsHtml);
   const isBusy = loading || linkLoading;
+  const showSourceAction = Boolean(
+    docHistory.length > 0 && canIdeNavigate && onOpenSource && activeHover?.sourceTarget
+  );
+  const showDefActions = Boolean(
+    canIdeNavigate && !isBusy && !atDef && (hasDef || activeHover == null)
+  );
+  const showUsagesAction = Boolean(
+    !isBusy &&
+      (hasDef ||
+        atDef ||
+        resolvedKind !== null ||
+        /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(activeTitle))
+  );
+  const showExplainFnAction = Boolean(
+    onExplainFunction && !isBusy && (isCallable || (resolvedKind === null && activeHover == null))
+  );
 
   const handleDocClick = (e: React.MouseEvent<HTMLElement>) => {
     const anchor = (e.target as HTMLElement | null)?.closest("a");
@@ -394,9 +478,21 @@ export function CodeIntelPopover({
               <IconArrowLeft className="h-3 w-3" />
             </button>
           )}
+          {shortKindLabel && (
+            <span data-testid="hover-symbol-kind" className="inline-flex shrink-0">
+              <Badge tone="accent" size="xs" mono>
+                {shortKindLabel}
+              </Badge>
+            </span>
+          )}
           <span className="truncate font-mono text-[11px] font-semibold text-slate-900">
             {activeTitle}
           </span>
+          {atDef && !isBusy && docHistory.length === 0 && (
+            <Badge tone="neutral" size="xs">
+              At def
+            </Badge>
+          )}
           {reviewContext && statusPillLabel && docHistory.length === 0 && (
             <button
               type="button"
@@ -632,19 +728,19 @@ export function CodeIntelPopover({
       </div>
 
       <div className="flex flex-wrap items-center gap-1 border-t border-[var(--hw-border)] bg-[var(--hw-subtle)]/70 px-2.5 py-1.5">
-        {canIdeNavigate && (
+        {showSourceAction && onOpenSource && (
+          <button
+            type="button"
+            title="Open source file in IDE"
+            onClick={() => onOpenSource(activeHover?.sourceTarget ?? null)}
+            className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
+          >
+            <IconCode className="h-3 w-3" />
+            <span>Source</span>
+          </button>
+        )}
+        {showDefActions && (
           <>
-            {onOpenSource && (
-              <button
-                type="button"
-                title="Open source file in IDE"
-                onClick={() => onOpenSource(activeHover?.sourceTarget ?? null)}
-                className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
-              >
-                <IconCode className="h-3 w-3" />
-                <span>Source</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={onPeekDef}
@@ -663,16 +759,18 @@ export function CodeIntelPopover({
             </button>
           </>
         )}
-        <button
-          type="button"
-          onClick={onFindUsages}
-          className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
-        >
-          <IconCrosshair className="h-3 w-3" />
-          <span>Usages</span>
-        </button>
+        {showUsagesAction && (
+          <button
+            type="button"
+            onClick={onFindUsages}
+            className="inline-flex items-center gap-1 rounded border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-0.5 text-[10.5px] font-medium text-slate-700 hover:border-[var(--hw-accent)] hover:text-[var(--hw-accent-text)]"
+          >
+            <IconCrosshair className="h-3 w-3" />
+            <span>Usages</span>
+          </button>
+        )}
         <div className="ml-auto flex items-center gap-1">
-          {onExplainFunction && (
+          {showExplainFnAction && onExplainFunction && (
             <button
               type="button"
               data-testid="hover-explain-fn-btn"
