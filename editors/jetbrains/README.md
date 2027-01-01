@@ -2,9 +2,11 @@
 
 Story-driven local code review inside IntelliJ IDEA, RustRover, WebStorm, PyCharm, GoLand, CLion, and Android Studio.
 
-[![Watch the RevBook 0.3.0 Tour](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+**Open Source (MIT / Apache-2.0) · 100% Local · Uses Your Own AI CLIs (`claude`, `codex`, `copilot`, `agy`) · Works 100% Offline**
 
-*Watch the [3-minute walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU).*
+[![Watch the RevBook Walkthrough](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+
+*Watch the [RevBook walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU).*
 
 ## Features
 
@@ -20,13 +22,13 @@ JetBrains IDE integration:
 - **Native Editor Integration**: **Open in Editor**, **Open Native Diff**, unresolved review notes as editor gutter markers with hover text and click-to-focus, balloon notifications, and live `RevBook: X/Y hunks` status bar progress.
 - **Zero Setup**: Uses a configured `Binary path`, `revbook` on `PATH`, or offers 1-click SHA-256-verified download from GitHub Releases (with static `musl` binaries on Linux).
 
-## What's New in 0.3.0
+## What's New in 0.4.0
 
-- **Native IDE Code Intelligence**: Hover docs with links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library and dependency sources), and collapsible code blocks across all diff modes.
-- **Adaptive Slides Explainer & Full-File Walkthrough**: Interactive slide-by-slide explanations (Black Box + Step-by-Step Slides) for functions and selections, plus a syntax-highlighted walkthrough synced side by side with code.
-- **Living Codebase Map, Context Health & Built-in Prompts**: Visualize project structure and module heat, keep `AGENTS.md` / `docs/` context aligned, and customize or reset built-in AI prompts in Settings.
-- **Demo Review, Command Palette & Diagnostics**: Try RevBook with zero setup, jump anywhere with `Cmd/Ctrl+K`, copy a paste-ready **PR Review Digest**, and run **Setup Doctor** in one panel.
-- **Redesigned UI, Performance & Security**: Editorial themes with 5 high-contrast accent palettes, vector icons, unified resizable **AI Dock**, sticky real-code minimap, dark-mode plugin icon, faster large-repo loading, Windows compatibility fixes, and hardened webview/file security.
+- **Rebrand to RevBook**: Fresh `dev.revbook.jetbrains` identity, exact two-tone geometric logo kit, and Wave 3 editorial hairline design system (custom in-DOM components fixing Linux JCEF dropdown alignment).
+- **Local Codebase Indexing & Context Pills**: Persistent incremental SQLite + Tree-sitter + FTS5 index paired with JetBrains PSI definitions to attach external signatures before `Explain` and `Ask`, plus **External Blast Radius** and **0-Token Doc Drift** (`AGENTS.md` / `CLAUDE.md` / `docs/`).
+- **Explore Codebase Mode**: New **Explore** tab with auto-detected entry points, **Architectural Tours**, **Task Locator**, cross-file **Trace Flow** sequence diagrams, and **Copy Mentor Questions**.
+- **Native IDE Intelligence Upgrade**: Unopened-file `PsiErrorElement` diagnostics & unused-symbol dimming, full-struct **Peek Definition** (fixing Rust attribute/macro truncation), **Hybrid Usages** (inline peek ↔ bottom/side dock), per-session gutter note isolation, bidirectional JCEF OS clipboard, and tab restart recovery.
+- **Better AI Controls & Review Flow**: Dynamic model discovery across all 4 AI CLIs, separate multi-step **Effort** switch, compact auto-syncing **AI Dock**, post-fix delta comparison, commit range picker, and mid-review file/context additions.
 - See the [Changelog](https://github.com/revbook-dev/revbook/blob/main/CHANGELOG.md) for full details.
 
 ## Building Locally

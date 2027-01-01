@@ -95,7 +95,9 @@ describe("clipboard bridge", () => {
     input.addEventListener("input", onInput);
 
     try {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, cancelable: true }));
+      const copyEvent = new KeyboardEvent("keydown", { key: "c", ctrlKey: true, cancelable: true });
+      window.dispatchEvent(copyEvent);
+      expect(copyEvent.defaultPrevented).toBe(true);
       expect(sent.some((m) => m.type === "clipboard-write" && m.text === "hello")).toBe(true);
 
       sent.length = 0;
@@ -115,6 +117,46 @@ describe("clipboard bridge", () => {
         expect(input.value).toBe("PASTED world");
       });
       expect(onInput).toHaveBeenCalledTimes(2);
+    } finally {
+      dispose();
+      input.remove();
+    }
+  });
+
+  it("handles ide-clipboard-action copy, cut, and paste events from host IDE", () => {
+    const sent: Array<Record<string, unknown>> = [];
+    window.acquireVsCodeApi = () => ({
+      postMessage: (msg) => sent.push(msg as Record<string, unknown>),
+    });
+
+    const dispose = installIdeClipboardShortcuts();
+    const input = document.createElement("input");
+    input.value = "alpha beta";
+    document.body.appendChild(input);
+    input.focus();
+
+    try {
+      input.setSelectionRange(0, 5);
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { type: "ide-clipboard-action", action: "copy" } })
+      );
+      expect(sent.some((m) => m.type === "clipboard-write" && m.text === "alpha")).toBe(true);
+
+      sent.length = 0;
+      input.setSelectionRange(0, 5);
+      window.dispatchEvent(
+        new MessageEvent("message", { data: { type: "ide-clipboard-action", action: "cut" } })
+      );
+      expect(sent.some((m) => m.type === "clipboard-write" && m.text === "alpha")).toBe(true);
+      expect(input.value).toBe(" beta");
+
+      input.setSelectionRange(0, 0);
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "ide-clipboard-action", action: "paste", text: "gamma" },
+        })
+      );
+      expect(input.value).toBe("gamma beta");
     } finally {
       dispose();
       input.remove();

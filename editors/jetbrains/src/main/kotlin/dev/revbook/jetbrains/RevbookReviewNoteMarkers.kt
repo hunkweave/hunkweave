@@ -22,7 +22,10 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
 import java.awt.Color
 import java.awt.Font
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.swing.Icon
 
 data class RevbookReviewNoteMarker(
@@ -247,6 +250,105 @@ class RevbookReviewNoteMarkers(private val project: Project) : Disposable {
                 }
             }
             return normalized
+        }
+
+        private const val RENAME_CACHE_TTL_MS = 30_000L
+        private val renameCache = ConcurrentHashMap<Path, Pair<Long, Map<String, String>>>()
+
+        internal fun parseGitRenameMap(output: String): Map<String, String> {
+            val pairs = mutableListOf<Pair<String, String>>()
+            for (raw in output.lineSequence()) {
+                val parts = raw.split('\t')
+                if (parts.size < 3 || !parts[0].startsWith('R')) continue
+                val oldNorm = parts[1].trim().replace('\\', '/')
+                val newNorm = parts[2].trim().replace('\\', '/')
+                if (oldNorm.isNotEmpty() && newNorm.isNotEmpty() && oldNorm != newNorm) {
+                    pairs.add(oldNorm to newNorm)
+                }
+            }
+            val map = mutableMapOf<String, String>()
+            for ((oldP, newP) in pairs.asReversed()) {
+                map[oldP] = newP
+            }
+            return map
+        }
+
+        internal fun parseGitRenameChain(output: String, startRel: String): String? {
+            val start = startRel.replace('\\', '/')
+            val map = parseGitRenameMap(output)
+            var cur = start
+            val seen = mutableSetOf(cur)
+            repeat(16) {
+                val next = map[cur] ?: return@repeat
+                if (!seen.add(next)) return@repeat
+                cur = next
+            }
+            return if (cur != start) cur else null
+        }
+
+        private fun getCachedRenameMap(root: Path): Map<String, String> {
+            val now = System.currentTimeMillis()
+            val cached = renameCache[root]
+            if (cached != null && now - cached.first < RENAME_CACHE_TTL_MS) {
+                return cached.second
+            }
+            val loaded = runCatching {
+                val proc = ProcessBuilder(
+                    "git",
+                    "-c",
+                    "core.quotePath=false",
+                    "log",
+                    "-n",
+                    "100",
+                    "-M",
+                    "--diff-filter=R",
+                    "--name-status",
+                    "--format="
+                )
+                    .directory(root.toFile())
+                    .redirectErrorStream(true)
+                    .start()
+                val text = proc.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (!proc.waitFor(1500, TimeUnit.MILLISECONDS)) {
+                    proc.destroyForcibly()
+                    emptyMap()
+                } else if (proc.exitValue() == 0) {
+                    parseGitRenameMap(text)
+                } else {
+                    emptyMap()
+                }
+            }.getOrDefault(emptyMap())
+            renameCache[root] = now to loaded
+            return loaded
+        }
+
+        /**
+         * Resolves [relPath] inside [repoRoot] and, if the file no longer exists on disk (for example
+         * when reviewing a historical commit range before a rename), follows git's rename chain to the
+         * live file while still enforcing repository root containment and symlink checks.
+         */
+        fun resolveExistingRepoPath(
+            repoRoot: String,
+            relPath: String,
+            allowedRoots: Collection<Path>? = null
+        ): Path? {
+            val absPath = resolveRepoPath(repoRoot, relPath, allowedRoots) ?: return null
+            if (Files.isRegularFile(absPath)) return absPath
+            val root = runCatching { Path.of(repoRoot).toAbsolutePath().normalize() }.getOrNull()
+                ?: return absPath
+            val map = getCachedRenameMap(root)
+            var cur = relPath.replace('\\', '/')
+            val seen = mutableSetOf(cur)
+            repeat(16) {
+                val next = map[cur] ?: return@repeat
+                if (!seen.add(next)) return@repeat
+                cur = next
+            }
+            if (cur != relPath.replace('\\', '/')) {
+                val mapped = resolveRepoPath(repoRoot, cur, allowedRoots)
+                if (mapped != null && Files.isRegularFile(mapped)) return mapped
+            }
+            return absPath
         }
 
         fun resolveRepoPath(

@@ -72,4 +72,22 @@ class RevbookBridgeSecurityTest {
         assertNull(RevbookCockpitPanel.normalizeStaticResourcePath("http://revbook.local/%2e%2e/META-INF/plugin.xml"))
         assertNull(RevbookCockpitPanel.normalizeStaticResourcePath("http://revbook.local/assets\\..\\plugin.xml"))
     }
+
+    @Test
+    fun parseGitRenameChainFollowsSingleAndMultiHopRenames() {
+        val output = """
+            R098	crates/mid/src/hydrate.rs	crates/revbook-ast/src/hydrate.rs
+            R100	crates/hunkweave-ast/src/hydrate.rs	crates/mid/src/hydrate.rs
+            R090	a/b.rs	c/d.rs
+        """.trimIndent()
+        assertEquals(
+            "crates/revbook-ast/src/hydrate.rs",
+            RevbookReviewNoteMarkers.parseGitRenameChain(output, "crates/hunkweave-ast/src/hydrate.rs")
+        )
+        assertEquals("c/d.rs", RevbookReviewNoteMarkers.parseGitRenameChain(output, "a/b.rs"))
+        assertNull(RevbookReviewNoteMarkers.parseGitRenameChain(output, "missing.rs"))
+
+        val cyclic = "R100\tb.rs\ta.rs\nR100\ta.rs\tb.rs\n"
+        RevbookReviewNoteMarkers.parseGitRenameChain(cyclic, "a.rs")
+    }
 }

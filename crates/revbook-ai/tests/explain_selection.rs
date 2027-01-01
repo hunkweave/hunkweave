@@ -409,7 +409,10 @@ async fn explain_rejects_unknown_file_without_calling_provider() {
     let dir = TempDir::new().expect("tempdir");
     let store = StateStore::open(&dir.path().join("state.db")).expect("open store");
     let (ledger, repos) = fixture_ledger_and_repo(&dir, "src/algo.rs", false);
-    let provider = MockExplainProvider::new("mock-ai", json!({ "format": "example" }));
+    let provider = MockExplainProvider::new(
+        "mock-ai",
+        json!({ "format": "example", "markdown": "Returns 42." }),
+    );
 
     let req = ExplainRequest {
         repo_id: "app".to_string(),
@@ -1130,4 +1133,47 @@ async fn hydrated_context_appears_in_prompt_filters_sensitive_and_invalidates_ca
     assert!(prompt.contains("src/models.rs:10 [ast]"));
     assert!(!prompt.contains("topsecret123"));
     assert!(!prompt.contains(".env"));
+}
+
+#[tokio::test]
+async fn explain_allows_existing_out_of_diff_repo_file_and_still_blocks_sensitive() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = StateStore::open(&dir.path().join("state.db")).expect("open store");
+    let (ledger, repos) = fixture_ledger_and_repo(&dir, "src/algo.rs", false);
+    fs::create_dir_all(dir.path().join("src")).expect("mkdir");
+    fs::write(
+        dir.path().join("src/helper.rs"),
+        "pub fn helper_fn() -> i32 {\n    42\n}\n",
+    )
+    .expect("write helper.rs");
+    fs::write(dir.path().join(".env"), "API_KEY=secret123\n").expect("write .env");
+
+    let provider = MockExplainProvider::new(
+        "mock-ai",
+        json!({ "format": "example", "markdown": "Returns 42." }),
+    );
+    let helper_req = ExplainRequest {
+        repo_id: "app".to_string(),
+        file_path: "src/helper.rs".to_string(),
+        start_line: 1,
+        end_line: 3,
+        selected_text: "pub fn helper_fn() -> i32 { 42 }".to_string(),
+        mode: ExplainMode::Example,
+        ..Default::default()
+    };
+    let _ = generate_explanation(&helper_req, &ledger, &repos, &provider, "m1", &store)
+        .await
+        .expect("out-of-diff repo file should explain");
+    assert_eq!(provider.call_count(), 1);
+    assert!(provider.calls()[0].1.contains("helper_fn"));
+
+    let env_req = ExplainRequest {
+        file_path: ".env".to_string(),
+        ..helper_req
+    };
+    let err = generate_explanation(&env_req, &ledger, &repos, &provider, "m1", &store)
+        .await
+        .expect_err("sensitive out-of-diff file must be blocked");
+    assert!(matches!(err, AiError::Forbidden(_)));
+    assert_eq!(provider.call_count(), 1);
 }

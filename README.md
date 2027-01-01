@@ -3,27 +3,27 @@
 [![CI](https://github.com/revbook-dev/revbook/actions/workflows/ci.yml/badge.svg)](https://github.com/revbook-dev/revbook/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/revbook-dev/revbook)](https://github.com/revbook-dev/revbook/releases)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](./LICENSE-MIT)
-[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/revbook.revbook?label=VS%20Code)](https://marketplace.visualstudio.com/items?itemName=revbook.revbook)
+[![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/revbook-dev.revbook?label=VS%20Code)](https://marketplace.visualstudio.com/items?itemName=revbook-dev.revbook)
 
-Story-driven local code review across single or multi-repository diffs, pull requests, and design specs.
+**Open Source (MIT / Apache-2.0) · 100% Local (`127.0.0.1`) · Uses Your Own AI CLIs (`claude`, `codex`, `copilot`, `agy`) · Works 100% Offline**
 
-Modern AI tools write code faster than ever — the real bottleneck is **understanding and reviewing it**. `revbook` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, guards sensitive files from ever leaving your machine, and weaves the review into ordered chapters, native code intelligence, and multi-view dependency maps in a single-binary local cockpit.
+Modern AI tools write code faster than ever — the real bottleneck is **reading, understanding, and trusting it**. `revbook` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, excludes sensitive files with an automatic Secret Guard, and turns diffs and entire repositories into ordered chapters, cross-file context, native IDE intelligence, and guided architectural tours in a single-binary local cockpit.
 
-[![Watch the RevBook 0.3.0 Tour](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+[![Watch the RevBook Walkthrough](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
 
-*Watch the [3-minute walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU) — or explore individual feature demos in the [Feature Guide](./docs/FEATURES.md).*
+*Watch the [RevBook walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU) — or explore feature demos in the [Feature Guide](./docs/FEATURES.md).*
 
 ## Features
 
-See the full [Feature Guide](./docs/FEATURES.md) for how each feature fits into your review workflow.
+See the full [Feature Guide](./docs/FEATURES.md) for how each feature fits into your review and onboarding workflow.
 
-- **100% hunk coverage & Focused Review Mode**: Every non-excluded hunk is deterministically indexed and verified, with a one-file-at-a-time focus flow, verification checkpoints, and auto-advance on approval.
+- **Story Chapters, 100% Hunk Coverage & Focused Review**: Every non-excluded hunk is deterministically indexed and verified, with a one-file-at-a-time focus flow, double-arrow unreviewed navigation, reset-progress & close-and-delete actions, commit range picker, mid-review file/context additions, and auto-advance on approval.
 - **5 Diff View Modes + Sticky Real-Code Minimap**: Switch between **Unified**, **Split**, **Connected Ribbon**, **Clean Reading**, and **3-Way Diff**, paired with a sticky real-code minimap and overview ruler.
-- **Native IDE Code Intelligence**: Hover documentation with external and source links, syntax-highlighted **Peek Definition**, **Usages**, **Go to Definition** (including standard library and dependency sources), and collapsible code blocks across all diff modes.
-- **Interactive AI Understanding (Optional)**: **Adaptive Slides Explainer**, line-mapped **Full-File Walkthrough** (Shiki-highlighted), unified resizable **AI Dock** (File Summary, Explain, Ask chat), and **Customizable Built-in Prompts** — or run 100% offline with `--strategy none`.
-- **Codebase Awareness & Curated Context**: Multi-view **System Map**, **Living Codebase Map**, **Context Health** (spotting stale `AGENTS.md` / `CLAUDE.md` / `docs/`), **Curated Editor Context & Context-Only Reviews**, plus multi-repo and GitHub/GitLab PR reviews.
-- **Review Persistence, Fix Verification & Export**: SQLite-backed inline notes with IDE gutter markers, focused fix prompts, separate verification reviews with side-by-side **Version Comparison**, and 1-click **PR Review Digest** export.
-- **Zero-Setup Onboarding & Themes**: **1-Click Demo Review**, **Command Palette (`Cmd/Ctrl+K`)**, **Setup & Environment Doctor**, `Auto / Light / Dark` themes with **5 high-contrast accent palettes**, live IDE theme sync, **Ignore Whitespace (`-w`)**, and live working-tree change detection.
+- **Native IDE Code Intelligence in Diffs**: Live IDE **diagnostics & unused-symbol dimming** (VS Code & JetBrains), contextual hover documentation, full-struct syntax-highlighted **Peek Definition**, **Hybrid Usages** (inline peek ↔ bottom/side dock), **Go to Definition** (including stdlib & dependency sources), and collapsible code blocks across all diff modes.
+- **Local Codebase Indexing & Context-Hydrated AI**: Persistent incremental **SQLite + Tree-sitter + FTS5** index (`blake3` content-addressed updates, up to 10,000 files) paired with IDE LSP/PSI definitions to attach external signatures as **Context Pills** before `Explain` and `Ask` — cutting out-of-context guessing. Includes **Adaptive Slides**, **Line-Mapped Walkthrough**, **Cross-File Trace Flow** sequence diagrams, a compact auto-syncing **AI Dock**, customizable built-in prompts, dynamic model discovery, and a separate **stepped Effort switch**.
+- **Explore Codebase & Repo Awareness (Beyond Diffs)**: Dedicated **Explore** tab with auto-detected entry points, **Architectural Tours**, **Task Locator**, **Living Codebase Map**, **Copy Mentor Questions**, inline **External Callers Outside This Diff** blast radius, and a **0-Token Doc Drift** checker for `AGENTS.md`, `CLAUDE.md`, and `docs/`.
+- **Closed Agent Review Loop & Persistence**: Per-session SQLite-backed inline notes with IDE gutter markers, bidirectional OS clipboard bridge, tab restart recovery, focused AI agent fix prompts, separate verification reviews with side-by-side **Version Comparison** & delta summaries, and 1-click **PR Review Digest** export.
+- **Trust, Privacy & Zero-Setup Onboarding**: Open source, runs strictly on `127.0.0.1` with zero telemetry and automatic Secret Guard; **1-Click Demo Review**, **Command Palette (`Cmd/Ctrl+K`)**, **Setup Doctor**, editorial Light/Dark themes with **5 accent palettes**, **Ignore Whitespace (`-w`)**, and live working-tree change detection.
 - **Pluggable analysis strategies**:
   - `digest-ai` (default): Language-agnostic diff analysis (single-pass synthesis for compact diffs; parallel map batches for large diffs).
   - `ast-hybrid`: Extracts Rust/TypeScript/JavaScript symbols & imports locally via `tree-sitter` for verified static dependency edges.

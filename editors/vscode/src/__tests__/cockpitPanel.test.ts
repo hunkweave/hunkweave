@@ -196,4 +196,19 @@ describe("webview message validation", () => {
     expect(classifyHoverSymbolKind("```ts\ninterface DiffScope {}\n```")).toBe("interface");
     expect(classifyHoverSymbolKind("```ts\n(method) Foo.bar(): void\n```")).toBe("method");
   });
+
+  it("follows single and multi-hop git rename chains and guards cycles", async () => {
+    const { parseGitRenameChain } = await import("../cockpitPanel.js");
+    const output = [
+      "R098\tcrates/mid/src/hydrate.rs\tcrates/revbook-ast/src/hydrate.rs",
+      "R100\tcrates/hunkweave-ast/src/hydrate.rs\tcrates/mid/src/hydrate.rs",
+      "R090\ta/b.rs\tc/d.rs",
+    ].join("\n");
+    expect(parseGitRenameChain(output, "crates/hunkweave-ast/src/hydrate.rs")).toBe(
+      "crates/revbook-ast/src/hydrate.rs"
+    );
+    expect(parseGitRenameChain(output, "a/b.rs")).toBe("c/d.rs");
+    expect(parseGitRenameChain(output, "missing.rs")).toBeNull();
+    expect(() => parseGitRenameChain("R100\tb.rs\ta.rs\nR100\ta.rs\tb.rs\n", "a.rs")).not.toThrow();
+  });
 });

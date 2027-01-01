@@ -375,6 +375,91 @@ pub fn normalize_rel_path_str(rel_path: &str) -> Result<String, CoreError> {
     Ok(parts.join("/"))
 }
 
+/// Parses `git log -M --diff-filter=R --name-status --format=` output (newest commits first)
+/// and follows forward rename hops (`old -> new`) from `start_rel` up to 16 hops.
+fn parse_git_rename_chain(output: &str, start_rel: &str) -> Option<String> {
+    let start = start_rel.replace('\\', "/");
+    let mut pairs = Vec::new();
+    for raw in output.lines() {
+        let mut parts = raw.split('\t');
+        let Some(status) = parts.next() else {
+            continue;
+        };
+        if !status.starts_with('R') {
+            continue;
+        }
+        let (Some(old_p), Some(new_p)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let old_norm = old_p.trim().replace('\\', "/");
+        let new_norm = new_p.trim().replace('\\', "/");
+        if !old_norm.is_empty() && !new_norm.is_empty() && old_norm != new_norm {
+            pairs.push((old_norm, new_norm));
+        }
+    }
+
+    let mut renames: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (old_p, new_p) in pairs.into_iter().rev() {
+        renames.insert(old_p, new_p);
+    }
+
+    let mut cur = start.clone();
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(cur.clone());
+    for _ in 0..16 {
+        let Some(next) = renames.get(&cur) else {
+            break;
+        };
+        if !seen.insert(next.clone()) {
+            break;
+        }
+        cur = next.clone();
+    }
+    if cur != start { Some(cur) } else { None }
+}
+
+/// Resolves `rel_path` on disk inside `root`, falling back to git rename history (up to 100 commits)
+/// when reviewing historical commits whose files were later renamed on the working tree.
+pub fn resolve_renamed_repo_path(root: &Path, rel_path: &str) -> Option<String> {
+    let clean = normalize_rel_path_str(rel_path).ok()?;
+    if resolve_inside_root(root, &clean)
+        .ok()
+        .is_some_and(|p| p.is_file())
+    {
+        return Some(clean);
+    }
+    let output = git_command(
+        root,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "log",
+            "-n",
+            "100",
+            "-M",
+            "--diff-filter=R",
+            "--name-status",
+            "--format=",
+        ],
+    )
+    .output()
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let target = parse_git_rename_chain(&stdout, &clean)?;
+    let normalized_target = normalize_rel_path_str(&target).ok()?;
+    if resolve_inside_root(root, &normalized_target)
+        .ok()
+        .is_some_and(|p| p.is_file())
+    {
+        Some(normalized_target)
+    } else {
+        None
+    }
+}
+
 /// Joins `rel_path` onto `root`, rejecting traversal/absolute paths and symlinks resolving outside `root`.
 pub fn resolve_inside_root(root: &Path, rel_path: &str) -> Result<PathBuf, CoreError> {
     let clean = normalize_rel_path_str(rel_path)?;
@@ -1798,5 +1883,64 @@ mod tests {
             exclude_untracked: false,
         };
         assert_eq!(compute_working_tree_fingerprint(&[repo]), None);
+    }
+
+    #[test]
+    fn parse_git_rename_chain_follows_single_and_multi_hop_renames() {
+        // Newest commit first (matching git log output order).
+        let output = "\
+R098\tcrates/mid/src/hydrate.rs\tcrates/revbook-ast/src/hydrate.rs
+R100\tcrates/hunkweave-ast/src/hydrate.rs\tcrates/mid/src/hydrate.rs
+R090\ta/b.rs\tc/d.rs
+M\tsrc/ignored.rs
+";
+        assert_eq!(
+            parse_git_rename_chain(output, "crates/hunkweave-ast/src/hydrate.rs"),
+            Some("crates/revbook-ast/src/hydrate.rs".to_string())
+        );
+        assert_eq!(
+            parse_git_rename_chain(output, "a/b.rs"),
+            Some("c/d.rs".to_string())
+        );
+        assert_eq!(parse_git_rename_chain(output, "missing.rs"), None);
+
+        // Cycle guard terminates cleanly.
+        let cyclic = "R100\tb.rs\ta.rs\nR100\ta.rs\tb.rs\n";
+        let _ = parse_git_rename_chain(cyclic, "a.rs");
+    }
+
+    #[test]
+    fn resolve_renamed_repo_path_resolves_git_rename_on_disk() {
+        let dir = tempfile::tempdir().expect("repo");
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .current_dir(dir.path())
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .status()
+                .expect("git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run(&["init"]);
+        fs::create_dir_all(dir.path().join("old")).unwrap();
+        fs::write(dir.path().join("old/foo.rs"), "pub fn hello() {}\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-m", "initial"]);
+        fs::create_dir_all(dir.path().join("new")).unwrap();
+        run(&["mv", "old/foo.rs", "new/foo.rs"]);
+        run(&["commit", "-m", "rename foo"]);
+
+        assert_eq!(
+            resolve_renamed_repo_path(dir.path(), "old/foo.rs"),
+            Some("new/foo.rs".to_string())
+        );
+        assert_eq!(
+            resolve_renamed_repo_path(dir.path(), "new/foo.rs"),
+            Some("new/foo.rs".to_string())
+        );
+        assert_eq!(resolve_renamed_repo_path(dir.path(), "does/not/exist.rs"), None);
     }
 }

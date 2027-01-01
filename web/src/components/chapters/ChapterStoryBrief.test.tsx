@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChapterStoryBrief } from "./ChapterStoryBrief";
+import { ChapterStoryBrief, isTestFilePath } from "./ChapterStoryBrief";
 import { FocusHeaderBar } from "./FocusReviewBar";
-import type { Chapter, FileEntry, HunkEntry } from "../../types/api";
+import type { Chapter, ExternalCallerGroup, FileEntry, HunkEntry } from "../../types/api";
 
 afterEach(() => {
   cleanup();
@@ -146,5 +146,147 @@ describe("FocusHeaderBar + ChapterStoryBrief parity", () => {
     const checkbox = screen.getByRole("checkbox");
     fireEvent.click(checkbox);
     expect(panel).toHaveTextContent("1/1 verified");
+  });
+});
+
+describe("ChapterStoryBrief external callers grouping", () => {
+  const hunksById = new Map([["h1", { hunk: sampleHunk, file: sampleFile }]]);
+  const testFilePath =
+    "editors/jetbrains/src/test/kotlin/dev/revbook/jetbrains/RevbookIdeIntelligenceServiceTest.kt";
+  const prodFilePath =
+    "editors/jetbrains/src/main/kotlin/dev/revbook/jetbrains/RevbookCockpitPanel.kt";
+
+  function renderBrief(
+    externalCallers: ExternalCallerGroup[],
+    onCreateNote = vi.fn().mockResolvedValue(undefined),
+    onOpenExternalCaller = vi.fn()
+  ) {
+    render(
+      <ChapterStoryBrief
+        chapter={sampleChapter}
+        isFallback={false}
+        overview=""
+        specItems={[]}
+        hunksById={hunksById}
+        verifiedChecks={new Set()}
+        checksOpen={false}
+        onToggleChecksOpen={vi.fn()}
+        onToggleVerifiedCheck={vi.fn()}
+        onSelectHunk={vi.fn()}
+        onCreateNote={onCreateNote}
+        externalCallers={externalCallers}
+        onOpenExternalCaller={onOpenExternalCaller}
+      />
+    );
+    return { onCreateNote, onOpenExternalCaller };
+  }
+
+  it("classifies test file paths accurately", () => {
+    expect(isTestFilePath(testFilePath)).toBe(true);
+    expect(isTestFilePath("web/src/components/App.test.tsx")).toBe(true);
+    expect(isTestFilePath("web/src/lib/diff.spec.ts")).toBe(true);
+    expect(isTestFilePath("pkg/auth/service_test.go")).toBe(true);
+    expect(isTestFilePath("tests/test_auth.py")).toBe(true);
+
+    expect(isTestFilePath("src/services/AuthService.kt")).toBe(false);
+    expect(isTestFilePath("web/src/App.tsx")).toBe(false);
+    expect(isTestFilePath("crates/revbook-server/src/routes/codebase.rs")).toBe(false);
+  });
+
+  it("renders test-only callers in a neutral collapsed card with grouped file refs and actions", () => {
+    const callers: ExternalCallerGroup[] = [
+      {
+        symbol: "RevbookIdeIntelligenceService",
+        repo_id: "backend",
+        defined_in: "editors/jetbrains/src/main/kotlin/dev/revbook/jetbrains/RevbookIdeIntelligenceService.kt",
+        callers: [
+          { repo_id: "backend", file_path: testFilePath, line: 19, snippet: "val service = RevbookIdeIntelligenceService(project)" },
+          { repo_id: "backend", file_path: testFilePath, line: 35, snippet: "val hover = service.hover(req)" },
+          { repo_id: "backend", file_path: testFilePath, line: 47, snippet: "val def = service.definition(req)" },
+          { repo_id: "backend", file_path: testFilePath, line: 55, snippet: "assertEquals(expected, hover)" },
+          { repo_id: "backend", file_path: testFilePath, line: 56, snippet: "assertTrue(def.hasDefinition)" },
+          { repo_id: "backend", file_path: testFilePath, line: 57, snippet: "assertFalse(service.isDumb())" },
+          { repo_id: "backend", file_path: testFilePath, line: 72, snippet: "assertNull(service.hover(missing))" },
+        ],
+      },
+    ];
+
+    const { onCreateNote, onOpenExternalCaller } = renderBrief(callers);
+
+    const card = screen.getByTestId("blast-radius-card");
+    expect(card).toHaveAttribute("data-tone", "neutral");
+    expect(card).toHaveTextContent("1 test file · 7 refs");
+    expect(card).toHaveTextContent("0 prod callers");
+
+    const toggle = screen.getByRole("button", { name: /External references outside diff/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("val service = RevbookIdeIntelligenceService(project)")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(card).toHaveTextContent("RevbookIdeIntelligenceServiceTest.kt");
+    expect(screen.getByText("val service = RevbookIdeIntelligenceService(project)")).toBeVisible();
+    expect(screen.queryByText("assertNull(service.hover(missing))")).toBeNull();
+
+    const expandMore = screen.getByRole("button", {
+      name: "+ 1 more line in RevbookIdeIntelligenceServiceTest.kt",
+    });
+    fireEvent.click(expandMore);
+    expect(screen.getByText("assertNull(service.hover(missing))")).toBeVisible();
+
+    const openButtons = screen.getAllByRole("button", { name: "Open" });
+    fireEvent.click(openButtons[0]);
+    expect(onOpenExternalCaller).toHaveBeenCalledWith("backend", testFilePath, 19);
+
+    const noteButtons = screen.getAllByRole("button", { name: "Note" });
+    fireEvent.click(noteButtons[0]);
+    expect(onCreateNote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chapter_id: "ch1",
+        repo_id: "backend",
+        severity: "suggestion",
+      })
+    );
+  });
+
+  it("renders amber warning for production callers and collapses secondary test files", () => {
+    const callers: ExternalCallerGroup[] = [
+      {
+        symbol: "RevbookIdeIntelligenceService",
+        repo_id: "backend",
+        defined_in: "editors/jetbrains/src/main/kotlin/dev/revbook/jetbrains/RevbookIdeIntelligenceService.kt",
+        callers: [
+          { repo_id: "backend", file_path: prodFilePath, line: 112, snippet: "intelService.capabilities()" },
+          { repo_id: "backend", file_path: testFilePath, line: 19, snippet: "val service = RevbookIdeIntelligenceService(project)" },
+          { repo_id: "backend", file_path: testFilePath, line: 35, snippet: "val hover = service.hover(req)" },
+        ],
+      },
+    ];
+
+    const { onCreateNote } = renderBrief(callers);
+
+    const card = screen.getByTestId("blast-radius-card");
+    expect(card).toHaveAttribute("data-tone", "warning");
+    expect(card).toHaveTextContent("1 prod file");
+    expect(card).toHaveTextContent("RevbookCockpitPanel.kt");
+    expect(screen.getByText("intelService.capabilities()")).toBeVisible();
+
+    const testToggle = screen.getByRole("button", { name: "1 test file (2 refs)" });
+    expect(testToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("val service = RevbookIdeIntelligenceService(project)")).toBeNull();
+
+    const noteButtons = screen.getAllByRole("button", { name: "Note" });
+    fireEvent.click(noteButtons[0]);
+    expect(onCreateNote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chapter_id: "ch1",
+        repo_id: "backend",
+        severity: "warning",
+      })
+    );
+
+    fireEvent.click(testToggle);
+    expect(testToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("val service = RevbookIdeIntelligenceService(project)")).toBeVisible();
   });
 });

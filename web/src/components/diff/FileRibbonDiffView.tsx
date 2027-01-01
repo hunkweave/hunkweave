@@ -232,7 +232,15 @@ export const FileRibbonDiffView = memo(function FileRibbonDiffView({
         onRequestHover(repoRoot, file.rel_path, lineNo, hit.column).then(
           (res) => {
             if (seq !== hoverSeqRef.current || intelPinnedRef.current) return;
-            const hasContent = Boolean(res && (res.signature || res.docsHtml || res.docsMarkdown || res.indexing || (res.externalUrls?.length ?? 0) > 0));
+            const hasContent = Boolean(
+              res &&
+                (res.signature ||
+                  res.docsHtml ||
+                  res.docsMarkdown ||
+                  res.indexing ||
+                  (res.externalUrls?.length ?? 0) > 0 ||
+                  (res.symbolName && (res.hasDefinition || res.symbolKind)))
+            );
             if (hasDiags) {
               setIntelPopover((prev) => (prev && prev.line === lineNo && prev.word === hit.word ? { ...prev, loading: false, hover: res } : prev));
             } else if (hasContent) {

@@ -11,6 +11,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.impl.DocumentMarkupModel
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
@@ -29,7 +30,15 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.Processor
+import com.intellij.util.concurrency.AppExecutorUtil
+import org.jetbrains.concurrency.CancellablePromise
 import java.nio.file.Path
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Reusable PSI-backed code intelligence service powering both Option 1 (IDE-backed Web Diff)
@@ -47,6 +56,46 @@ internal inline fun <T> runCatchingIde(block: () -> T): Result<T> =
 
 class RevbookIdeIntelligenceService(private val project: Project) {
     private val log = Logger.getInstance(RevbookIdeIntelligenceService::class.java)
+    private val activeHoverPromise = AtomicReference<CancellablePromise<*>?>(null)
+
+    private fun <T> runCancellableRead(
+        timeoutMs: Int,
+        requireSmart: Boolean = false,
+        cancelSlot: AtomicReference<CancellablePromise<*>?>? = null,
+        defaultValue: T,
+        computation: () -> T
+    ): T {
+        if (project.isDisposed) return defaultValue
+        if (requireSmart && DumbService.isDumb(project)) return defaultValue
+        val expired = AtomicBoolean(false)
+        var builder = ReadAction.nonBlocking<T> {
+            if (project.isDisposed || expired.get()) defaultValue else computation()
+        }.expireWhen { project.isDisposed || expired.get() }
+        if (requireSmart) {
+            builder = builder.inSmartMode(project)
+        }
+        val promise = builder.submit(AppExecutorUtil.getAppExecutorService())
+        cancelSlot?.getAndSet(promise)?.cancel()
+        return try {
+            promise.blockingGet(timeoutMs, TimeUnit.MILLISECONDS) ?: defaultValue
+        } catch (_: TimeoutException) {
+            expired.set(true)
+            promise.cancel()
+            defaultValue
+        } catch (_: CancellationException) {
+            defaultValue
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            if (cause is com.intellij.openapi.project.IndexNotReadyException) throw cause
+            if (cause is ProcessCanceledException) return defaultValue
+            log.debug("Non-blocking IDE intelligence read failed", cause ?: e)
+            defaultValue
+        } finally {
+            expired.set(true)
+            cancelSlot?.compareAndSet(promise, null)
+            if (!promise.isDone) promise.cancel()
+        }
+    }
 
     fun capabilities(): Map<String, Any> = mapOf(
         "ide" to "jetbrains",
@@ -55,7 +104,8 @@ class RevbookIdeIntelligenceService(private val project: Project) {
         "folding" to true,
         "diagnostics" to true,
         "references" to true,
-        "nativeDiffEmbed" to true
+        "nativeDiffEmbed" to true,
+        "indexing" to DumbService.isDumb(project)
     )
 
     fun handle(method: String, params: Map<String, Any?>): Any {
@@ -105,15 +155,15 @@ class RevbookIdeIntelligenceService(private val project: Project) {
     }
 
     fun isSafeOpenableFile(vFile: VirtualFile): Boolean {
-        return ReadAction.compute<Boolean, Throwable> {
-            if (project.isDisposed) return@compute false
+        return runCancellableRead(timeoutMs = 1500, defaultValue = false) {
+            if (project.isDisposed) return@runCancellableRead false
             val index = ProjectFileIndex.getInstance(project)
             index.isInContent(vFile) || index.isInLibrary(vFile) || index.isInLibraryClasses(vFile) || index.isInLibrarySource(vFile)
         }
     }
 
     private fun resolveValidatedFile(repoRoot: String, relPath: String): Pair<Path, VirtualFile>? {
-        val absPath = RevbookReviewNoteMarkers.resolveRepoPath(
+        val absPath = RevbookReviewNoteMarkers.resolveExistingRepoPath(
             repoRoot,
             relPath,
             RevbookServerService.getInstance(project).allowedRepoRoots()
@@ -128,16 +178,19 @@ class RevbookIdeIntelligenceService(private val project: Project) {
     fun folding(repoRoot: String, relPath: String): Map<String, Any> {
         val (_, vFile) = resolveValidatedFile(repoRoot, relPath)
             ?: return mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
-        return ReadAction.compute<Map<String, Any>, Throwable> {
+        return runCancellableRead(
+            timeoutMs = 3500,
+            defaultValue = mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+        ) {
             if (project.isDisposed || !vFile.isValid) {
-                return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+                return@runCancellableRead mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
             }
             val psiFile = PsiManager.getInstance(project).findFile(vFile)
-                ?: return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+                ?: return@runCancellableRead mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
             val document = FileDocumentManager.getInstance().getDocument(vFile)
-                ?: return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+                ?: return@runCancellableRead mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
             if (document.lineCount == 0) {
-                return@compute mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
+                return@runCancellableRead mapOf("ranges" to emptyList<Map<String, Any?>>(), "source" to "ide")
             }
 
             val builders = LanguageFolding.INSTANCE.allForLanguage(psiFile.language)
@@ -209,10 +262,15 @@ class RevbookIdeIntelligenceService(private val project: Project) {
         if (DumbService.isDumb(project)) {
             return mapOf("indexing" to true)
         }
-        return ReadAction.compute<Map<String, Any?>, Throwable> {
-            if (project.isDisposed || !vFile.isValid) return@compute emptyMap()
-            val (psiFile, document, offset) = locatePosition(vFile, line, column) ?: return@compute emptyMap()
-            val leaf = findTokenLeaf(psiFile, offset) ?: return@compute emptyMap()
+        return runCancellableRead(
+            timeoutMs = 2200,
+            requireSmart = true,
+            cancelSlot = activeHoverPromise,
+            defaultValue = emptyMap()
+        ) {
+            if (project.isDisposed || !vFile.isValid) return@runCancellableRead emptyMap()
+            val (psiFile, document, offset) = locatePosition(vFile, line, column) ?: return@runCancellableRead emptyMap()
+            val leaf = findTokenLeaf(psiFile, offset) ?: return@runCancellableRead emptyMap()
             val refTarget = resolveReferenceTarget(psiFile, offset)
             val target = refTarget ?: leaf.parent ?: leaf
             val symbolName = (target as? PsiNamedElement)?.name ?: leaf.text?.take(80)
@@ -236,7 +294,7 @@ class RevbookIdeIntelligenceService(private val project: Project) {
                 )
 
             if (signature == null && docsHtml == null && externalUrls.isEmpty()) {
-                return@compute mapOf(
+                return@runCancellableRead mapOf(
                     "symbolName" to symbolName,
                     "symbolKind" to symbolKind,
                     "isAtDefinition" to isAtDefinition,
@@ -262,10 +320,15 @@ class RevbookIdeIntelligenceService(private val project: Project) {
         if (DumbService.isDumb(project)) {
             return mapOf("indexing" to true)
         }
-        return ReadAction.compute<Map<String, Any?>, Throwable> {
-            if (project.isDisposed || !vFile.isValid) return@compute emptyMap()
-            val (psiFile, _, offset) = locatePosition(vFile, line, column) ?: return@compute emptyMap()
-            val leaf = findTokenLeaf(psiFile, offset) ?: return@compute emptyMap()
+        return runCancellableRead(
+            timeoutMs = 2500,
+            requireSmart = true,
+            cancelSlot = activeHoverPromise,
+            defaultValue = mapOf("symbolName" to link.substringAfterLast("::").substringAfterLast('.'))
+        ) {
+            if (project.isDisposed || !vFile.isValid) return@runCancellableRead emptyMap()
+            val (psiFile, _, offset) = locatePosition(vFile, line, column) ?: return@runCancellableRead emptyMap()
+            val leaf = findTokenLeaf(psiFile, offset) ?: return@runCancellableRead emptyMap()
             val refTarget = resolveReferenceTarget(psiFile, offset)
             val context = refTarget ?: leaf.parent ?: leaf
             val psiManager = PsiManager.getInstance(project)
@@ -278,7 +341,7 @@ class RevbookIdeIntelligenceService(private val project: Project) {
                     LanguageDocumentation.INSTANCE.forLanguage(leaf.language)
                         ?.getDocumentationElementForLink(psiManager, link, leaf)
                 }.getOrNull()
-                ?: return@compute mapOf("symbolName" to link.substringAfterLast("::").substringAfterLast('.'))
+                ?: return@runCancellableRead mapOf("symbolName" to link.substringAfterLast("::").substringAfterLast('.'))
 
             val resolvedProvider = LanguageDocumentation.INSTANCE.forLanguage(resolved.language) ?: docProvider
             val rawQuick = runCatchingIde { resolvedProvider?.getQuickNavigateInfo(resolved, context) }.getOrNull()
@@ -310,12 +373,16 @@ class RevbookIdeIntelligenceService(private val project: Project) {
             return mapOf("targets" to emptyList<Map<String, Any?>>(), "indexing" to true)
         }
         val normRepoRoot = FileUtil.toSystemIndependentName(Path.of(repoRoot).normalize().toString()).trimEnd('/')
-        return ReadAction.compute<Map<String, Any?>, Throwable> {
+        return runCancellableRead(
+            timeoutMs = 3000,
+            requireSmart = true,
+            defaultValue = mapOf("targets" to emptyList<Map<String, Any?>>())
+        ) {
             if (project.isDisposed || !vFile.isValid) {
-                return@compute mapOf("targets" to emptyList<Map<String, Any?>>())
+                return@runCancellableRead mapOf("targets" to emptyList<Map<String, Any?>>())
             }
             val (psiFile, _, offset) = locatePosition(vFile, line, column)
-                ?: return@compute mapOf("targets" to emptyList<Map<String, Any?>>())
+                ?: return@runCancellableRead mapOf("targets" to emptyList<Map<String, Any?>>())
             val elements = resolveAllReferenceTargets(psiFile, offset)
             val seen = mutableSetOf<Pair<String, Int>>()
             val targets = mutableListOf<Map<String, Any?>>()
@@ -417,12 +484,15 @@ class RevbookIdeIntelligenceService(private val project: Project) {
         val (_, vFile) = resolveValidatedFile(repoRoot, relPath)
             ?: return mapOf("diagnostics" to emptyList<Map<String, Any?>>())
         val indexing = DumbService.isDumb(project)
-        return ReadAction.compute<Map<String, Any?>, Throwable> {
+        return runCancellableRead(
+            timeoutMs = 2500,
+            defaultValue = mapOf("diagnostics" to emptyList<Map<String, Any?>>(), "indexing" to indexing)
+        ) {
             if (project.isDisposed || !vFile.isValid) {
-                return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>(), "indexing" to indexing)
+                return@runCancellableRead mapOf("diagnostics" to emptyList<Map<String, Any?>>(), "indexing" to indexing)
             }
             val document = FileDocumentManager.getInstance().getDocument(vFile)
-                ?: return@compute mapOf("diagnostics" to emptyList<Map<String, Any?>>(), "indexing" to indexing)
+                ?: return@runCancellableRead mapOf("diagnostics" to emptyList<Map<String, Any?>>(), "indexing" to indexing)
 
             val markupItems = mutableListOf<DiagnosticItem>()
             val markup = DocumentMarkupModel.forDocument(document, project, false)
@@ -525,16 +595,24 @@ class RevbookIdeIntelligenceService(private val project: Project) {
             )
         }
         val normRepoRoot = FileUtil.toSystemIndependentName(Path.of(repoRoot).normalize().toString()).trimEnd('/')
-        return ReadAction.compute<Map<String, Any?>, Throwable> {
+        return runCancellableRead(
+            timeoutMs = 4000,
+            requireSmart = true,
+            defaultValue = mapOf(
+                "symbol" to "",
+                "references" to emptyList<Map<String, Any?>>(),
+                "truncated" to false
+            )
+        ) {
             if (project.isDisposed || !vFile.isValid) {
-                return@compute mapOf(
+                return@runCancellableRead mapOf(
                     "symbol" to "",
                     "references" to emptyList<Map<String, Any?>>(),
                     "truncated" to false
                 )
             }
             val (psiFile, _, offset) = locatePosition(vFile, line, column)
-                ?: return@compute mapOf(
+                ?: return@runCancellableRead mapOf(
                     "symbol" to "",
                     "references" to emptyList<Map<String, Any?>>(),
                     "truncated" to false
@@ -545,7 +623,7 @@ class RevbookIdeIntelligenceService(private val project: Project) {
                     .take(4)
                     .filterIsInstance<PsiNamedElement>()
                     .firstOrNull()
-                ?: return@compute mapOf(
+                ?: return@runCancellableRead mapOf(
                     "symbol" to "",
                     "references" to emptyList<Map<String, Any?>>(),
                     "truncated" to false

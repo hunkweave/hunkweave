@@ -112,7 +112,7 @@ class RevbookCockpitPanel(
     private val executeJs: ((String) -> Unit)?
     private val copyProvider = object : CopyProvider {
         override fun performCopy(dataContext: DataContext) {
-            jcefBrowser?.cefBrowser?.focusedFrame?.copy()
+            postToWeb(gson.toJson(mapOf("type" to "ide-clipboard-action", "action" to "copy")))
         }
         override fun isCopyEnabled(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
         override fun isCopyVisible(dataContext: DataContext): Boolean = true
@@ -120,7 +120,7 @@ class RevbookCockpitPanel(
     }
     private val cutProvider = object : CutProvider {
         override fun performCut(dataContext: DataContext) {
-            jcefBrowser?.cefBrowser?.focusedFrame?.cut()
+            postToWeb(gson.toJson(mapOf("type" to "ide-clipboard-action", "action" to "cut")))
         }
         override fun isCutEnabled(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
         override fun isCutVisible(dataContext: DataContext): Boolean = true
@@ -128,7 +128,17 @@ class RevbookCockpitPanel(
     }
     private val pasteProvider = object : PasteProvider {
         override fun performPaste(dataContext: DataContext) {
-            jcefBrowser?.cefBrowser?.focusedFrame?.paste()
+            ApplicationManager.getApplication().invokeLater {
+                if (disposed.get()) return@invokeLater
+                val text = runCatching {
+                    CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor).orEmpty()
+                }.getOrDefault("")
+                postToWeb(
+                    gson.toJson(
+                        mapOf("type" to "ide-clipboard-action", "action" to "paste", "text" to text)
+                    )
+                )
+            }
         }
         override fun isPastePossible(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
         override fun isPasteEnabled(dataContext: DataContext): Boolean = jcefBrowser != null && !disposed.get()
@@ -175,7 +185,12 @@ class RevbookCockpitPanel(
         bus.subscribe(
             DumbService.DUMB_MODE,
             object : DumbService.DumbModeListener {
+                override fun enteredDumbMode() {
+                    postIndexingState(true)
+                }
+
                 override fun exitDumbMode() {
+                    postIndexingState(false)
                     if (disposed.get() || watchedDiagnosticFiles.isEmpty()) return
                     val targets = watchedDiagnosticFiles.values.toList().distinct().take(40)
                     ApplicationManager.getApplication().executeOnPooledThread {
@@ -209,7 +224,6 @@ class RevbookCockpitPanel(
 
     private fun createJcefView(): Pair<JComponent, (String) -> Unit> {
         val jcef = JBCefBrowser.createBuilder()
-            .setOffScreenRendering(false)
             .build()
         jcefBrowser = jcef
 
@@ -306,6 +320,11 @@ class RevbookCockpitPanel(
         runner("window.dispatchEvent(new MessageEvent('message', { data: $jsonPayload }));")
     }
 
+    private fun postIndexingState(indexing: Boolean) {
+        if (disposed.get()) return
+        postToWeb(gson.toJson(mapOf("type" to "ide-indexing-changed", "indexing" to indexing)))
+    }
+
     private fun handleWebMessage(rawJson: String) {
         if (disposed.get()) return
         val currentUrl = jcefBrowser?.cefBrowser?.url
@@ -330,6 +349,7 @@ class RevbookCockpitPanel(
                 pending.forEach(::postContextItem)
                 pendingForks.forEach(::postContextFork)
                 pendingFocus?.let(::postNoteFocus)
+                postIndexingState(DumbService.isDumb(project))
             }
             "api-request" -> {
                 val id = msg.get("id")?.asString ?: return
@@ -479,7 +499,7 @@ class RevbookCockpitPanel(
                     val repoRoot = paramsMap["repoRoot"] as? String
                     val relPath = paramsMap["relPath"] as? String
                     if (!repoRoot.isNullOrBlank() && !relPath.isNullOrBlank()) {
-                        val resolved = RevbookReviewNoteMarkers.resolveRepoPath(
+                        val resolved = RevbookReviewNoteMarkers.resolveExistingRepoPath(
                             repoRoot,
                             relPath,
                             server.allowedRepoRoots()
@@ -643,49 +663,55 @@ class RevbookCockpitPanel(
             "clipboard-write" -> {
                 val id = msg.get("id")?.takeIf { it.isJsonPrimitive }?.asString ?: return
                 val text = msg.get("text")?.takeIf { it.isJsonPrimitive }?.asString ?: ""
-                val result = runCatching {
-                    CopyPasteManager.getInstance().setContents(StringSelection(text))
-                }
-                postToWeb(
-                    gson.toJson(
-                        if (result.isSuccess) {
-                            mapOf("type" to "clipboard-response", "id" to id, "ok" to true)
-                        } else {
-                            mapOf(
-                                "type" to "clipboard-response",
-                                "id" to id,
-                                "ok" to false,
-                                "error" to (result.exceptionOrNull()?.message ?: "Clipboard write failed")
-                            )
-                        }
+                ApplicationManager.getApplication().invokeLater {
+                    if (disposed.get()) return@invokeLater
+                    val result = runCatching {
+                        CopyPasteManager.getInstance().setContents(StringSelection(text))
+                    }
+                    postToWeb(
+                        gson.toJson(
+                            if (result.isSuccess) {
+                                mapOf("type" to "clipboard-response", "id" to id, "ok" to true)
+                            } else {
+                                mapOf(
+                                    "type" to "clipboard-response",
+                                    "id" to id,
+                                    "ok" to false,
+                                    "error" to (result.exceptionOrNull()?.message ?: "Clipboard write failed")
+                                )
+                            }
+                        )
                     )
-                )
+                }
             }
 
             "clipboard-read" -> {
                 val id = msg.get("id")?.takeIf { it.isJsonPrimitive }?.asString ?: return
-                val result = runCatching {
-                    CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor).orEmpty()
-                }
-                postToWeb(
-                    gson.toJson(
-                        if (result.isSuccess) {
-                            mapOf(
-                                "type" to "clipboard-response",
-                                "id" to id,
-                                "ok" to true,
-                                "text" to result.getOrDefault("")
-                            )
-                        } else {
-                            mapOf(
-                                "type" to "clipboard-response",
-                                "id" to id,
-                                "ok" to false,
-                                "error" to (result.exceptionOrNull()?.message ?: "Clipboard read failed")
-                            )
-                        }
+                ApplicationManager.getApplication().invokeLater {
+                    if (disposed.get()) return@invokeLater
+                    val result = runCatching {
+                        CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor).orEmpty()
+                    }
+                    postToWeb(
+                        gson.toJson(
+                            if (result.isSuccess) {
+                                mapOf(
+                                    "type" to "clipboard-response",
+                                    "id" to id,
+                                    "ok" to true,
+                                    "text" to result.getOrDefault("")
+                                )
+                            } else {
+                                mapOf(
+                                    "type" to "clipboard-response",
+                                    "id" to id,
+                                    "ok" to false,
+                                    "error" to (result.exceptionOrNull()?.message ?: "Clipboard read failed")
+                                )
+                            }
+                        )
                     )
-                )
+                }
             }
 
             "review-notes" -> {
@@ -862,7 +888,7 @@ class RevbookCockpitPanel(
     }
 
     private fun openWorkspaceFile(repoRoot: String, relPath: String, line: Int, column: Int = 1) {
-        val absPath = RevbookReviewNoteMarkers.resolveRepoPath(
+        val absPath = RevbookReviewNoteMarkers.resolveExistingRepoPath(
             repoRoot,
             relPath,
             RevbookServerService.getInstance(project).allowedRepoRoots()
@@ -921,7 +947,7 @@ class RevbookCockpitPanel(
         action: String,
         symbolName: String?
     ) {
-        val absPath = RevbookReviewNoteMarkers.resolveRepoPath(
+        val absPath = RevbookReviewNoteMarkers.resolveExistingRepoPath(
             repoRoot,
             relPath,
             RevbookServerService.getInstance(project).allowedRepoRoots()
@@ -964,7 +990,7 @@ class RevbookCockpitPanel(
     }
 
     private fun openNativeDiff(repoRoot: String, relPath: String) {
-        val absPath = RevbookReviewNoteMarkers.resolveRepoPath(
+        val absPath = RevbookReviewNoteMarkers.resolveExistingRepoPath(
             repoRoot,
             relPath,
             RevbookServerService.getInstance(project).allowedRepoRoots()

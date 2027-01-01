@@ -372,6 +372,7 @@ export function App({
 
   const {
     capabilities: ideCapabilities,
+    ideIndexing,
     foldRangesByFile,
     diagnosticsByFile,
     loadFileIntel,
@@ -2320,6 +2321,8 @@ export function App({
         onVerifyFixes={() => void handleQuickStartVerification()}
         refreshDelta={refreshDelta}
         onDismissRefreshDelta={() => setRefreshDelta(null)}
+        ideIndexing={ideIndexing}
+        ideName={ideCapabilities.ide}
       />
 
       {systemMapOpen && plan && (

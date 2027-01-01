@@ -61,7 +61,10 @@ fn validate_start_repo_path(raw: &str) -> Result<PathBuf, ApiError> {
     Ok(canon)
 }
 
-fn resolve_review_repo_root(review: &crate::review::Review, repo_id: Option<&str>) -> Result<PathBuf, ApiError> {
+fn resolve_review_repo(
+    review: &crate::review::Review,
+    repo_id: Option<&str>,
+) -> Result<(PathBuf, revbook_core::git::DiffScope), ApiError> {
     let data = review.data();
     let repo = match repo_id.map(str::trim).filter(|s| !s.is_empty()) {
         Some(id) => data
@@ -74,7 +77,77 @@ fn resolve_review_repo_root(review: &crate::review::Review, repo_id: Option<&str
             .first()
             .ok_or_else(|| ApiError::not_found("review has no repositories"))?,
     };
-    Ok(repo.root.clone())
+    Ok((repo.root.clone(), repo.scope.clone()))
+}
+
+fn resolve_review_repo_root(review: &crate::review::Review, repo_id: Option<&str>) -> Result<PathBuf, ApiError> {
+    resolve_review_repo(review, repo_id).map(|(root, _)| root)
+}
+
+/// Reads a reviewed file from its exact scope head commit blob (preserving historical paths),
+/// falling back to the working tree, git rename chain, and base commit blob.
+fn read_review_file_content(
+    repo_root: &Path,
+    repo_scope: &revbook_core::git::DiffScope,
+    rel_path: &str,
+    old_path: Option<&str>,
+) -> Result<String, revbook_core::CoreError> {
+    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+    let endpoints = revbook_core::git::resolve_scope_endpoints(repo_root, repo_scope).ok();
+    let head_ref = endpoints.as_ref().and_then(|e| e.head_ref.as_deref());
+    let base_ref = endpoints.as_ref().and_then(|e| e.base_ref.as_deref());
+
+    if let Some(head_rev) = head_ref {
+        if let Ok(content) = revbook_core::git::read_full_blob(repo_root, Some(head_rev), rel_path) {
+            return Ok(content);
+        }
+        if let Ok(content) = revbook_core::git::read_repo_file_bounded(repo_root, rel_path, MAX_BYTES) {
+            return Ok(content);
+        }
+        if let Some(renamed) = revbook_core::git::resolve_renamed_repo_path(repo_root, rel_path)
+            && let Ok(content) =
+                revbook_core::git::read_repo_file_bounded(repo_root, &renamed, MAX_BYTES)
+        {
+            return Ok(content);
+        }
+        if let Some(base_rev) = base_ref
+            && let Ok(content) = revbook_core::git::read_full_blob(
+                repo_root,
+                Some(base_rev),
+                old_path.unwrap_or(rel_path),
+            )
+        {
+            return Ok(content);
+        }
+        Err(revbook_core::CoreError::NotFound(format!(
+            "file not found: {rel_path}"
+        )))
+    } else {
+        if let Ok(content) = revbook_core::git::read_repo_file_bounded(repo_root, rel_path, MAX_BYTES) {
+            return Ok(content);
+        }
+        if let Some(renamed) = revbook_core::git::resolve_renamed_repo_path(repo_root, rel_path)
+            && let Ok(content) =
+                revbook_core::git::read_repo_file_bounded(repo_root, &renamed, MAX_BYTES)
+        {
+            return Ok(content);
+        }
+        if let Ok(content) = revbook_core::git::read_full_blob(repo_root, Some("HEAD"), rel_path) {
+            return Ok(content);
+        }
+        if let Some(base_rev) = base_ref
+            && let Ok(content) = revbook_core::git::read_full_blob(
+                repo_root,
+                Some(base_rev),
+                old_path.unwrap_or(rel_path),
+            )
+        {
+            return Ok(content);
+        }
+        Err(revbook_core::CoreError::NotFound(format!(
+            "file not found: {rel_path}"
+        )))
+    }
 }
 
 /// `GET /api/r/{review_id}/repo-map` — Living Codebase Map for a review's repository.
@@ -418,7 +491,7 @@ pub async fn generate_walkthrough(
         _ => "full".to_string(),
     };
 
-    let repo_root = resolve_review_repo_root(&review, Some(&req.repo_id))?;
+    let (repo_root, repo_scope) = resolve_review_repo(&review, Some(&req.repo_id))?;
 
     if scope == "trace" {
         let trace_store = review.store.clone();
@@ -433,7 +506,13 @@ pub async fn generate_walkthrough(
             .collect();
         let trace = tokio::task::spawn_blocking(move || {
             let _ = revbook_ast::sync_repo_index(&trace_store, &trace_root, &trace_globs)?;
-            revbook_ast::trace_execution_flow(&trace_store, &trace_root, &trace_file, 6)
+            let effective_file = if trace_root.join(&trace_file).is_file() {
+                trace_file
+            } else {
+                revbook_core::git::resolve_renamed_repo_path(&trace_root, &trace_file)
+                    .unwrap_or(trace_file)
+            };
+            revbook_ast::trace_execution_flow(&trace_store, &trace_root, &effective_file, 6)
         })
         .await
         .map_err(|err| ApiError::internal(format!("trace flow worker failed: {err}")))??;
@@ -508,11 +587,15 @@ pub async fn generate_walkthrough(
     }
 
     if lines.is_empty() {
-        let raw_content = revbook_core::git::read_repo_file_bounded(
-            &repo_root,
-            &rel_norm,
-            2 * 1024 * 1024,
-        )
+        let read_root = repo_root.clone();
+        let read_scope = repo_scope.clone();
+        let read_rel = rel_norm.clone();
+        let read_old = file_entry.as_ref().and_then(|f| f.old_path.clone());
+        let raw_content = tokio::task::spawn_blocking(move || {
+            read_review_file_content(&read_root, &read_scope, &read_rel, read_old.as_deref())
+        })
+        .await
+        .map_err(|err| ApiError::internal(format!("walkthrough file read failed: {err}")))?
         .map_err(|_| ApiError::not_found(format!("could not read file '{rel_norm}'")))?;
         let mut added_lines = std::collections::HashSet::new();
         if let Some(entry) = file_entry.as_ref() {
@@ -699,16 +782,11 @@ pub async fn get_file_folding(
         return Err(ApiError::forbidden("sensitive files cannot be folded"));
     }
 
-    let repo_root = resolve_review_repo_root(&review, Some(&req.repo_id))?;
+    let (repo_root, repo_scope) = resolve_review_repo(&review, Some(&req.repo_id))?;
     let rel_for_worker = rel_norm.clone();
     let (ranges, source_kind) = tokio::task::spawn_blocking(move || {
-        let source = revbook_core::git::read_repo_file_bounded(
-            &repo_root,
-            &rel_for_worker,
-            2 * 1024 * 1024,
-        )
-        .or_else(|_| revbook_core::git::read_full_blob(&repo_root, Some("HEAD"), &rel_for_worker))
-        .unwrap_or_default();
+        let source = read_review_file_content(&repo_root, &repo_scope, &rel_for_worker, None)
+            .unwrap_or_default();
         revbook_ast::extract_fold_ranges(&rel_for_worker, &source)
     })
     .await
@@ -785,10 +863,16 @@ pub async fn hydrate_context(
         if let Some(query) = symbol_query.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             revbook_ast::lookup_symbol_definition_ast(&repo_root, query, &exclude_globs)
         } else {
+            let effective_rel = if repo_root.join(&rel_norm).is_file() {
+                rel_norm
+            } else {
+                revbook_core::git::resolve_renamed_repo_path(&repo_root, &rel_norm)
+                    .unwrap_or(rel_norm)
+            };
             let candidates = revbook_ast::extract_referenced_identifiers(&selected_text, 16);
             revbook_ast::hydrate_symbols_ast(
                 &repo_root,
-                &rel_norm,
+                &effective_rel,
                 &candidates,
                 &exclude_globs,
                 budget,

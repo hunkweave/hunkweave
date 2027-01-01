@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { RecentReviewItem, ScopeChoice } from "../../types/start";
 import { Input } from "../ui";
 import {
@@ -60,9 +61,34 @@ export function RecentReviews({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [openMenu, setOpenMenu] = useState<{
+    itemId: string;
+    left: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+  const openMenuId = openMenu?.itemId ?? null;
+  const activeMenuItem = openMenu ? items.find((i) => i.id === openMenu.itemId) ?? null : null;
   const skipFirstSearch = useRef(true);
   const listRef = useRef<HTMLUListElement | null>(null);
+
+  const toggleItemMenu = (item: RecentReviewItem, button: HTMLButtonElement) => {
+    if (openMenu?.itemId === item.id) {
+      setOpenMenu(null);
+      return;
+    }
+    const rect = button.getBoundingClientRect();
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const menuWidth = 176;
+    const estHeight = item.open ? 152 : 88;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, vw - menuWidth - 8));
+    if (vh - rect.bottom < estHeight + 12 && rect.top > estHeight + 12) {
+      setOpenMenu({ itemId: item.id, left, bottom: Math.max(8, vh - rect.top + 4) });
+    } else {
+      setOpenMenu({ itemId: item.id, left, top: Math.max(8, rect.bottom + 4) });
+    }
+  };
 
   useEffect(() => {
     if (skipFirstSearch.current) {
@@ -74,24 +100,36 @@ export function RecentReviews({
   }, [onSearch, query]);
 
   useEffect(() => {
-    if (!openMenuId) return;
+    if (!openMenu) return;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest("[data-review-menu-root]")) return;
-      setOpenMenuId(null);
+      if (target?.closest("[data-review-menu-root]") || target?.closest("[data-review-menu-portal]")) {
+        return;
+      }
+      setOpenMenu(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setOpenMenuId(null);
+        setOpenMenu(null);
       }
     };
+    const onScroll = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("[data-review-menu-portal]")) return;
+      setOpenMenu(null);
+    };
+    const onResize = () => setOpenMenu(null);
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
     };
-  }, [openMenuId]);
+  }, [openMenu]);
 
   return (
     <section
@@ -239,83 +277,11 @@ export function RecentReviews({
                           aria-haspopup="menu"
                           aria-expanded={menuOpen}
                           title="More actions"
-                          onClick={() => setOpenMenuId((prev) => (prev === item.id ? null : item.id))}
+                          onClick={(e) => toggleItemMenu(item, e.currentTarget)}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--hw-border)] bg-[var(--hw-card)] text-slate-600 transition hover:bg-[var(--hw-subtle)] hover:text-slate-900"
                         >
                           <IconMoreHorizontal className="h-3.5 w-3.5" />
                         </button>
-
-                        {menuOpen && (
-                          <div
-                            role="menu"
-                            aria-label={`Actions for ${item.title}`}
-                            className="absolute right-0 z-30 mt-1 w-44 overflow-hidden rounded-lg border border-[var(--hw-border-strong)] bg-[var(--hw-card)] py-1 shadow-lg"
-                          >
-                            {item.open && (
-                              <>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  disabled={!canForkWithContext}
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onForkWithContext(item.id);
-                                  }}
-                                  title={
-                                    canForkWithContext
-                                      ? "Create a new version from this review's current snapshot"
-                                      : "Add editor context before creating a version"
-                                  }
-                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-[var(--hw-accent-text)] transition hover:bg-[var(--hw-accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
-                                >
-                                  <IconPlus className="h-3.5 w-3.5 shrink-0" />
-                                  <span>+ Context version</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    onClose(item.id);
-                                  }}
-                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-slate-700 transition hover:bg-[var(--hw-subtle)]"
-                                >
-                                  <IconX className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                                  <span>Close</span>
-                                </button>
-                                <div className="my-1 border-t border-[var(--hw-border)]" />
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              role="menuitem"
-                              aria-label={`Rename ${item.title}`}
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                setConfirmDeleteId(null);
-                                setEditTitle(item.title);
-                                setEditingId(item.id);
-                              }}
-                              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-slate-700 transition hover:bg-[var(--hw-subtle)]"
-                            >
-                              <IconEdit className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                              <span>Rename</span>
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              aria-label={`Delete ${item.title}`}
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                setConfirmDeleteId(item.id);
-                              }}
-                              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-rose-700 transition hover:bg-rose-50"
-                            >
-                              <IconTrash className="h-3.5 w-3.5 shrink-0" />
-                              <span>Delete</span>
-                            </button>
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
@@ -356,6 +322,88 @@ export function RecentReviews({
           </li>
         )}
       </ul>
+      {openMenu &&
+        activeMenuItem &&
+        createPortal(
+          <div
+            role="menu"
+            data-review-menu-portal=""
+            aria-label={`Actions for ${activeMenuItem.title}`}
+            style={{
+              position: "fixed",
+              zIndex: 80,
+              left: openMenu.left,
+              top: openMenu.top,
+              bottom: openMenu.bottom,
+            }}
+            className="w-44 overflow-hidden rounded-lg border border-[var(--hw-border-strong)] bg-[var(--hw-card)] py-1 shadow-lg"
+          >
+            {activeMenuItem.open && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canForkWithContext}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onForkWithContext(activeMenuItem.id);
+                  }}
+                  title={
+                    canForkWithContext
+                      ? "Create a new version from this review's current snapshot"
+                      : "Add editor context before creating a version"
+                  }
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-[var(--hw-accent-text)] transition hover:bg-[var(--hw-accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <IconPlus className="h-3.5 w-3.5 shrink-0" />
+                  <span>+ Context version</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onClose(activeMenuItem.id);
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-slate-700 transition hover:bg-[var(--hw-subtle)]"
+                >
+                  <IconX className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <span>Close</span>
+                </button>
+                <div className="my-1 border-t border-[var(--hw-border)]" />
+              </>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              aria-label={`Rename ${activeMenuItem.title}`}
+              onClick={() => {
+                setOpenMenu(null);
+                setConfirmDeleteId(null);
+                setEditTitle(activeMenuItem.title);
+                setEditingId(activeMenuItem.id);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-slate-700 transition hover:bg-[var(--hw-subtle)]"
+            >
+              <IconEdit className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              <span>Rename</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-label={`Delete ${activeMenuItem.title}`}
+              onClick={() => {
+                setOpenMenu(null);
+                setConfirmDeleteId(activeMenuItem.id);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] text-rose-700 transition hover:bg-rose-50"
+            >
+              <IconTrash className="h-3.5 w-3.5 shrink-0" />
+              <span>Delete</span>
+            </button>
+          </div>,
+          document.body
+        )}
     </section>
   );
 }

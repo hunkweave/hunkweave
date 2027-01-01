@@ -1,4 +1,4 @@
-import { ideReadClipboard, ideWriteClipboard, isIdeHost } from "./ideBridge";
+import { ideReadClipboard, ideWriteClipboard, isIdeHost, onIdeClipboardAction } from "./ideBridge";
 
 function copyViaExecCommand(text: string): boolean {
   if (typeof document === "undefined" || !document.body) return false;
@@ -113,6 +113,19 @@ function getSelectedText(active: Element | null): string {
  */
 export function installIdeClipboardShortcuts(): () => void {
   if (typeof window === "undefined") return () => {};
+
+  const applyPaste = (active: Element | null, text: string) => {
+    if (isEditableTextControl(active)) {
+      if (document.activeElement === active) {
+        replaceTextControlSelection(active, text);
+      }
+    } else if (active instanceof HTMLElement && active.isContentEditable) {
+      if (typeof document.execCommand === "function") {
+        document.execCommand("insertText", false, text);
+      }
+    }
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
     const key = e.key.toLowerCase();
@@ -121,6 +134,7 @@ export function installIdeClipboardShortcuts(): () => void {
     if (key === "c") {
       const selected = getSelectedText(active);
       if (selected) {
+        e.preventDefault();
         void copyTextToClipboard(selected);
       }
       return;
@@ -136,23 +150,43 @@ export function installIdeClipboardShortcuts(): () => void {
     }
 
     if (key === "v") {
-      if (isEditableTextControl(active)) {
+      if (isEditableTextControl(active) || (active instanceof HTMLElement && active.isContentEditable)) {
         e.preventDefault();
         void readTextFromClipboard().then((text) => {
-          if (text !== null && document.activeElement === active) {
-            replaceTextControlSelection(active, text);
-          }
-        });
-      } else if (active instanceof HTMLElement && active.isContentEditable) {
-        e.preventDefault();
-        void readTextFromClipboard().then((text) => {
-          if (text !== null && typeof document.execCommand === "function") {
-            document.execCommand("insertText", false, text);
-          }
+          if (text !== null) applyPaste(active, text);
         });
       }
     }
   };
+
+  const unsubClipboardAction = onIdeClipboardAction((evt) => {
+    const active = document.activeElement;
+    if (evt.action === "copy") {
+      const selected = getSelectedText(active);
+      if (selected) void copyTextToClipboard(selected);
+      return;
+    }
+    if (evt.action === "cut" && isEditableTextControl(active)) {
+      const selected = getSelectedText(active);
+      if (!selected) return;
+      void copyTextToClipboard(selected);
+      replaceTextControlSelection(active, "");
+      return;
+    }
+    if (evt.action === "paste") {
+      if (typeof evt.text === "string") {
+        applyPaste(active, evt.text);
+      } else {
+        void readTextFromClipboard().then((text) => {
+          if (text !== null) applyPaste(active, text);
+        });
+      }
+    }
+  });
+
   window.addEventListener("keydown", onKeyDown, true);
-  return () => window.removeEventListener("keydown", onKeyDown, true);
+  return () => {
+    window.removeEventListener("keydown", onKeyDown, true);
+    unsubClipboardAction();
+  };
 }

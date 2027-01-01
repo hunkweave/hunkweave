@@ -1,12 +1,17 @@
 use std::fmt::Write as _;
 
-use revbook_core::git::{RepoInput, head_ref_for_scope, read_file_context};
+use revbook_core::git::{
+    RepoInput, head_ref_for_scope, normalize_rel_path_str, read_file_context,
+    resolve_renamed_repo_path,
+};
 use revbook_core::noise::{
     contains_sensitive_content, is_sensitive_path, redact_sensitive_content,
 };
 use revbook_core::sanitize::sanitize_explain_html;
 use revbook_core::store::StateStore;
-use revbook_core::types::{CoreError, ExplainMode, ExplainPayload, FileStatus, HunkLedger};
+use revbook_core::types::{
+    CoreError, ExplainMode, ExplainPayload, FileEntry, FileStatus, HunkLedger,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -227,6 +232,51 @@ pub async fn generate_explanation_with_progress(
 /// Streaming-progress and optional live-text-delta variant of [`generate_explanation`].
 ///
 /// In `ExplainMode::Example`, when `on_delta` is provided, streams plain Markdown directly via
+/// Reads surrounding code context for Explain / Ask from the reviewed commit ref first,
+/// falling back to the live working tree and git rename chain for historical renames or
+/// out-of-diff repository files. Rejects missing non-deleted files with `AiError::NotFound`.
+fn read_explain_context_lines(
+    repo_input: &RepoInput,
+    file_entry: Option<&FileEntry>,
+    req_repo_id: &str,
+    clean_path: &str,
+    ctx_start: usize,
+    ctx_end: usize,
+) -> Result<Vec<String>, AiError> {
+    let head_ref = head_ref_for_scope(&repo_input.scope);
+    match read_file_context(
+        &repo_input.root,
+        head_ref.as_deref(),
+        clean_path,
+        ctx_start,
+        ctx_end,
+    ) {
+        Ok(lines) => Ok(lines),
+        Err(CoreError::NotFound(_)) => {
+            if head_ref.is_some()
+                && let Ok(lines) =
+                    read_file_context(&repo_input.root, None, clean_path, ctx_start, ctx_end)
+            {
+                return Ok(lines);
+            }
+            if let Some(renamed) = resolve_renamed_repo_path(&repo_input.root, clean_path)
+                && renamed != clean_path
+                && let Ok(lines) =
+                    read_file_context(&repo_input.root, None, &renamed, ctx_start, ctx_end)
+            {
+                return Ok(lines);
+            }
+            if file_entry.is_some_and(|f| f.status == FileStatus::Deleted) {
+                return Ok(Vec::new());
+            }
+            Err(AiError::NotFound(format!(
+                "file '{req_repo_id}:{clean_path}' not found in hunk ledger or repository"
+            )))
+        }
+        Err(err) => Err(core_to_ai_err(err)),
+    }
+}
+
 /// `complete_text_stream` so the UI displays live output as it arrives.
 #[allow(clippy::too_many_arguments)]
 pub async fn generate_explanation_streaming(
@@ -239,27 +289,23 @@ pub async fn generate_explanation_streaming(
     on_progress: Option<ProgressCallback>,
     on_delta: Option<TextDeltaCallback>,
 ) -> Result<ExplainPayload, AiError> {
+    let clean_path = normalize_rel_path_str(&req.file_path).map_err(core_to_ai_err)?;
     let file_entry = ledger
         .files
         .iter()
-        .find(|f| f.repo_id.as_str() == req.repo_id && f.rel_path == req.file_path)
-        .ok_or_else(|| {
-            AiError::NotFound(format!(
-                "file '{}:{}' not found in hunk ledger",
-                req.repo_id, req.file_path
-            ))
-        })?;
+        .find(|f| f.repo_id.as_str() == req.repo_id && f.rel_path == clean_path);
 
-    if is_sensitive_path(&req.file_path, &[])
-        || file_entry
-            .old_path
-            .as_deref()
-            .is_some_and(|old| is_sensitive_path(old, &[]))
-        || file_entry.is_sensitive
+    if is_sensitive_path(&clean_path, &[])
+        || file_entry.is_some_and(|f| {
+            f.old_path
+                .as_deref()
+                .is_some_and(|old| is_sensitive_path(old, &[]))
+                || f.is_sensitive
+        })
     {
         return Err(AiError::Forbidden(format!(
             "refusing to explain sensitive file '{}': sensitive files are local-only and never sent to AI providers",
-            req.file_path
+            clean_path
         )));
     }
 
@@ -308,18 +354,14 @@ pub async fn generate_explanation_streaming(
     let ctx_start = start.saturating_sub(radius).max(1);
     let ctx_end = end.saturating_add(radius);
 
-    let head_ref = head_ref_for_scope(&repo_input.scope);
-    let context_lines = match read_file_context(
-        &repo_input.root,
-        head_ref.as_deref(),
-        &req.file_path,
+    let context_lines = read_explain_context_lines(
+        repo_input,
+        file_entry,
+        &req.repo_id,
+        &clean_path,
         ctx_start,
         ctx_end,
-    ) {
-        Ok(lines) => lines,
-        Err(CoreError::NotFound(_)) if file_entry.status == FileStatus::Deleted => Vec::new(),
-        Err(err) => return Err(core_to_ai_err(err)),
-    };
+    )?;
 
     let cache_key = compute_explain_cache_key(req, &context_lines, provider.name(), model_name);
     if !req.refresh
@@ -343,10 +385,12 @@ pub async fn generate_explanation_streaming(
         .content_hash
         .as_deref()
         .and_then(|hash| {
-            file_entry
-                .hunks
-                .iter()
-                .find(|h| h.content_hash.as_str() == hash)
+            file_entry.and_then(|entry| {
+                entry
+                    .hunks
+                    .iter()
+                    .find(|h| h.content_hash.as_str() == hash)
+            })
         })
         .map(|h| h.lines.as_slice())
         .unwrap_or(&[]);
@@ -637,27 +681,23 @@ pub async fn stream_ask_chat(
     on_progress: Option<ProgressCallback>,
     on_delta: Option<TextDeltaCallback>,
 ) -> Result<AskChatResponse, AiError> {
+    let clean_path = normalize_rel_path_str(&req.file_path).map_err(core_to_ai_err)?;
     let file_entry = ledger
         .files
         .iter()
-        .find(|f| f.repo_id.as_str() == req.repo_id && f.rel_path == req.file_path)
-        .ok_or_else(|| {
-            AiError::NotFound(format!(
-                "file '{}:{}' not found in hunk ledger",
-                req.repo_id, req.file_path
-            ))
-        })?;
+        .find(|f| f.repo_id.as_str() == req.repo_id && f.rel_path == clean_path);
 
-    if is_sensitive_path(&req.file_path, &[])
-        || file_entry
-            .old_path
-            .as_deref()
-            .is_some_and(|old| is_sensitive_path(old, &[]))
-        || file_entry.is_sensitive
+    if is_sensitive_path(&clean_path, &[])
+        || file_entry.is_some_and(|f| {
+            f.old_path
+                .as_deref()
+                .is_some_and(|old| is_sensitive_path(old, &[]))
+                || f.is_sensitive
+        })
     {
         return Err(AiError::Forbidden(format!(
             "refusing to chat about sensitive file '{}': sensitive files stay local-only",
-            req.file_path
+            clean_path
         )));
     }
 
@@ -701,27 +741,25 @@ pub async fn stream_ask_chat(
     let end = req.end_line.max(start);
     let ctx_start = start.saturating_sub(radius).max(1);
     let ctx_end = end.saturating_add(radius);
-    let head_ref = head_ref_for_scope(&repo_input.scope);
-    let context_lines = match read_file_context(
-        &repo_input.root,
-        head_ref.as_deref(),
-        &req.file_path,
+    let context_lines = read_explain_context_lines(
+        repo_input,
+        file_entry,
+        &req.repo_id,
+        &clean_path,
         ctx_start,
         ctx_end,
-    ) {
-        Ok(lines) => lines,
-        Err(CoreError::NotFound(_)) if file_entry.status == FileStatus::Deleted => Vec::new(),
-        Err(err) => return Err(core_to_ai_err(err)),
-    };
+    )?;
 
     let matching_hunk_lines = req
         .content_hash
         .as_deref()
         .and_then(|hash| {
-            file_entry
-                .hunks
-                .iter()
-                .find(|h| h.content_hash.as_str() == hash)
+            file_entry.and_then(|entry| {
+                entry
+                    .hunks
+                    .iter()
+                    .find(|h| h.content_hash.as_str() == hash)
+            })
         })
         .map(|h| h.lines.as_slice())
         .unwrap_or(&[]);

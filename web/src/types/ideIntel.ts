@@ -15,6 +15,7 @@ export interface IdeCapabilitiesResponse {
   diagnostics: boolean;
   references: boolean;
   nativeDiffEmbed: boolean;
+  indexing?: boolean;
 }
 
 export interface FoldRange {

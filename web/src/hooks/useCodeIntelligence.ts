@@ -4,6 +4,7 @@ import { fileKey } from "../lib/diff";
 import {
   isIdeHost,
   onIdeDiagnosticsChanged,
+  onIdeIndexingChanged,
   queryIdeCapabilities,
   queryIdeDefinition,
   queryIdeDiagnostics,
@@ -53,6 +54,7 @@ const DIAG_INDEXING_RETRY_MS = 2500;
 export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceArgs) {
   const [capabilities, setCapabilities] = useState<IdeCapabilitiesResponse>(EMPTY_CAPS);
   const [capsLoaded, setCapsLoaded] = useState(false);
+  const [ideIndexing, setIdeIndexing] = useState(false);
   const [foldRangesByFile, setFoldRangesByFile] = useState<
     Record<string, { ranges: FoldRange[]; source: "ide" | "ast" | "heuristic" }>
   >({});
@@ -101,6 +103,14 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
   useEffect(() => {
     if (!isIdeHost()) return;
     return onIdeDiagnosticsChanged((event) => {
+      if (typeof event.indexing === "boolean") {
+        setIdeIndexing(event.indexing);
+        if (!event.indexing) {
+          hoverCacheRef.current.clear();
+          defCacheRef.current.clear();
+          refCacheRef.current.clear();
+        }
+      }
       const pathKey = `${normalizeRepoRootKey(event.repoRoot)}::${event.relPath}`;
       const matchedKeys = fileKeysByPathRef.current.get(pathKey);
       if (!matchedKeys || matchedKeys.size === 0) return;
@@ -121,6 +131,19 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
         }
         return next;
       });
+    });
+  }, []);
+
+  // Track live IDE indexing (dumb mode) push events and clear stale caches when ready.
+  useEffect(() => {
+    if (!isIdeHost()) return;
+    return onIdeIndexingChanged((indexing) => {
+      setIdeIndexing(indexing);
+      if (!indexing) {
+        hoverCacheRef.current.clear();
+        defCacheRef.current.clear();
+        refCacheRef.current.clear();
+      }
     });
   }, []);
 
@@ -146,6 +169,7 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
       (res) => {
         if (cancelled) return;
         setCapabilities(res ?? EMPTY_CAPS);
+        setIdeIndexing(Boolean(res?.indexing));
         setCapsLoaded(true);
       },
       () => {
@@ -237,6 +261,9 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
                   ...prev,
                   [key]: res.diagnostics ?? [],
                 }));
+                if (typeof res.indexing === "boolean") {
+                  setIdeIndexing(res.indexing);
+                }
                 if (res.indexing) {
                   const retries = diagRetryCountRef.current.get(key) ?? 0;
                   if (retries < MAX_DIAG_INDEXING_RETRIES) {
@@ -279,7 +306,9 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
       const res = await queryIdeHover(repoRoot, relPath, line, column, { timeoutMs: 2500 }).catch(
         () => null
       );
-      if (res && !res.indexing) {
+      if (res?.indexing) {
+        setIdeIndexing(true);
+      } else if (res) {
         hoverCacheRef.current.set(cacheKey, res);
       }
       return res;
@@ -302,7 +331,9 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
       const res = await queryIdeHoverLink(repoRoot, relPath, line, column, link, {
         timeoutMs: 3000,
       }).catch(() => null);
-      if (res && !res.indexing) {
+      if (res?.indexing) {
+        setIdeIndexing(true);
+      } else if (res) {
         hoverCacheRef.current.set(cacheKey, res);
       }
       return res;
@@ -324,7 +355,9 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
       const res = await queryIdeDefinition(repoRoot, relPath, line, column, {
         timeoutMs: 3000,
       }).catch(() => null);
-      if (res && !res.indexing) {
+      if (res?.indexing) {
+        setIdeIndexing(true);
+      } else if (res) {
         defCacheRef.current.set(cacheKey, res);
       }
       return res;
@@ -346,7 +379,9 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
       const res = await queryIdeReferences(repoRoot, relPath, line, column, {
         timeoutMs: 4500,
       }).catch(() => null);
-      if (res && !res.indexing) {
+      if (res?.indexing) {
+        setIdeIndexing(true);
+      } else if (res) {
         refCacheRef.current.set(cacheKey, res);
       }
       return res;
@@ -356,6 +391,7 @@ export function useCodeIntelligence({ api, revision = 0 }: UseCodeIntelligenceAr
 
   return {
     capabilities,
+    ideIndexing,
     foldRangesByFile,
     diagnosticsByFile,
     loadFileIntel,

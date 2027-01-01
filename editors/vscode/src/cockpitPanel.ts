@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
@@ -659,7 +660,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     for (const editor of vscode.window.visibleTextEditors) {
       const decorations: vscode.DecorationOptions[] = [];
       for (const marker of markers) {
-        const absPath = resolveRepoPath(
+        const absPath = resolveExistingRepoPath(
           marker.repoRoot,
           marker.relPath,
           this.server.getAllowedRepoRoots()
@@ -703,7 +704,7 @@ export class CockpitPanelManager implements vscode.Disposable {
     line: number,
     column = 1
   ): Promise<void> {
-    const absPath = resolveRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
+    const absPath = resolveExistingRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
     if (!absPath) {
       void vscode.window.showErrorMessage(`Refusing to open path outside repository: ${relPath}`);
       return;
@@ -881,7 +882,7 @@ export class CockpitPanelManager implements vscode.Disposable {
 
       const repoRoot = str("repoRoot");
       const relPath = str("relPath");
-      const absPath = resolveRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
+      const absPath = resolveExistingRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
       if (!absPath) {
         reply(false, undefined, `Refusing path outside repository: ${relPath}`);
         return;
@@ -1136,7 +1137,7 @@ export class CockpitPanelManager implements vscode.Disposable {
   }
 
   private async invokeCodeAction(msg: Extract<WebviewInboundMessage, { type: "code-action" }>) {
-    const absPath = resolveRepoPath(
+    const absPath = resolveExistingRepoPath(
       msg.repoRoot,
       msg.relPath,
       this.server.getAllowedRepoRoots()
@@ -1177,7 +1178,7 @@ export class CockpitPanelManager implements vscode.Disposable {
   }
 
   private async openNativeDiff(repoRoot: string, relPath: string): Promise<void> {
-    const absPath = resolveRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
+    const absPath = resolveExistingRepoPath(repoRoot, relPath, this.server.getAllowedRepoRoots());
     if (!absPath) {
       void vscode.window.showErrorMessage(`Refusing to open path outside repository: ${relPath}`);
       return;
@@ -1277,6 +1278,92 @@ function realPathForContainment(target: string): string {
       current = parent;
     }
   }
+}
+
+const RENAME_CACHE_TTL_MS = 30_000;
+const renameMapCache = new Map<string, { ts: number; map: Map<string, string> }>();
+
+function parseGitRenameMap(output: string): Map<string, string> {
+  const pairs: Array<[string, string]> = [];
+  for (const raw of output.split(/\r?\n/)) {
+    const parts = raw.split("\t");
+    if (parts.length < 3 || !parts[0].startsWith("R")) continue;
+    const oldNorm = parts[1].trim().replace(/\\/g, "/");
+    const newNorm = parts[2].trim().replace(/\\/g, "/");
+    if (oldNorm && newNorm && oldNorm !== newNorm) {
+      pairs.push([oldNorm, newNorm]);
+    }
+  }
+  const map = new Map<string, string>();
+  for (let i = pairs.length - 1; i >= 0; i--) {
+    map.set(pairs[i][0], pairs[i][1]);
+  }
+  return map;
+}
+
+export function parseGitRenameChain(output: string, startRel: string): string | null {
+  const start = startRel.replace(/\\/g, "/");
+  const map = parseGitRenameMap(output);
+  let cur = start;
+  const seen = new Set<string>([cur]);
+  for (let i = 0; i < 16; i++) {
+    const next = map.get(cur);
+    if (!next || seen.has(next)) break;
+    seen.add(next);
+    cur = next;
+  }
+  return cur !== start ? cur : null;
+}
+
+function getCachedRenameMap(root: string): Map<string, string> {
+  const now = Date.now();
+  const cached = renameMapCache.get(root);
+  if (cached && now - cached.ts < RENAME_CACHE_TTL_MS) {
+    return cached.map;
+  }
+  let map = new Map<string, string>();
+  try {
+    const out = execFileSync(
+      "git",
+      ["-c", "core.quotePath=false", "log", "-n", "100", "-M", "--diff-filter=R", "--name-status", "--format="],
+      { cwd: root, encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"] }
+    );
+    map = parseGitRenameMap(out);
+  } catch {
+    map = new Map<string, string>();
+  }
+  renameMapCache.set(root, { ts: now, map });
+  return map;
+}
+
+/**
+ * Resolves `relPath` inside `repoRoot` and, when reviewing a historical commit whose file was
+ * later renamed on disk, follows git's rename chain while still enforcing containment checks.
+ */
+export function resolveExistingRepoPath(
+  repoRoot: string,
+  relPath: string,
+  allowedRoots?: readonly string[]
+): string | null {
+  const absPath = resolveRepoPath(repoRoot, relPath, allowedRoots);
+  if (!absPath) return null;
+  if (fs.existsSync(absPath)) return absPath;
+  const root = path.resolve(repoRoot);
+  const map = getCachedRenameMap(root);
+  const start = relPath.replace(/\\/g, "/");
+  let cur = start;
+  const seen = new Set<string>([cur]);
+  for (let i = 0; i < 16; i++) {
+    const next = map.get(cur);
+    if (!next || seen.has(next)) break;
+    seen.add(next);
+    cur = next;
+  }
+  if (cur !== start) {
+    const mapped = resolveRepoPath(repoRoot, cur, allowedRoots);
+    if (mapped && fs.existsSync(mapped)) return mapped;
+  }
+  return absPath;
 }
 
 /**

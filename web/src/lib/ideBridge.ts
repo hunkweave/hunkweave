@@ -184,11 +184,29 @@ type HostIdeDiagnosticsChangedMessage = {
   indexing?: boolean;
 };
 
+export interface IdeClipboardActionEvent {
+  action: "copy" | "cut" | "paste";
+  text?: string;
+}
+
+type HostIdeClipboardActionMessage = {
+  type: "ide-clipboard-action";
+  action: "copy" | "cut" | "paste";
+  text?: string;
+};
+
+type HostIdeIndexingChangedMessage = {
+  type: "ide-indexing-changed";
+  indexing: boolean;
+};
+
 type HostMessage =
   | ApiResponseMessage
   | IdeIntelResponseMessage
   | ClipboardResponseMessage
+  | HostIdeClipboardActionMessage
   | HostIdeDiagnosticsChangedMessage
+  | HostIdeIndexingChangedMessage
   | SsePostEventMessage
   | SsePostDoneMessage
   | SsePostErrorMessage
@@ -265,6 +283,8 @@ const nativeWalkthroughStepListeners = new Set<(stepId: string) => void>();
 const nativeCaretListeners = new Set<(event: NativeCaretChangedEvent) => void>();
 const nativeEditorActionListeners = new Set<(event: NativeEditorActionEvent) => void>();
 const diagnosticsChangedListeners = new Set<(event: IdeDiagnosticsPushEvent) => void>();
+const indexingChangedListeners = new Set<(indexing: boolean) => void>();
+const clipboardActionListeners = new Set<(event: IdeClipboardActionEvent) => void>();
 const queuedNavigates: string[] = [];
 const queuedContextItems: ReviewContextItem[] = [];
 const queuedContextForks: IdeContextForkRequest[] = [];
@@ -409,6 +429,23 @@ function handleHostMessage(event: MessageEvent<unknown>): void {
       selectedText: msg.selectedText,
     };
     for (const listener of nativeEditorActionListeners) listener(evt);
+    return;
+  }
+
+  if (msg.type === "ide-indexing-changed" && typeof msg.indexing === "boolean") {
+    for (const listener of indexingChangedListeners) listener(msg.indexing);
+    return;
+  }
+
+  if (
+    msg.type === "ide-clipboard-action" &&
+    (msg.action === "copy" || msg.action === "cut" || msg.action === "paste")
+  ) {
+    const evt: IdeClipboardActionEvent = {
+      action: msg.action,
+      text: typeof msg.text === "string" ? msg.text : undefined,
+    };
+    for (const listener of clipboardActionListeners) listener(evt);
     return;
   }
 
@@ -615,6 +652,8 @@ export function resetIdeBridgeForTests(): void {
   nativeCaretListeners.clear();
   nativeEditorActionListeners.clear();
   diagnosticsChangedListeners.clear();
+  indexingChangedListeners.clear();
+  clipboardActionListeners.clear();
   queuedNavigates.splice(0);
   queuedContextItems.splice(0);
   queuedContextForks.splice(0);
@@ -1092,6 +1131,20 @@ export function onIdeDiagnosticsChanged(
   getVsCodeApi();
   diagnosticsChangedListeners.add(listener);
   return () => diagnosticsChangedListeners.delete(listener);
+}
+
+export function onIdeIndexingChanged(listener: (indexing: boolean) => void): () => void {
+  getVsCodeApi();
+  indexingChangedListeners.add(listener);
+  return () => indexingChangedListeners.delete(listener);
+}
+
+export function onIdeClipboardAction(
+  listener: (event: IdeClipboardActionEvent) => void
+): () => void {
+  getVsCodeApi();
+  clipboardActionListeners.add(listener);
+  return () => clipboardActionListeners.delete(listener);
 }
 
 /** Writes plain text to the host IDE's system clipboard; resolves false when unavailable or timed out. */

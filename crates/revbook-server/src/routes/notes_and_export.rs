@@ -17,6 +17,7 @@ use revbook_ai::is_valid_model_id;
 use revbook_ai::provider::{AiProvider, ProgressCallback, ProviderChoice, TextDeltaCallback};
 use revbook_ai::prompts::{PROMPT_EXPORT_AGENT_FIX, scope_prompt_overrides};
 use revbook_core::export::{build_agent_fix_prompt_with_intro, build_review_markdown};
+use revbook_core::noise::is_sensitive_path;
 use revbook_core::types::{ExplainMode, HunkLedger, ReviewNote, ReviewNoteDraft};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -406,6 +407,12 @@ pub async fn explain_selection(
     ReviewCtx(review): ReviewCtx,
     Json(req): Json<ExplainRequest>,
 ) -> Result<Response, ApiError> {
+    if is_sensitive_path(&req.file_path, &state.base_config.custom_sensitive_globs) {
+        return Err(ApiError::forbidden(format!(
+            "refusing to explain sensitive file '{}': sensitive files stay local-only",
+            req.file_path
+        )));
+    }
     let (provider, model_name) = resolve_runtime_provider(
         &state,
         &review,
@@ -494,6 +501,12 @@ pub async fn explain_selection_stream(
     ReviewCtx(review): ReviewCtx,
     Json(req): Json<ExplainRequest>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    if is_sensitive_path(&req.file_path, &state.base_config.custom_sensitive_globs) {
+        return Err(ApiError::forbidden(format!(
+            "refusing to explain sensitive file '{}': sensitive files stay local-only",
+            req.file_path
+        )));
+    }
     if req.mode == ExplainMode::Ask
         && req.question.as_deref().is_none_or(|q| q.trim().is_empty())
         && req.follow_up.as_deref().is_none_or(|f| f.trim().is_empty())
@@ -685,6 +698,12 @@ pub async fn explain_chat_stream(
     ReviewCtx(review): ReviewCtx,
     Json(req): Json<AskChatRequest>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    if is_sensitive_path(&req.file_path, &state.base_config.custom_sensitive_globs) {
+        return Err(ApiError::forbidden(format!(
+            "refusing to chat about sensitive file '{}': sensitive files stay local-only",
+            req.file_path
+        )));
+    }
     if req
         .messages
         .last()

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { REVIEW_NOT_OPEN } from "../../lib/api";
 import { parseCliAuthError } from "../../lib/authError";
 import { copyTextToClipboard } from "../../lib/clipboard";
@@ -41,6 +41,8 @@ export interface AppStatusBannersProps {
   onVerifyFixes?: () => void;
   refreshDelta?: SessionDeltaSummary | null;
   onDismissRefreshDelta?: () => void;
+  ideIndexing?: boolean;
+  ideName?: "jetbrains" | "vscode" | "none";
 }
 
 /** Status/error banners for live analysis progress, errors, missing plans, changed notes, and file watcher updates. */
@@ -72,8 +74,16 @@ export function AppStatusBanners({
   onVerifyFixes,
   refreshDelta = null,
   onDismissRefreshDelta,
+  ideIndexing = false,
+  ideName = "none",
 }: AppStatusBannersProps) {
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
+  const [ideIndexingDismissed, setIdeIndexingDismissed] = useState(false);
+  useEffect(() => {
+    if (!ideIndexing) setIdeIndexingDismissed(false);
+  }, [ideIndexing]);
+  const showIdeIndexing = Boolean(ideIndexing && !ideIndexingDismissed);
+  const ideLabel = ideName === "jetbrains" ? "IntelliJ" : ideName === "vscode" ? "VS Code" : "IDE";
   const analysisAuthError = parseCliAuthError(analysisError);
   const actionAuthError = parseCliAuthError(actionError);
 
@@ -88,6 +98,7 @@ export function AppStatusBanners({
 
   const showBannerStrip =
     closedByServer ||
+    showIdeIndexing ||
     workingTreeChanged ||
     Boolean(refreshDelta) ||
     analysisRunning ||
@@ -98,7 +109,34 @@ export function AppStatusBanners({
   return (
     <>
       {showBannerStrip && (
-        <div className="shrink-0 border-b border-slate-200 text-xs">
+        <div className="shrink-0 border-b border-[var(--hw-border)] text-xs">
+          {showIdeIndexing && (
+            <div
+              role="status"
+              data-testid="ide-indexing-banner"
+              className="relative overflow-hidden border-b border-[var(--hw-border)] bg-[var(--hw-accent-soft)] text-[var(--hw-accent-text)]"
+            >
+              <HairlineProgress />
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <Spinner size="xs" className="text-[var(--hw-accent-text)]" />
+                  <span className="font-medium">{ideLabel} is indexing this project</span>
+                  <span className="text-[var(--hw-text-secondary)]">
+                    — hover docs, Peek Def, and live diagnostics activate automatically when ready.
+                  </span>
+                </div>
+                <Button
+                  variant="icon"
+                  size="xs"
+                  aria-label="Dismiss IDE indexing status"
+                  title="Dismiss"
+                  onClick={() => setIdeIndexingDismissed(true)}
+                >
+                  <IconX className="h-3 w-3" />
+                </Button>
+              </div>
+            </div>
+          )}
           {closedByServer && (
             <div role="alert" className="flex items-center gap-3 bg-amber-50 px-4 py-1.5 text-amber-900">
               <span className="min-w-0 flex-1">This review was closed to save memory.</span>

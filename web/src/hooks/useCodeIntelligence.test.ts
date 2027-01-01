@@ -162,4 +162,86 @@ describe("useCodeIntelligence", () => {
     });
     expect(result.current.diagnosticsByFile["repo:src/main.rs"]?.[0]?.message).toBe("live warning");
   });
+
+  it("tracks live ideIndexing state from capabilities and ide-indexing-changed pushes and clears hover cache on exit", async () => {
+    let hoverCalls = 0;
+    window.acquireVsCodeApi = () => ({
+      postMessage: (msg) => {
+        const rec = msg as Record<string, unknown>;
+        if (rec.type === "ide-intel-request" && rec.method === "capabilities") {
+          queueMicrotask(() => {
+            window.dispatchEvent(
+              new MessageEvent("message", {
+                data: {
+                  type: "ide-intel-response",
+                  id: rec.id,
+                  ok: true,
+                  payload: {
+                    ide: "jetbrains",
+                    hover: true,
+                    definition: true,
+                    folding: false,
+                    diagnostics: false,
+                    references: false,
+                    nativeDiffEmbed: false,
+                    indexing: true,
+                  },
+                },
+              })
+            );
+          });
+        } else if (rec.type === "ide-intel-request" && rec.method === "hover") {
+          hoverCalls += 1;
+          queueMicrotask(() => {
+            window.dispatchEvent(
+              new MessageEvent("message", {
+                data: {
+                  type: "ide-intel-response",
+                  id: rec.id,
+                  ok: true,
+                  payload: { symbolName: "foo", signature: "fn foo()" },
+                },
+              })
+            );
+          });
+        }
+      },
+    });
+
+    const api = {
+      getFileFolding: vi.fn().mockResolvedValue({ ranges: [], source: "ast" }),
+    } as unknown as RevBookApi;
+
+    const { result } = renderHook(() => useCodeIntelligence({ api, revision: 1 }));
+    await waitFor(() => expect(result.current.ideIndexing).toBe(true));
+
+    await act(async () => {
+      await result.current.requestHover("/repo", "src/a.rs", 1, 1);
+      await result.current.requestHover("/repo", "src/a.rs", 1, 1);
+    });
+    expect(hoverCalls).toBe(1);
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "ide-indexing-changed", indexing: false },
+        })
+      );
+    });
+    expect(result.current.ideIndexing).toBe(false);
+
+    await act(async () => {
+      await result.current.requestHover("/repo", "src/a.rs", 1, 1);
+    });
+    expect(hoverCalls).toBe(2);
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "ide-indexing-changed", indexing: true },
+        })
+      );
+    });
+    expect(result.current.ideIndexing).toBe(true);
+  });
 });

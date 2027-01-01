@@ -725,7 +725,8 @@ export const HunkViewer = memo(function HunkViewer({
                   res.docsHtml ||
                   res.docsMarkdown ||
                   res.indexing ||
-                  (res.externalUrls && res.externalUrls.length > 0))
+                  (res.externalUrls && res.externalUrls.length > 0) ||
+                  (res.symbolName && (res.hasDefinition || res.symbolKind)))
             );
             if (hasDiags) {
               setIntelPopover((prev) =>
