@@ -678,7 +678,7 @@ describe("StartScreen", () => {
     const recent = screen.getByRole("region", { name: "Recent reviews" });
     expect(within(recent).getByText("3/10 reviewed")).toBeInTheDocument();
     fireEvent.click(within(recent).getByRole("button", { name: "More actions for app uncommitted" }));
-    fireEvent.click(within(recent).getByRole("menuitem", { name: "Close" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close" }));
     await flush();
     expect(api.closeReview).toHaveBeenCalledWith("rv-9");
     expect(api.listRecent).toHaveBeenCalledTimes(2);
@@ -700,14 +700,14 @@ describe("StartScreen", () => {
     expect(api.listRecent).toHaveBeenLastCalledWith("repo-name");
 
     fireEvent.click(within(recent).getByRole("button", { name: "More actions for app uncommitted" }));
-    fireEvent.click(within(recent).getByRole("menuitem", { name: "Rename app uncommitted" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename app uncommitted" }));
     const renameInput = within(recent).getByRole("textbox", { name: "Title for rv-9" });
     fireEvent.change(renameInput, { target: { value: "Aborted" } });
     fireEvent.keyDown(renameInput, { key: "Escape" });
     expect(within(recent).queryByRole("textbox", { name: "Title for rv-9" })).not.toBeInTheDocument();
 
     fireEvent.click(within(recent).getByRole("button", { name: "More actions for app uncommitted" }));
-    fireEvent.click(within(recent).getByRole("menuitem", { name: "Rename app uncommitted" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename app uncommitted" }));
     fireEvent.change(within(recent).getByRole("textbox", { name: "Title for rv-9" }), {
       target: { value: "Release review" },
     });
@@ -717,7 +717,7 @@ describe("StartScreen", () => {
     expect(api.renameRecent).toHaveBeenCalledWith("rv-9", "Release review");
 
     fireEvent.click(within(recent).getByRole("button", { name: "More actions for Release review" }));
-    fireEvent.click(within(recent).getByRole("menuitem", { name: "Delete Release review" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete Release review" }));
     expect(api.deleteRecent).not.toHaveBeenCalled();
     fireEvent.click(within(recent).getByRole("button", { name: "Confirm delete Release review" }));
     await flush();
