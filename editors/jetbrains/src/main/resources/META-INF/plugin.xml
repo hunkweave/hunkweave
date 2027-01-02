@@ -3,8 +3,7 @@
     <name>RevBook</name>
     <vendor url="https://github.com/revbook-dev/revbook" email="mohamedsamir245@users.noreply.github.com">RevBook (Mohamed Samir)</vendor>
     <description><![CDATA[
-    <b>Open source (MIT / Apache-2.0) · 100% local · Uses your own AI CLIs · Works 100% offline.</b><br/>
-    Story-driven local code review and codebase exploration cockpit inside JetBrains IDEs — across single or multi-repository diffs, pull requests, and design specs. Created by Mohamed Samir (<a href="https://github.com/MohamedSamir245">@MohamedSamir245</a>).
+    RevBook is an open-source, local-first code review and codebase exploration cockpit inside JetBrains IDEs for single or multi-repository diffs, pull requests, and design specs. It runs strictly on localhost using your own local AI CLIs and works offline (MIT / Apache-2.0). Created by Mohamed Samir (<a href="https://github.com/MohamedSamir245">@MohamedSamir245</a>).
     <ul>
       <li><b>Native IDE Code Intelligence in Diffs</b>: Live syntax &amp; semantic diagnostics (including unopened files), unused-symbol dimming, smart hover docs, full-struct <b>Peek Definition</b>, <b>Hybrid Usages</b>, <b>Go to Definition</b> (including stdlib and dependency sources), and collapsible code blocks across all diff modes.</li>
       <li><b>Local Codebase Indexing &amp; Context-Hydrated AI</b>: Persistent incremental SQLite + Tree-sitter + FTS5 index paired with JetBrains PSI to attach external signatures as <b>Context Pills</b> before Explain/Ask, <b>External Blast Radius</b>, and <b>0-Token Doc Drift</b> detection for <code>AGENTS.md</code> / <code>CLAUDE.md</code> / <code>docs/</code>.</li>
@@ -12,7 +11,7 @@
       <li><b>Deep AI Understanding (Optional)</b>: Compact auto-syncing <b>AI Dock</b>, <b>Adaptive Slides Explainer</b>, Line-Mapped Full-File Walkthrough, dynamic model discovery with separate stepped <b>Effort</b> control, and customizable built-in prompts using your own local AI CLIs (<code>claude</code>, <code>codex</code>, <code>copilot</code>, <code>agy</code>).</li>
       <li><b>Closed Review Loop &amp; IDE Polish</b>: Editorial Light/Dark UI with 5 accent palettes, per-session gutter notes, bidirectional JCEF OS clipboard, tab restart recovery, separate verification reviews with delta comparison, and 1-click <b>PR Review Digest</b>.</li>
     </ul>
-    <p><a href="https://youtu.be/q1IPtE_tTWU">Watch the walkthrough</a> · <a href="https://github.com/revbook-dev/revbook/blob/main/docs/FEATURES.md">Full Feature Guide</a></p>
+    <p><a href="https://youtu.be/S3nugD8gTJ0">Watch the Full Product Tour</a> · <a href="https://youtu.be/oRevt6smzsU">Launch Video</a> · <a href="https://github.com/revbook-dev/revbook/blob/main/docs/FEATURES.md">Full Feature Guide</a></p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>

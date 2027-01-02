@@ -4,9 +4,9 @@ Story-driven local code review inside IntelliJ IDEA, RustRover, WebStorm, PyChar
 
 **Open Source (MIT / Apache-2.0) · 100% Local · Uses Your Own AI CLIs (`claude`, `codex`, `copilot`, `agy`) · Works 100% Offline**
 
-[![Watch the RevBook Walkthrough](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+[![Watch the RevBook Full Product Tour](https://img.youtube.com/vi/S3nugD8gTJ0/maxresdefault.jpg)](https://youtu.be/S3nugD8gTJ0)
 
-*Watch the [RevBook walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU).*
+*Watch the [Full Product Tour (2:29)](https://youtu.be/S3nugD8gTJ0) or the [Launch Video](https://youtu.be/oRevt6smzsU) ([بالعربي](https://youtu.be/9S9MUkGYgcU)).*
 
 ## Features
 

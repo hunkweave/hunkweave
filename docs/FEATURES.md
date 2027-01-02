@@ -5,7 +5,7 @@ Modern AI tools generate code faster than ever — the bottleneck is now **readi
 > **Looking for setup flags or config keys?** See [Configuration & CLI Reference](./CONFIGURATION.md).
 > **Want to see what changed in each version?** See the [Changelog](../CHANGELOG.md).
 
-**Watch the walkthrough:** [RevBook Walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU)
+**Watch the videos:** [Full Product Tour (2:29)](https://youtu.be/S3nugD8gTJ0) · [Launch Video (EN)](https://youtu.be/oRevt6smzsU) · [فيديو الإطلاق (عربي)](https://youtu.be/9S9MUkGYgcU)
 
 ---
 
@@ -20,13 +20,9 @@ Modern AI tools generate code faster than ever — the bottleneck is now **readi
 - **Include / Exclude Filters & Ignore Whitespace (`-w`)**: Filter files interactively inside a review (including `!negation` rules and per-file `Only` / `Exclude` controls), and toggle whitespace-only diff filtering on demand.
 - **Live Working-Tree Change Detection**: RevBook watches disk changes and shows a subtle refresh banner whenever reviewed files are updated while you work.
 
-### Demo: The Story First (System Map, Decisions, Drift Alerts & Checkpoints)
+### Demo: Story-First Diff Review (Chapters, 5 Diff Modes, Connected Ribbon & Focus Mode)
 
-https://github.com/user-attachments/assets/1a139e38-a617-40b9-86d2-addf17654f8e
-
-### Demo: Through the Diff (5 Modes, Connected Ribbon & Focus Mode)
-
-https://github.com/user-attachments/assets/decb1ca6-f308-48a7-a141-96a1f5e0508f
+https://github.com/user-attachments/assets/63a57387-8c8a-43e1-8889-c98e9548fe98
 
 ---
 
@@ -40,9 +36,9 @@ Inside VS Code and JetBrains IDEs, RevBook bridges directly into your IDE's lang
 - **Hybrid Usages & Go to Definition**: Explore references in an inline peek that pops cleanly into a bottom drawer or right-side dock, and jump straight to declarations — including standard library and dependency sources.
 - **Collapsible Code Blocks**: Expand and collapse functions, classes, and control-flow blocks (`if`, `for`, `match`, etc.) directly inside the diff viewer.
 
-### Demo: Inside the IDE (Hover Docs, Peek Def, Usages & Go to Def)
+### Demo: Native IDE Intelligence (Smart Hover Docs, Peek Def & Hybrid Usages)
 
-https://github.com/user-attachments/assets/a359c860-dbb8-418c-9b3c-abbea5775e51
+https://github.com/user-attachments/assets/771eae58-fc6e-4298-b061-e7ba7d86c719
 
 ---
 
@@ -58,9 +54,9 @@ Everything in Sections 1 and 2 works **100% offline with zero AI setup** (`--str
 - **Customizable Built-in Prompts**: View, override, or reset any built-in AI prompt directly from **Settings** (or via `[prompts]` in `config.toml`) to match your team's style and depth preference.
 - **Fail-Fast CLI Login Detection**: If an AI CLI needs authentication, RevBook stops immediately and shows an actionable banner with a copyable login command, provider switch, and retry.
 
-### Demo: When Code Gets Dense (AI Dock, Walkthrough, Slides & Built-in Prompts)
+### Demo: Deep AI Understanding (Adaptive Slides, Context Pills, Walkthrough & Mermaid)
 
-https://github.com/user-attachments/assets/10852df9-4427-48a6-9baa-0dd6518217c9
+https://github.com/user-attachments/assets/a70a2dc4-514f-4136-8ce2-d6772e32ceee
 
 ---
 
@@ -77,13 +73,9 @@ As projects grow and multiple AI changes land, it's easy to lose the big picture
 - **Curated Editor Context & Context-Only Reviews**: Right-click files (saved or unsaved buffer) or selected lines in VS Code or JetBrains to attach them as review context — or start a review purely from curated context with persistent drafts and snapshot-preserving **Context version** forks.
 - **Multi-Repository & PR Reviews**: Combine multiple local repositories (`./api:main..HEAD ./web:main..HEAD`) or GitHub/GitLab pull requests into one cohesive review story.
 
-### Demo: Starting a Review (Multi-Repo, PRs, Secret Guard & Live Workflow)
+### Demo: Beyond the Diff (Explore Mode, System Map, 0-Token Doc Drift & Living Codebase Map)
 
-https://github.com/user-attachments/assets/7ca1b9d9-84b3-4b18-b4a9-ecef17b619c2
-
-### Demo: The Bigger Picture (Codebase Map, Context Health & Editor Context)
-
-https://github.com/user-attachments/assets/f86b284c-b45a-47c7-87a6-cbda6592ca41
+https://github.com/user-attachments/assets/85adbc29-147f-4e02-bc0e-cf5081522186
 
 ---
 
@@ -94,9 +86,9 @@ https://github.com/user-attachments/assets/f86b284c-b45a-47c7-87a6-cbda6592ca41
 - **Fix Verification Reviews & Version Comparison**: Copy a focused fix prompt for any unresolved note, let your agent apply fixes, then start a separate verification review without mutating the original snapshot. Review delta summaries and compare original/updated hunks and notes side by side via `origin_note_id`.
 - **PR Review Digest & Markdown Export**: Export review notes to Markdown, structured AI agent prompts, or a 1-click paste-ready **PR Review Digest**.
 
-### Demo: Catch, Fix, Verify (Gutter Notes, Verification Review & PR Digest)
+### Demo: Closed Agent Loop (Inline Notes, Gutter Markers, Fix Prompt & Verification Compare)
 
-https://github.com/user-attachments/assets/2c2c538f-aa3d-4030-8b94-bd1dc5bcc782
+https://github.com/user-attachments/assets/87bba672-ad86-4f13-937d-0713910841a1
 
 ---
 
@@ -108,9 +100,9 @@ https://github.com/user-attachments/assets/2c2c538f-aa3d-4030-8b94-bd1dc5bcc782
 - **Open Source (MIT / Apache-2.0) & Local-Only Privacy**: Fully auditable open source, runs strictly on `127.0.0.1`, uses only your own local AI CLIs (no RevBook cloud or extra API keys), and automatically excludes sensitive files (`.env*`, private keys, credentials, and `custom_sensitive_globs`) from AI prompts, Explain, Context Hydration, and exports.
 - **Editorial Hairline Design System**: Light, Dark, and `Auto` themes with 5 high-contrast accent palettes, custom in-DOM component kit (zero raw HTML controls or generic AI shimmer), and crisp context-aware actions (including Markdown render toggles).
 
-### Demo: Ready Locally (Command-K, Setup Doctor, Dark Mode & Accents)
+### Demo: Ready Locally (PRs, Workflow DAG, Secret Guard, Command-K, Themes & Setup Doctor)
 
-https://github.com/user-attachments/assets/0573fd68-aaee-40da-98e5-ce9e20fea5f1
+https://github.com/user-attachments/assets/eb6584f8-e7dc-4551-bb4f-4e11fb688664
 
 ---
 

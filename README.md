@@ -9,9 +9,9 @@
 
 Modern AI tools write code faster than ever — the real bottleneck is **reading, understanding, and trusting it**. `revbook` parses every changed hunk deterministically in Rust, automatically folds generated/bulk noise, excludes sensitive files with an automatic Secret Guard, and turns diffs and entire repositories into ordered chapters, cross-file context, native IDE intelligence, and guided architectural tours in a single-binary local cockpit.
 
-[![Watch the RevBook Walkthrough](https://img.youtube.com/vi/q1IPtE_tTWU/maxresdefault.jpg)](https://youtu.be/q1IPtE_tTWU)
+[![Watch the RevBook Full Product Tour](https://img.youtube.com/vi/S3nugD8gTJ0/maxresdefault.jpg)](https://youtu.be/S3nugD8gTJ0)
 
-*Watch the [RevBook walkthrough on YouTube](https://youtu.be/q1IPtE_tTWU) — or explore feature demos in the [Feature Guide](./docs/FEATURES.md).*
+*Watch the [Full Product Tour (2:29)](https://youtu.be/S3nugD8gTJ0), the [Launch Video](https://youtu.be/oRevt6smzsU) ([بالعربي](https://youtu.be/9S9MUkGYgcU)), or explore feature demos in the [Feature Guide](./docs/FEATURES.md).*
 
 ## Features
 
@@ -57,7 +57,7 @@ irm https://raw.githubusercontent.com/revbook-dev/revbook/main/scripts/install.p
 ```
 
 **IDE Extensions:**
-- **VS Code / Cursor / Windsurf**: Install from [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=revbook.revbook) (includes bundled platform binaries where available).
+- **VS Code / Cursor / Windsurf**: Install from [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=revbook-dev.revbook) (includes bundled platform binaries where available).
 - **JetBrains IDEs**: Install `RevBook` (`dev.revbook.jetbrains`) from JetBrains Marketplace or download the plugin `.zip` from [GitHub Releases](https://github.com/revbook-dev/revbook/releases).
 
 Releases also ship `revbook-api.schema.json`, the JSON Schema for IDE-client wire types
