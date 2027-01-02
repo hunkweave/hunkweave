@@ -13,6 +13,8 @@ Modern AI tools write code faster than ever — the real bottleneck is **reading
 
 *Watch the [Full Product Tour (2:29)](https://youtu.be/S3nugD8gTJ0), the [Launch Video](https://youtu.be/oRevt6smzsU) ([بالعربي](https://youtu.be/9S9MUkGYgcU)), or explore feature demos in the [Feature Guide](./docs/FEATURES.md).*
 
+> **Try it in 10 seconds with zero setup:** Install the [VS Code extension](https://marketplace.visualstudio.com/items?itemName=revbook-dev.revbook) (or run `revbook`) and click **Try Demo** on the Start screen to explore a full sample review immediately.
+
 ## Features
 
 See the full [Feature Guide](./docs/FEATURES.md) for how each feature fits into your review and onboarding workflow.

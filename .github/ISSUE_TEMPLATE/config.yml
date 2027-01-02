@@ -3,3 +3,6 @@ contact_links:
   - name: Report a Security Vulnerability
     url: https://github.com/revbook-dev/revbook/security/advisories/new
     about: Please report security vulnerabilities privately rather than opening a public issue.
+  - name: Questions & Ideas (GitHub Discussions)
+    url: https://github.com/revbook-dev/revbook/discussions
+    about: Ask questions, share review workflows, or discuss ideas with the community.

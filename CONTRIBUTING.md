@@ -2,6 +2,23 @@
 
 Thank you for your interest in contributing to `revbook`!
 
+## Contribute Using RevBook
+
+The fastest way to get oriented in this repository is with RevBook itself:
+
+1. **Explore the architecture:** Run `revbook` (or open this repo in VS Code / JetBrains with the RevBook extension) and switch to the **Explore** tab to inspect auto-detected entry points, architectural tours, and module dependencies.
+2. **Make your change and run checks:** Keep edits focused and run the targeted checks for the crate or package you touch.
+3. **Self-review your PR:** Run `revbook --working-tree` (with `--strategy none` for instant offline AST grouping) to double-check every changed hunk, blast radius, and doc drift before opening a pull request.
+
+## Good First Contribution Areas
+
+| Area | What Lives Here | Good Starter Tasks |
+| --- | --- | --- |
+| `crates/revbook-ast/src/` | Tree-sitter & structural symbol/import extractors | Adding full Tree-sitter extractors (Python, Go, Java/Kotlin, etc.) |
+| `crates/revbook-ai/src/prompts.rs` | Built-in AI prompt catalog & overrides | Adding reusable prompt presets (Security Audit, Performance Review) |
+| `web/src/styles/` & `web/src/components/` | Wave 3 design system, filters & cockpit UI | Accent themes, quick filter presets & keyboard shortcut polish |
+| `crates/revbook-cli/` & `editors/` | CLI flags, VS Code & JetBrains bridge | Ergonomics, small UX refinements & docs improvements |
+
 ## Development Setup
 
 1. Install **Rust** (`>= 1.88`) and **Node.js** (`>= 20`) + **pnpm**.
