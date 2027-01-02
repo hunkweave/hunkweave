@@ -7,15 +7,16 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.ui.SimpleListCellRenderer
+import com.intellij.ui.ColoredListCellRenderer
 import java.io.IOException
 import java.nio.ByteBuffer
+import javax.swing.JList
 
 private data class ContextReviewTarget(
     val id: String = "",
@@ -59,8 +60,18 @@ private fun chooseExistingReview(
                 JBPopupFactory.getInstance()
                     .createPopupChooserBuilder(openReviews)
                     .setRenderer(
-                        SimpleListCellRenderer.create("") { review ->
-                            "${review.title.ifBlank { review.id }} (${review.id.take(8)})"
+                        object : ColoredListCellRenderer<ContextReviewTarget>() {
+                            override fun customizeCellRenderer(
+                                list: JList<out ContextReviewTarget>,
+                                value: ContextReviewTarget?,
+                                index: Int,
+                                selected: Boolean,
+                                hasFocus: Boolean
+                            ) {
+                                if (value != null) {
+                                    append("${value.title.ifBlank { value.id }} (${value.id.take(8)})")
+                                }
+                            }
                         }
                     )
                     .setTitle("RevBook: Choose Review")
@@ -133,7 +144,7 @@ class AddFileContextAction : AnAction(), DumbAware {
         }
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                val bytes = runReadAction { file.contentsToByteArray() }
+                val bytes = ReadAction.compute<ByteArray, IOException> { file.contentsToByteArray() }
                 val content = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
                 ApplicationManager.getApplication().invokeLater {
                     if (project.isDisposed) return@invokeLater
